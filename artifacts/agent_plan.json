@@ -1,0 +1,80 @@
+{
+  "agents": [
+    {
+      "agent": "SurpriseScorerAgent",
+      "emitted_spike_count": 8,
+      "epistemic_mode": "numerical_scan",
+      "mean_spike_q15": 1996,
+      "silence_pct": 0.0,
+      "suppressed_count": 0,
+      "top_spike_indices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "woken": true
+    },
+    {
+      "agent": "DriftGuardAgent",
+      "epistemic_mode": "numerical_scan",
+      "exp_enclosure": {
+        "exact": 0.9782860911369717,
+        "hi": 1.00000000001,
+        "lo": 0.9570436761020553,
+        "valid": true
+      },
+      "peak_sub_eps_accum_q15": 0,
+      "quadratic_drift_alert": false,
+      "recommended_action": "nominal",
+      "sub_eps_stealth_alert": false
+    },
+    {
+      "agent": "GateEnvelopeMutatorAgent",
+      "epistemic_mode": "numerical_scan",
+      "pareto_floor_honored": true,
+      "proposed_envelope": {
+        "clamp_alpha_q15": 16384,
+        "eps_q15": 160,
+        "max_resync_ticks": 32,
+        "max_sq_err_q15": 8192,
+        "min_margin_q15": 512,
+        "sub_eps_drift_cap_q15": 512
+      },
+      "rationale": "Pareto anti-reward-hacking floor raised eps_q15 to preserve 0-byte Free-Will savings."
+    },
+    {
+      "agent": "SymbolicCounterexampleAgent",
+      "already_proved_in_lean": false,
+      "candidate_lemma_name": "cegis_env_eps128_cap512",
+      "epistemic_mode": "numerical_scan",
+      "ibp_width_q15": 259,
+      "known_proved_domains": [
+        "clamped_transition_step",
+        "envelope_boundary_domain",
+        "general_core",
+        "ibp_relu_box",
+        "non_vacuity_witness",
+        "q15_mul_no_overflow",
+        "q15_saturation_box",
+        "spectral_quadratic_guard",
+        "sub_epsilon_drift_guard"
+      ],
+      "lemma_source": "theorem cegis_env_eps128_cap512 :\n    envelopeValid { epsQ15 := 128, maxSqErrQ15 := 8192, minMarginQ15 := 512, clampAlphaQ15 := 16384, subEpsDriftCapQ15 := 512, maxResyncTicks := 32 } := by\n  unfold envelopeValid Q15_MIN Q15_MAX\n  omega\n",
+      "witness_source": "theorem witness_cegis_env_eps128_cap512 : \u2203 e : ShardEnvelope, envelopeValid e :=\n  \u27e8{ epsQ15 := 128, maxSqErrQ15 := 8192, minMarginQ15 := 512, clampAlphaQ15 := 16384, subEpsDriftCapQ15 := 512, maxResyncTicks := 32 }, cegis_env_eps128_cap512\u27e9\n"
+    }
+  ],
+  "domain_id": "quantum_control",
+  "epistemic_mode": "numerical_scan",
+  "risk_mlp_ibp_box_q15": [
+    14646,
+    14766
+  ],
+  "risk_mlp_q15": 14704,
+  "schema_version": "agent_plan_v1",
+  "zero_external_ai": true
+}

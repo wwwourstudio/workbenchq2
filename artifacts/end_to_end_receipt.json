@@ -1,0 +1,83 @@
+{
+  "digest_hex": "090335129318be60d9018e38eb51621072e7403a7b20b740ca983e2a9d907734",
+  "diverge_mask": [
+    227
+  ],
+  "domain_hash": "bc5284900ff720266f9a4df22ee6ab1eb1727c189d929e35b7f9d97e6653f3c2",
+  "domain_id": "quantum_control",
+  "envelope": {
+    "clamp_alpha_q15": 16384,
+    "eps_q15": 128,
+    "max_resync_ticks": 32,
+    "max_sq_err_q15": 8192,
+    "min_margin_q15": 512,
+    "sub_eps_drift_cap_q15": 512
+  },
+  "epistemic_mode": "numerical_scan",
+  "lean_host_status": {
+    "epistemic_mode": "numerical_scan",
+    "executed": false,
+    "kernel_verified": false,
+    "note": "Host Lean 4 (`lake`) not installed; static token/structure gate passed; run `lake build` locally for kernel check."
+  },
+  "pred_q15": [
+    -30745,
+    -15168,
+    63,
+    64,
+    -63,
+    7752,
+    15482,
+    30592
+  ],
+  "prev_window_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "q15_wire_format": "i32_v1",
+  "resync_mask": [
+    227
+  ],
+  "schema_version": "end_to_end_receipt_v1",
+  "sealed_window_hash": "735ec21b6d73c9ff851e4ece7b9ec1000bf848b3fb10f38f23e3de03fa7977a3",
+  "seed_id": 1337,
+  "sq_err_q15": [
+    48,
+    21,
+    0,
+    0,
+    0,
+    13,
+    32,
+    61
+  ],
+  "state_q15": [
+    -32768,
+    -16384,
+    -1,
+    0,
+    1,
+    8192,
+    16384,
+    32767
+  ],
+  "target_q15": [
+    -32000,
+    -16000,
+    127,
+    128,
+    -128,
+    8400,
+    16500,
+    32000
+  ],
+  "weights_bundle_sha256": "a7d2cb1e8b3af47429f1dc3404749ea862b7ea83903a8a0e0e481cf92db130d9",
+  "weights_q15": [
+    29491,
+    28672,
+    29184,
+    28160,
+    29696,
+    28416,
+    28928,
+    29184
+  ],
+  "window_nonce": 1
+}

@@ -1,0 +1,529 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account profile, active monthly subscription tier ($29 Starter w/ 7-day trial, $200 Pro, $1,000 Quantum Lab), token balance, and membership-gated PAYG token balance.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^https?://.*$"
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["free", "pro", "lab"],
+          "maxLength": 16
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["monthly", "annual"],
+          "maxLength": 16
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["active", "trialing", "canceled"],
+          "maxLength": 16
+        },
+        "dailyPromptCount": {
+          "type": "integer"
+        },
+        "usageDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "tokenBalance": {
+          "type": "integer"
+        },
+        "paygTokenBalance": {
+          "type": "integer"
+        },
+        "tokensUsed": {
+          "type": "integer"
+        },
+        "trialEndsAtMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "tier",
+        "billingCycle",
+        "subscriptionStatus",
+        "dailyPromptCount",
+        "usageDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Saved user AI conversation thread metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "modelId": {
+          "type": "string",
+          "enum": [
+            "workbench-jepa-q15-fast",
+            "workbench-jepa-q15-balanced",
+            "workbench-jepa-q15-deep",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-4-carbon"
+          ],
+          "maxLength": 64
+        },
+        "messageCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "modelId", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual turn message stored under a user-owned chat thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"],
+          "maxLength": 16
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000
+        },
+        "modelId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "threadId", "ownerId", "role", "content", "modelId", "createdAt"]
+    },
+    "QuantumWorkspace": {
+      "title": "QuantumWorkspace",
+      "description": "Saved OpenQASM 3.0 circuit, Q15 GateEnvelope parameters, and distilled weights.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "presetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "qasmSource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "epsQ15": {
+          "type": "integer"
+        },
+        "maxDeltaQ15": {
+          "type": "integer"
+        },
+        "maxResyncTicks": {
+          "type": "integer"
+        },
+        "batchWindowTicks": {
+          "type": "integer"
+        },
+        "weightsQ15": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "presetId",
+        "qasmSource",
+        "epsQ15",
+        "maxDeltaQ15",
+        "maxResyncTicks",
+        "batchWindowTicks",
+        "weightsQ15",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuantumMesh": {
+      "title": "QuantumMesh",
+      "description": "Shared multi-QPU online cluster coordinating GateEnvelope bounds and OpenQASM circuits across multiple synced quantum computers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "joinCode": { "type": "string", "minLength": 8, "maxLength": 24, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "activePresetId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "epsQ15": { "type": "integer" },
+        "maxDeltaQ15": { "type": "integer" },
+        "maxResyncTicks": { "type": "integer" },
+        "windowHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "logicalParityMask": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "name", "joinCode", "activePresetId",
+        "epsQ15", "maxDeltaQ15", "maxResyncTicks", "windowHash", "createdAt", "updatedAt"
+      ]
+    },
+    "MeshMember": {
+      "title": "MeshMember",
+      "description": "Verified operator authorized to sync quantum computers onto a shared QuantumMesh.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "meshId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "operator"], "maxLength": 16 },
+        "joinCode": { "type": "string", "minLength": 8, "maxLength": 24, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "meshId", "displayName", "role", "joinCode", "joinedAt"]
+    },
+    "MeshQpuNode": {
+      "title": "MeshQpuNode",
+      "description": "Online quantum computer node connected through WebGPU (wgpu) and synced inside a QuantumMesh.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "meshId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "operatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "providerId": {
+          "type": "string",
+          "enum": [
+            "google_quantum", "ibm", "quantinuum", "ionq", "quera", "rigetti",
+            "iqm", "pasqal", "xanadu", "dwave", "aws_braket", "local_wgpu"
+          ],
+          "maxLength": 32
+        },
+        "providerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "backendId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "modality": { "type": "string", "enum": ["superconducting_50q", "trapped_ion_32q", "neutral_atom_64q"], "maxLength": 32 },
+        "transportMode": { "type": "string", "enum": ["browser_webgpu", "native_wgpu_daemon"], "maxLength": 32 },
+        "endpointUrl": { "type": "string", "minLength": 8, "maxLength": 256, "pattern": "^(https?|wgpu)://.*$" },
+        "qubitCapacity": { "type": "integer" },
+        "status": { "type": "string", "enum": ["synced", "calibrating", "degraded", "offline"], "maxLength": 24 },
+        "wgpuVerified": { "type": "boolean" },
+        "measuredGpuUs": { "type": "number" },
+        "t1Us": { "type": "number" },
+        "gateErr2Q": { "type": "number" },
+        "shotsAllocated": { "type": "integer" },
+        "shotsSavedByWgpu": { "type": "integer" },
+        "lastWindowHash": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "logicalParity": { "type": "integer" },
+        "faultInjectedCount": { "type": "integer" },
+        "lastFlipMode": { "type": "string", "enum": ["fault_injection", "logical_x_flip", "sync_all"], "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "meshId", "ownerId", "operatorName", "providerId", "providerName",
+        "backendId", "modality", "transportMode", "endpointUrl", "qubitCapacity",
+        "status", "wgpuVerified", "measuredGpuUs", "t1Us", "gateErr2Q",
+        "shotsAllocated", "shotsSavedByWgpu", "lastWindowHash", "createdAt", "updatedAt"
+      ]
+    },
+    "MeshOperation": {
+      "title": "MeshOperation",
+      "description": "Immutable multi-user Super-QPU operation event (sync_all, fault_injection, logical_x_flip, fault_burst, qec_recover).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "meshId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "opType": { "type": "string", "enum": ["sync_all", "fault_injection", "logical_x_flip", "logical_all_x", "fault_burst", "qec_recover"], "maxLength": 24 },
+        "targetNodeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "resultingParityMask": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "meshId", "actorUid", "actorName", "opType",
+        "targetNodeId", "targetLabel", "detail", "resultingParityMask", "createdAt"
+      ]
+    },
+    "ResearchReport": {
+      "title": "ResearchReport",
+      "description": "Saved Deep Research synthesis report and verified citation links owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "agent": { "type": "string", "enum": ["deep-research-preview-04-2026", "deep-research-max-preview-04-2026", "local-jepa-research-v2"], "maxLength": 64 },
+        "interactionId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "reportMarkdown": { "type": "string", "minLength": 1, "maxLength": 120000 },
+        "citations": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "title", "prompt", "agent", "interactionId",
+        "reportMarkdown", "citations", "createdAt", "updatedAt"
+      ]
+    },
+    "VerifiedQuantumRun": {
+      "title": "VerifiedQuantumRun",
+      "description": "Immutable verified quantum circuit execution and QIR compilation receipt used as persistent experience memory for AI Chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 480 },
+        "qasmSource": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "providerId": {
+          "type": "string",
+          "enum": [
+            "google_quantum", "ibm", "quantinuum", "ionq", "quera", "rigetti",
+            "iqm", "pasqal", "xanadu", "dwave", "aws_braket", "local_wgpu"
+          ],
+          "maxLength": 32
+        },
+        "backendId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "modality": { "type": "string", "enum": ["superconducting_50q", "trapped_ion_32q", "neutral_atom_64q"], "maxLength": 32 },
+        "executionMode": { "type": "string", "enum": ["simulated_qir", "dry_run_calibrated", "live_proxy_forwarded"], "maxLength": 32 },
+        "numQubits": { "type": "integer" },
+        "gateCount": { "type": "integer" },
+        "optimizedGateCount": { "type": "integer" },
+        "latencyReductionPct": { "type": "number" },
+        "mitigatedFidelityPct": { "type": "number" },
+        "expectationZ": { "type": "number" },
+        "topBitstring": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "shots": { "type": "integer" },
+        "guardrailPassed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "label", "summary", "qasmSource", "providerId", "backendId",
+        "modality", "executionMode", "numQubits", "gateCount", "optimizedGateCount",
+        "latencyReductionPct", "mitigatedFidelityPct", "expectationZ", "topBitstring",
+        "shots", "guardrailPassed", "createdAt"
+      ]
+    },
+    "WikiPaper": {
+      "title": "WikiPaper",
+      "description": "Lean 4 Tier-1 verified scientific paper, Q&A knowledge pairs, CEGIS auto-repair trace, and JEPA curriculum receipt.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "domain": {
+          "type": "string",
+          "enum": ["q15_core", "quantum_control", "dynamical_physics", "robotics_control", "materials_lattice"],
+          "maxLength": 32
+        },
+        "abstract": { "type": "string", "minLength": 1, "maxLength": 2400 },
+        "methodology": { "type": "string", "minLength": 1, "maxLength": 2400 },
+        "empiricalTelemetry": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "summaryPoints": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 320 }
+        },
+        "theoremName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "leanSource": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "witnessSource": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "statementSha256": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "axiomTier": { "type": "string", "enum": ["tier1"], "maxLength": 16 },
+        "compilerMode": { "type": "string", "enum": ["lean4_kernel", "hybrid_ast_verifier"], "maxLength": 32 },
+        "repairIterations": { "type": "integer" },
+        "repairLog": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pass": { "type": "integer" },
+              "diagnostics": { "type": "array", "items": { "type": "string", "maxLength": 320 } },
+              "appliedFix": { "type": "string", "maxLength": 320 },
+              "passed": { "type": "boolean" }
+            }
+          }
+        },
+        "qaPairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 80 },
+              "question": { "type": "string", "maxLength": 320 },
+              "answer": { "type": "string", "maxLength": 1400 },
+              "citedTheorem": { "type": "string", "maxLength": 120 }
+            }
+          }
+        },
+        "jepaTaught": { "type": "boolean" },
+        "jepaGeneration": { "type": "integer" },
+        "jepaOodBeforeQ15": { "type": "integer" },
+        "jepaOodAfterQ15": { "type": "integer" },
+        "freivaldsPassed": { "type": "boolean" },
+        "citationsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "title", "domain", "abstract", "methodology", "empiricalTelemetry",
+        "summaryPoints", "theoremName", "leanSource", "witnessSource", "statementSha256",
+        "axiomTier", "compilerMode", "repairIterations", "repairLog", "qaPairs",
+        "jepaTaught", "jepaGeneration", "jepaOodBeforeQ15", "jepaOodAfterQ15",
+        "freivaldsPassed", "citationsCount", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user account profile, paid monthly tier state, and daily prompt usage."
+    },
+    "/threads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Saved AI chat threads owned by a verified authenticated user."
+    },
+    "/threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Ordered turns belonging to a parent ChatThread."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/QuantumWorkspace" },
+      "description": "Saved quantum circuits and Q15 gating envelopes owned by a verified user."
+    },
+    "/meshes/{meshId}": {
+      "schema": { "$ref": "#/entities/QuantumMesh" },
+      "description": "Online multi-QPU cluster synchronization state."
+    },
+    "/meshes/{meshId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MeshMember" },
+      "description": "Verified operators authorized in a QuantumMesh."
+    },
+    "/meshes/{meshId}/qpus/{qpuId}": {
+      "schema": { "$ref": "#/entities/MeshQpuNode" },
+      "description": "Live connected quantum computer nodes synced inside a QuantumMesh."
+    },
+    "/meshes/{meshId}/ops/{opId}": {
+      "schema": { "$ref": "#/entities/MeshOperation" },
+      "description": "Real-time multi-user sync, bit-flip, and QEC operation stream within a QuantumMesh."
+    },
+    "/researchReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ResearchReport" },
+      "description": "Cloud-saved Deep Research compiled markdown reports and cited URLs owned by verified operators."
+    },
+    "/verifiedRuns/{runId}": {
+      "schema": { "$ref": "#/entities/VerifiedQuantumRun" },
+      "description": "Immutable verified quantum circuit runs and QIR compilation receipts powering AI Chat experience memory."
+    },
+    "/wikiPapers/{paperId}": {
+      "schema": { "$ref": "#/entities/WikiPaper" },
+      "description": "Self-evolving Lean 4 Tier-1 verified scientific papers, Q&A pairs, auto-repair logs, and JEPA curriculum receipts."
+    }
+  }
+}
+

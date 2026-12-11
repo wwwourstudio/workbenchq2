@@ -1,0 +1,34 @@
+{
+  "byte_length": 706,
+  "epistemic_mode": "numerical_scan",
+  "format": "q15_i16_le_v1",
+  "layout": {
+    "online_enc_q15": [
+      0,
+      8
+    ],
+    "pred_k16_q15": [
+      32,
+      40
+    ],
+    "pred_k1_q15": [
+      16,
+      24
+    ],
+    "pred_k4_q15": [
+      24,
+      32
+    ],
+    "risk_mlp_q15": [
+      40,
+      345
+    ],
+    "target_enc_q15": [
+      8,
+      16
+    ]
+  },
+  "sha256": "a7d2cb1e8b3af47429f1dc3404749ea862b7ea83903a8a0e0e481cf92db130d9",
+  "version": 1,
+  "weight_count": 345
+}

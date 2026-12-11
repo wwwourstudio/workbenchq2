@@ -1,0 +1,372 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { runChatAxiomPipeline } from './server/chatAxiomPipeline.ts';
+import {
+  runInteractiveAssumptionAttack,
+  runJepaChatSynthesis,
+} from './server/jepaChatEngine.ts';
+import { createJepaShardRouter } from './server/jepaShardRouter.ts';
+import { createQpuRouter } from './server/qpuProxy.ts';
+import { createResearchRouter } from './server/researchRouter.ts';
+import { applySecurityHeaders, createRateLimiter } from './server/security.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const distPath = path.resolve(__dirname, 'dist');
+const hasDistBuild = fs.existsSync(path.join(distPath, 'index.html'));
+const isDevCommand =
+  process.env.npm_lifecycle_event === 'dev' ||
+  process.argv.some((arg) => arg === '--port' || arg === '--host');
+const isProduction =
+  !isDevCommand &&
+  (process.env.NODE_ENV === 'production' ||
+    process.env.npm_lifecycle_event === 'start' ||
+    (Boolean(process.env.K_SERVICE) && hasDistBuild));
+
+interface IncomingMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+interface IncomingVerifiedRunSummary {
+  id: string;
+  label: string;
+  summary: string;
+  providerId: string;
+  backendId: string;
+  modality: string;
+  executionMode: string;
+  numQubits: number;
+  gateCount: number;
+  optimizedGateCount: number;
+  latencyReductionPct: number;
+  mitigatedFidelityPct: number;
+  expectationZ: number;
+  topBitstring: string;
+  guardrailPassed: boolean;
+  qasmSource?: string;
+}
+
+interface IncomingLinkedQpuSummary {
+  providerId: string;
+  providerName: string;
+  backendId: string;
+  modality: string;
+  qubitCapacity: number;
+  status: string;
+  t1Us: number;
+  gateErr2Q: number;
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(applySecurityHeaders);
+  app.use(express.json({ limit: '512kb' }));
+
+  const chatRateLimiter = createRateLimiter(30, 60_000);
+  const researchRateLimiter = createRateLimiter(20, 60_000);
+  const qpuRateLimiter = createRateLimiter(30, 60_000);
+  const jepaShardRateLimiter = createRateLimiter(180, 60_000);
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      localEngineReady: true,
+      geminiConfigured: false,
+    });
+  });
+
+  app.use('/api/qpu', createQpuRouter(PORT, qpuRateLimiter));
+  app.use(createJepaShardRouter(__dirname, jepaShardRateLimiter));
+  app.use('/api', createResearchRouter(__dirname, researchRateLimiter));
+
+  // 100% Local Q15 JEPA + Lean 4 + QIR Quantum Solver Chat (Zero External AI)
+  app.post('/api/chat', chatRateLimiter, async (req, res) => {
+    const body = req.body as {
+      messages?: IncomingMessage[];
+      telemetryContext?: string;
+      thinkingMode?: string;
+      verifiedRuns?: IncomingVerifiedRunSummary[];
+      linkedQpus?: IncomingLinkedQpuSummary[];
+      axiomAttack?: {
+        attackMode?: boolean;
+        priorTheoremName?: string;
+        priorAssumptions?: string[];
+        priorNeuralIssues?: string[];
+      };
+    };
+
+    const messages = Array.isArray(body?.messages) ? body.messages.slice(-40) : [];
+    const validMessages = messages.filter(
+      (m) =>
+        m &&
+        (m.role === 'user' || m.role === 'assistant') &&
+        typeof m.content === 'string' &&
+        m.content.trim().length > 0,
+    );
+
+    if (validMessages.length === 0) {
+      res.status(400).json({ error: 'At least one non-empty message is required.' });
+      return;
+    }
+
+    const safeTelemetry =
+      typeof body?.telemetryContext === 'string' ? body.telemetryContext.slice(0, 2400) : '';
+
+    const safeLinkedQpus: IncomingLinkedQpuSummary[] = Array.isArray(body?.linkedQpus)
+      ? body.linkedQpus.slice(0, 12).map((q) => ({
+          providerId: String(q?.providerId ?? 'local_wgpu').slice(0, 32),
+          providerName: String(q?.providerName ?? 'Local WebGPU').slice(0, 80),
+          backendId: String(q?.backendId ?? 'wb_wgpu_50q').slice(0, 80),
+          modality: String(q?.modality ?? 'superconducting_50q').slice(0, 32),
+          qubitCapacity: Math.max(1, Math.min(10000, Math.round(Number(q?.qubitCapacity) || 32))),
+          status: String(q?.status ?? 'synced').slice(0, 24),
+          t1Us: Math.max(0, Number(q?.t1Us) || 180),
+          gateErr2Q: Math.max(0, Math.min(1, Number(q?.gateErr2Q) || 0.004)),
+        }))
+      : [];
+
+    const safeVerifiedRuns: IncomingVerifiedRunSummary[] = Array.isArray(body?.verifiedRuns)
+      ? body.verifiedRuns.slice(0, 16).map((r) => ({
+          id: String(r?.id ?? '').slice(0, 128),
+          label: String(r?.label ?? 'Verified Run').slice(0, 140),
+          summary: String(r?.summary ?? '').slice(0, 480),
+          providerId: String(r?.providerId ?? 'local_wgpu').slice(0, 32),
+          backendId: String(r?.backendId ?? 'wb_wgpu_50q').slice(0, 80),
+          modality: String(r?.modality ?? 'superconducting_50q').slice(0, 32),
+          executionMode: String(r?.executionMode ?? 'simulated_qir').slice(0, 32),
+          numQubits: Math.max(1, Math.min(64, Math.round(Number(r?.numQubits) || 4))),
+          gateCount: Math.max(0, Math.min(5000, Math.round(Number(r?.gateCount) || 0))),
+          optimizedGateCount: Math.max(0, Math.min(5000, Math.round(Number(r?.optimizedGateCount) || 0))),
+          latencyReductionPct: Math.max(0, Math.min(100, Number(r?.latencyReductionPct) || 0)),
+          mitigatedFidelityPct: Math.max(0, Math.min(100, Number(r?.mitigatedFidelityPct) || 0)),
+          expectationZ: Math.max(-1, Math.min(1, Number(r?.expectationZ) || 0)),
+          topBitstring: String(r?.topBitstring ?? '0000').slice(0, 32),
+          guardrailPassed: Boolean(r?.guardrailPassed),
+          qasmSource: typeof r?.qasmSource === 'string' ? r.qasmSource.slice(0, 2000) : undefined,
+        }))
+      : [];
+
+    const clientAbort = new AbortController();
+    let clientClosed = false;
+    const onClose = () => {
+      if (!res.writableFinished) {
+        clientClosed = true;
+        clientAbort.abort();
+      }
+    };
+    res.on('close', onClose);
+    AbortSignal.any([clientAbort.signal, AbortSignal.timeout(75_000)]);
+
+    const writeSse = (payload: Record<string, unknown>) => {
+      if (!clientClosed && !res.writableEnded && !res.destroyed) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    try {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+
+      const latestUserMessage = [...validMessages].reverse().find((m) => m.role === 'user');
+      const latestUserText = latestUserMessage?.content ?? '';
+      const rawAttack = body?.axiomAttack;
+      const axiomReport = await runChatAxiomPipeline(
+        {
+          question: latestUserText,
+          telemetryContext: safeTelemetry,
+          attackMode: Boolean(rawAttack?.attackMode),
+          priorTheoremName:
+            typeof rawAttack?.priorTheoremName === 'string'
+              ? rawAttack.priorTheoremName.slice(0, 120)
+              : undefined,
+          priorAssumptions: Array.isArray(rawAttack?.priorAssumptions)
+            ? rawAttack.priorAssumptions.slice(0, 8).map((s) => String(s).slice(0, 260))
+            : undefined,
+          priorNeuralIssues: Array.isArray(rawAttack?.priorNeuralIssues)
+            ? rawAttack.priorNeuralIssues.slice(0, 8).map((s) => String(s).slice(0, 260))
+            : undefined,
+        },
+        (snapshot) => {
+          writeSse({ axiomReport: snapshot });
+        },
+      );
+
+      await runJepaChatSynthesis({
+        question: latestUserText,
+        messages: validMessages.slice(-16).map((m) => ({
+          role: m.role,
+          content: m.content.slice(0, 8000),
+        })),
+        telemetryContext: safeTelemetry,
+        thinkingMode: body?.thinkingMode,
+        rootDir: __dirname,
+        axiomReport,
+        verifiedRuns: safeVerifiedRuns,
+        linkedQpus: safeLinkedQpus,
+        emitSse: writeSse,
+      });
+
+      if (!clientClosed && !res.writableEnded && !res.destroyed) {
+        res.write('data: [DONE]\n\n');
+        res.end();
+      }
+    } catch (err) {
+      if (clientClosed || res.destroyed) {
+        if (!res.writableEnded) {
+          res.end();
+        }
+        return;
+      }
+      const message =
+        err instanceof Error ? err.message : 'Local JEPA chat engine encountered an error.';
+      if (!res.headersSent) {
+        res.status(500).json({ error: message });
+      } else if (!res.writableEnded && !res.destroyed) {
+        res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+        res.end();
+      }
+    } finally {
+      res.off('close', onClose);
+    }
+  });
+
+  app.post('/api/lean-attack-assumption', chatRateLimiter, (req, res) => {
+    const body = req.body as {
+      theoremName?: unknown;
+      targetKind?: unknown;
+      targetText?: unknown;
+      currentLeanSource?: unknown;
+      allAssumptions?: unknown;
+      allNeuralIssues?: unknown;
+    };
+
+    const theoremName =
+      typeof body?.theoremName === 'string' && body.theoremName.trim()
+        ? body.theoremName.trim().slice(0, 120)
+        : 'chat_bound';
+    const targetKind =
+      body?.targetKind === 'assumption' || body?.targetKind === 'neural' || body?.targetKind === 'all'
+        ? body.targetKind
+        : 'all';
+    const targetText = typeof body?.targetText === 'string' ? body.targetText.slice(0, 400) : undefined;
+    const currentLeanSource =
+      typeof body?.currentLeanSource === 'string' ? body.currentLeanSource.slice(0, 8000) : undefined;
+    const allAssumptions = Array.isArray(body?.allAssumptions)
+      ? body.allAssumptions.slice(0, 8).map((s) => String(s).slice(0, 260))
+      : undefined;
+    const allNeuralIssues = Array.isArray(body?.allNeuralIssues)
+      ? body.allNeuralIssues.slice(0, 8).map((s) => String(s).slice(0, 260))
+      : undefined;
+
+    const result = runInteractiveAssumptionAttack({
+      theoremName,
+      targetKind,
+      targetText,
+      currentLeanSource,
+      allAssumptions,
+      allNeuralIssues,
+    });
+    res.json(result);
+  });
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    next(err);
+  });
+
+  if (!isProduction) {
+    process.env.DISABLE_HMR = process.env.DISABLE_HMR || 'true';
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+const sheetsMap = new Map();
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    prune() {},
+    dispose() {},
+    invalidate() {},
+    decline() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(id) { return id; }
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export default {};
+`);
+    });
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true, hmr: false, ws: false },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const assetsPath = path.join(distPath, 'assets');
+    app.use('/assets', express.static(assetsPath, { maxAge: '1y', immutable: true }));
+    app.use(
+      express.static(distPath, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
+    app.get('*', (_req, res) => {
+      const indexFile = path.join(distPath, 'index.html');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(indexFile, (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).send('Build artifacts not found. Run npm run build first.');
+        }
+      });
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`WorkBench server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start WorkBench server:', err);
+  process.exit(1);
+});

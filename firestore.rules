@@ -1,0 +1,752 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'wwwourstudio@gmail.com'
+        || request.auth.token.email == 'nathan@ourstudio.co'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSafeHttpUrl(url) {
+      return url is string && url.size() >= 8 && url.size() <= 1024 && url.matches('^https?://.*$');
+    }
+
+    function isSafeEndpointUrl(url) {
+      return url is string && url.size() >= 8 && url.size() <= 256 && url.matches('^(https?|wgpu)://.*$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isMeshMember(meshId) {
+      return isVerified() && exists(/databases/$(database)/documents/meshes/$(meshId)/members/$(request.auth.uid));
+    }
+
+    function isValidCitation(item) {
+      return item is map
+        && item.keys().hasAll(['title', 'url'])
+        && item.keys().hasOnly(['title', 'url'])
+        && item.title is string && item.title.size() >= 1 && item.title.size() <= 256
+        && isSafeHttpUrl(item.url);
+    }
+
+    function isValidRepairPass(item) {
+      return item is map
+        && item.keys().hasAll(['pass', 'diagnostics', 'appliedFix', 'passed'])
+        && item.keys().hasOnly(['pass', 'diagnostics', 'appliedFix', 'passed'])
+        && item.pass is int && item.pass >= 1 && item.pass <= 16
+        && item.diagnostics is list && item.diagnostics.size() <= 6
+        && (item.diagnostics.size() == 0 || (item.diagnostics[0] is string && item.diagnostics[0].size() <= 320))
+        && item.appliedFix is string && item.appliedFix.size() <= 320
+        && item.passed is bool;
+    }
+
+    function isValidWikiQaPair(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'question', 'answer', 'citedTheorem'])
+        && item.keys().hasOnly(['id', 'question', 'answer', 'citedTheorem'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 80
+        && item.question is string && item.question.size() >= 1 && item.question.size() <= 320
+        && item.answer is string && item.answer.size() >= 1 && item.answer.size() <= 1400
+        && item.citedTheorem is string && item.citedTheorem.size() >= 1 && item.citedTheorem.size() <= 120;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'email', 'displayName', 'tier', 'billingCycle',
+        'subscriptionStatus', 'dailyPromptCount', 'usageDate', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'photoUrl', 'tier', 'billingCycle',
+        'subscriptionStatus', 'dailyPromptCount', 'usageDate',
+        'tokenBalance', 'paygTokenBalance', 'tokensUsed', 'trialEndsAtMs',
+        'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == userId && isValidId(data.uid)
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+      && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512 && data.photoUrl.matches('^https?://.*$')))
+      && data.tier in ['free', 'pro', 'lab']
+      && data.billingCycle in ['monthly', 'annual']
+      && data.subscriptionStatus in ['active', 'trialing', 'canceled']
+      && data.dailyPromptCount is int && data.dailyPromptCount >= 0 && data.dailyPromptCount <= 10000000
+      && data.usageDate is string && data.usageDate.size() == 10 && data.usageDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      && (!('tokenBalance' in data) || (data.tokenBalance is int && data.tokenBalance >= 0 && data.tokenBalance <= 20000000))
+      && (!('paygTokenBalance' in data) || (data.paygTokenBalance is int && data.paygTokenBalance >= 0 && data.paygTokenBalance <= 50000000))
+      && (!('tokensUsed' in data) || (data.tokensUsed is int && data.tokensUsed >= 0 && data.tokensUsed <= 100000000))
+      && (!('trialEndsAtMs' in data) || (data.trialEndsAtMs is int && data.trialEndsAtMs >= 0 && data.trialEndsAtMs <= 4102444800000))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidChatThread(data, threadId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'title', 'modelId', 'messageCount', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'title', 'modelId', 'messageCount', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == threadId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.modelId in [
+        'workbench-jepa-q15-fast',
+        'workbench-jepa-q15-balanced',
+        'workbench-jepa-q15-deep',
+        'gemini-4-hydrogen',
+        'gemini-4-neon',
+        'gemini-4-carbon'
+      ]
+      && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 5000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, threadId, messageId) {
+      return data.keys().hasAll([
+        'id', 'threadId', 'ownerId', 'role', 'content', 'modelId', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'threadId', 'ownerId', 'role', 'content', 'modelId', 'createdAt'
+      ])
+      && data.id is string && data.id == messageId && isValidId(data.id)
+      && data.threadId is string && data.threadId == threadId && isValidId(data.threadId)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.role in ['user', 'assistant']
+      && data.content is string && data.content.size() >= 1 && data.content.size() <= 32000
+      && data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 64
+      && data.createdAt is timestamp;
+    }
+
+    function isValidQuantumWorkspace(data, workspaceId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'name', 'presetId', 'qasmSource', 'epsQ15',
+        'maxDeltaQ15', 'maxResyncTicks', 'batchWindowTicks', 'weightsQ15', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'name', 'presetId', 'qasmSource', 'epsQ15',
+        'maxDeltaQ15', 'maxResyncTicks', 'batchWindowTicks', 'weightsQ15', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == workspaceId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.presetId is string && data.presetId.size() >= 1 && data.presetId.size() <= 64
+      && data.qasmSource is string && data.qasmSource.size() >= 1 && data.qasmSource.size() <= 8000
+      && data.epsQ15 is int && data.epsQ15 >= 16 && data.epsQ15 <= 2048
+      && data.maxDeltaQ15 is int && data.maxDeltaQ15 >= 256 && data.maxDeltaQ15 <= 32767
+      && data.maxResyncTicks is int && data.maxResyncTicks >= 1 && data.maxResyncTicks <= 512
+      && data.batchWindowTicks is int && data.batchWindowTicks >= 16 && data.batchWindowTicks <= 4096
+      && data.weightsQ15 is list && data.weightsQ15.size() == 4
+      && data.weightsQ15[0] is int && data.weightsQ15[0] >= -32768 && data.weightsQ15[0] <= 32767
+      && data.weightsQ15[1] is int && data.weightsQ15[1] >= -32768 && data.weightsQ15[1] <= 32767
+      && data.weightsQ15[2] is int && data.weightsQ15[2] >= -32768 && data.weightsQ15[2] <= 32767
+      && data.weightsQ15[3] is int && data.weightsQ15[3] >= -32768 && data.weightsQ15[3] <= 32767
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidQuantumMesh(data, meshId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'name', 'joinCode', 'activePresetId',
+        'epsQ15', 'maxDeltaQ15', 'maxResyncTicks', 'windowHash', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'name', 'joinCode', 'activePresetId',
+        'epsQ15', 'maxDeltaQ15', 'maxResyncTicks', 'windowHash', 'logicalParityMask',
+        'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == meshId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.joinCode is string && data.joinCode.size() >= 8 && data.joinCode.size() <= 24 && data.joinCode.matches('^[a-zA-Z0-9\\-]+$')
+      && data.activePresetId is string && data.activePresetId.size() >= 1 && data.activePresetId.size() <= 64
+      && data.epsQ15 is int && data.epsQ15 >= 16 && data.epsQ15 <= 2048
+      && data.maxDeltaQ15 is int && data.maxDeltaQ15 >= 256 && data.maxDeltaQ15 <= 32767
+      && data.maxResyncTicks is int && data.maxResyncTicks >= 1 && data.maxResyncTicks <= 512
+      && data.windowHash is string && data.windowHash.size() >= 8 && data.windowHash.size() <= 128
+      && (!('logicalParityMask' in data) || (data.logicalParityMask is int && data.logicalParityMask >= 0 && data.logicalParityMask <= 1023))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMeshMember(data, meshId, memberId) {
+      return data.keys().hasAll([
+        'uid', 'meshId', 'displayName', 'role', 'joinCode', 'joinedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'meshId', 'displayName', 'role', 'joinCode', 'joinedAt'
+      ])
+      && data.uid is string && data.uid == memberId && isValidId(data.uid)
+      && data.meshId is string && data.meshId == meshId && isValidId(data.meshId)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+      && data.role in ['owner', 'operator']
+      && data.joinCode is string && data.joinCode.size() >= 8 && data.joinCode.size() <= 24 && data.joinCode.matches('^[a-zA-Z0-9\\-]+$')
+      && data.joinedAt is timestamp;
+    }
+
+    function isValidMeshQpuNode(data, meshId, qpuId) {
+      return data.keys().hasAll([
+        'id', 'meshId', 'ownerId', 'operatorName', 'providerId', 'providerName',
+        'backendId', 'modality', 'transportMode', 'endpointUrl', 'qubitCapacity',
+        'status', 'wgpuVerified', 'measuredGpuUs', 't1Us', 'gateErr2Q',
+        'shotsAllocated', 'shotsSavedByWgpu', 'lastWindowHash', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'meshId', 'ownerId', 'operatorName', 'providerId', 'providerName',
+        'backendId', 'modality', 'transportMode', 'endpointUrl', 'qubitCapacity',
+        'status', 'wgpuVerified', 'measuredGpuUs', 't1Us', 'gateErr2Q',
+        'shotsAllocated', 'shotsSavedByWgpu', 'lastWindowHash',
+        'logicalParity', 'faultInjectedCount', 'lastFlipMode',
+        'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == qpuId && isValidId(data.id)
+      && data.meshId is string && data.meshId == meshId && isValidId(data.meshId)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 120
+      && data.providerId in [
+        'google_quantum', 'ibm', 'quantinuum', 'ionq', 'quera', 'rigetti',
+        'iqm', 'pasqal', 'xanadu', 'dwave', 'aws_braket', 'local_wgpu'
+      ]
+      && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80
+      && data.backendId is string && data.backendId.size() >= 1 && data.backendId.size() <= 80
+      && data.modality in ['superconducting_50q', 'trapped_ion_32q', 'neutral_atom_64q']
+      && data.transportMode in ['browser_webgpu', 'native_wgpu_daemon']
+      && isSafeEndpointUrl(data.endpointUrl)
+      && data.qubitCapacity is int && data.qubitCapacity >= 1 && data.qubitCapacity <= 10000
+      && data.status in ['synced', 'calibrating', 'degraded', 'offline']
+      && data.wgpuVerified is bool
+      && (data.measuredGpuUs is number) && data.measuredGpuUs >= 0 && data.measuredGpuUs <= 1000000
+      && (data.t1Us is number) && data.t1Us >= 0 && data.t1Us <= 1000000
+      && (data.gateErr2Q is number) && data.gateErr2Q >= 0 && data.gateErr2Q <= 1
+      && data.shotsAllocated is int && data.shotsAllocated >= 0 && data.shotsAllocated <= 10000000
+      && data.shotsSavedByWgpu is int && data.shotsSavedByWgpu >= 0 && data.shotsSavedByWgpu <= 10000000
+      && data.lastWindowHash is string && data.lastWindowHash.size() >= 8 && data.lastWindowHash.size() <= 128
+      && (!('logicalParity' in data) || (data.logicalParity is int && (data.logicalParity == 0 || data.logicalParity == 1)))
+      && (!('faultInjectedCount' in data) || (data.faultInjectedCount is int && data.faultInjectedCount >= 0 && data.faultInjectedCount <= 100000))
+      && (!('lastFlipMode' in data) || (data.lastFlipMode in ['fault_injection', 'logical_x_flip', 'sync_all']))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMeshOperation(data, meshId, opId) {
+      return data.keys().hasAll([
+        'id', 'meshId', 'actorUid', 'actorName', 'opType',
+        'targetNodeId', 'targetLabel', 'detail', 'resultingParityMask', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'meshId', 'actorUid', 'actorName', 'opType',
+        'targetNodeId', 'targetLabel', 'detail', 'resultingParityMask', 'createdAt'
+      ])
+      && data.id is string && data.id == opId && isValidId(data.id)
+      && data.meshId is string && data.meshId == meshId && isValidId(data.meshId)
+      && data.actorUid is string && isValidId(data.actorUid)
+      && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+      && data.opType in ['sync_all', 'fault_injection', 'logical_x_flip', 'logical_all_x', 'fault_burst', 'qec_recover']
+      && data.targetNodeId is string && data.targetNodeId.size() >= 1 && data.targetNodeId.size() <= 128
+      && data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 120
+      && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 320
+      && data.resultingParityMask is int && data.resultingParityMask >= 0 && data.resultingParityMask <= 1023
+      && data.createdAt is timestamp;
+    }
+
+    function isValidResearchReport(data, reportId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'title', 'prompt', 'agent', 'interactionId',
+        'reportMarkdown', 'citations', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'title', 'prompt', 'agent', 'interactionId',
+        'reportMarkdown', 'citations', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == reportId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 4000
+      && data.agent in [
+        'deep-research-preview-04-2026',
+        'deep-research-max-preview-04-2026',
+        'local-jepa-research-v2'
+      ]
+      && data.interactionId is string && data.interactionId.size() >= 1 && data.interactionId.size() <= 256
+      && data.reportMarkdown is string && data.reportMarkdown.size() >= 1 && data.reportMarkdown.size() <= 120000
+      && data.citations is list && data.citations.size() <= 50
+      && (data.citations.size() < 1 || isValidCitation(data.citations[0]))
+      && (data.citations.size() < 2 || isValidCitation(data.citations[1]))
+      && (data.citations.size() < 3 || isValidCitation(data.citations[2]))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidVerifiedQuantumRun(data, runId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'label', 'summary', 'qasmSource', 'providerId', 'backendId',
+        'modality', 'executionMode', 'numQubits', 'gateCount', 'optimizedGateCount',
+        'latencyReductionPct', 'mitigatedFidelityPct', 'expectationZ', 'topBitstring',
+        'shots', 'guardrailPassed', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'label', 'summary', 'qasmSource', 'providerId', 'backendId',
+        'modality', 'executionMode', 'numQubits', 'gateCount', 'optimizedGateCount',
+        'latencyReductionPct', 'mitigatedFidelityPct', 'expectationZ', 'topBitstring',
+        'shots', 'guardrailPassed', 'createdAt'
+      ])
+      && data.id is string && data.id == runId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.label is string && data.label.size() >= 1 && data.label.size() <= 140
+      && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 480
+      && data.qasmSource is string && data.qasmSource.size() >= 1 && data.qasmSource.size() <= 8000
+      && data.providerId in [
+        'google_quantum', 'ibm', 'quantinuum', 'ionq', 'quera', 'rigetti',
+        'iqm', 'pasqal', 'xanadu', 'dwave', 'aws_braket', 'local_wgpu'
+      ]
+      && data.backendId is string && data.backendId.size() >= 1 && data.backendId.size() <= 80
+      && data.modality in ['superconducting_50q', 'trapped_ion_32q', 'neutral_atom_64q']
+      && data.executionMode in ['simulated_qir', 'dry_run_calibrated', 'live_proxy_forwarded']
+      && data.numQubits is int && data.numQubits >= 1 && data.numQubits <= 64
+      && data.gateCount is int && data.gateCount >= 0 && data.gateCount <= 5000
+      && data.optimizedGateCount is int && data.optimizedGateCount >= 0 && data.optimizedGateCount <= 5000
+      && data.latencyReductionPct is number && data.latencyReductionPct >= 0 && data.latencyReductionPct <= 100
+      && data.mitigatedFidelityPct is number && data.mitigatedFidelityPct >= 0 && data.mitigatedFidelityPct <= 100
+      && data.expectationZ is number && data.expectationZ >= -1 && data.expectationZ <= 1
+      && data.topBitstring is string && data.topBitstring.size() >= 1 && data.topBitstring.size() <= 32
+      && data.shots is int && data.shots >= 1 && data.shots <= 100000
+      && data.guardrailPassed is bool
+      && data.createdAt is timestamp;
+    }
+
+    function isValidWikiPaper(data, paperId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'title', 'domain', 'abstract', 'methodology', 'empiricalTelemetry',
+        'summaryPoints', 'theoremName', 'leanSource', 'witnessSource', 'statementSha256',
+        'axiomTier', 'compilerMode', 'repairIterations', 'repairLog', 'qaPairs',
+        'jepaTaught', 'jepaGeneration', 'jepaOodBeforeQ15', 'jepaOodAfterQ15',
+        'freivaldsPassed', 'citationsCount', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'title', 'domain', 'abstract', 'methodology', 'empiricalTelemetry',
+        'summaryPoints', 'theoremName', 'leanSource', 'witnessSource', 'statementSha256',
+        'axiomTier', 'compilerMode', 'repairIterations', 'repairLog', 'qaPairs',
+        'jepaTaught', 'jepaGeneration', 'jepaOodBeforeQ15', 'jepaOodAfterQ15',
+        'freivaldsPassed', 'citationsCount', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == paperId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
+      && data.domain in ['q15_core', 'quantum_control', 'dynamical_physics', 'robotics_control', 'materials_lattice']
+      && data.abstract is string && data.abstract.size() >= 1 && data.abstract.size() <= 2400
+      && data.methodology is string && data.methodology.size() >= 1 && data.methodology.size() <= 2400
+      && data.empiricalTelemetry is string && data.empiricalTelemetry.size() >= 1 && data.empiricalTelemetry.size() <= 1200
+      && data.summaryPoints is list && data.summaryPoints.size() >= 1 && data.summaryPoints.size() <= 8
+      && data.summaryPoints[0] is string && data.summaryPoints[0].size() >= 1 && data.summaryPoints[0].size() <= 320
+      && (data.summaryPoints.size() < 2 || (data.summaryPoints[1] is string && data.summaryPoints[1].size() <= 320))
+      && data.theoremName is string && data.theoremName.size() >= 1 && data.theoremName.size() <= 120
+      && data.leanSource is string && data.leanSource.size() >= 1 && data.leanSource.size() <= 12000
+      && data.witnessSource is string && data.witnessSource.size() >= 1 && data.witnessSource.size() <= 6000
+      && data.statementSha256 is string && data.statementSha256.size() >= 16 && data.statementSha256.size() <= 128
+      && data.axiomTier == 'tier1'
+      && data.compilerMode in ['lean4_kernel', 'hybrid_ast_verifier']
+      && data.repairIterations is int && data.repairIterations >= 0 && data.repairIterations <= 10
+      && data.repairLog is list && data.repairLog.size() <= 8
+      && (data.repairLog.size() < 1 || isValidRepairPass(data.repairLog[0]))
+      && (data.repairLog.size() < 2 || isValidRepairPass(data.repairLog[1]))
+      && data.qaPairs is list && data.qaPairs.size() <= 16
+      && (data.qaPairs.size() < 1 || isValidWikiQaPair(data.qaPairs[0]))
+      && (data.qaPairs.size() < 2 || isValidWikiQaPair(data.qaPairs[1]))
+      && data.jepaTaught is bool
+      && data.jepaGeneration is int && data.jepaGeneration >= 0 && data.jepaGeneration <= 1000000
+      && data.jepaOodBeforeQ15 is int && data.jepaOodBeforeQ15 >= 0 && data.jepaOodBeforeQ15 <= 1000000
+      && data.jepaOodAfterQ15 is int && data.jepaOodAfterQ15 >= 0 && data.jepaOodAfterQ15 <= 1000000
+      && data.freivaldsPassed is bool
+      && data.citationsCount is int && data.citationsCount >= 0 && data.citationsCount <= 1000000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles, Trial Metering & Owner/Admin-Controlled Entitlements (PII-isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().tier == 'free'
+        && incoming().subscriptionStatus == 'trialing'
+        && incoming().dailyPromptCount == 0
+        && (!('tokenBalance' in incoming()) || incoming().tokenBalance <= 25000)
+        && (!('paygTokenBalance' in incoming()) || incoming().paygTokenBalance == 0)
+        && (!('tokensUsed' in incoming()) || incoming().tokensUsed == 0)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          // Action 1: Profile displayName / photoUrl
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt'])
+          // Action 2: Self-service billing cycle switch
+          || incoming().diff(existing()).affectedKeys().hasOnly(['billingCycle', 'updatedAt'])
+          // Action 3: Monotonic token-use fee consumption (cannot mint tokens or reset same-day counter)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'tokenBalance', 'paygTokenBalance', 'tokensUsed', 'dailyPromptCount', 'usageDate', 'updatedAt'
+            ])
+            && (!('tokensUsed' in existing()) || incoming().tokensUsed >= existing().tokensUsed)
+            && (
+              incoming().usageDate != existing().usageDate
+              || incoming().dailyPromptCount >= existing().dailyPromptCount
+            )
+            && (
+              ('tokenBalance' in existing() && incoming().tokenBalance <= existing().tokenBalance)
+              || (!('tokenBalance' in existing()) && incoming().tokenBalance <= 25000)
+            )
+            && (
+              ('paygTokenBalance' in existing() && incoming().paygTokenBalance <= existing().paygTokenBalance)
+              || (!('paygTokenBalance' in existing()) && incoming().paygTokenBalance == 0)
+            )
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // 2. User-Owned Chat Threads
+    match /threads/{threadId} {
+      allow get: if isValidId(threadId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(threadId)
+        && isVerified()
+        && isValidChatThread(incoming(), threadId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(threadId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && isValidChatThread(incoming(), threadId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelId', 'messageCount', 'updatedAt']);
+
+      allow delete: if isValidId(threadId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // 3. Messages inside a Chat Thread (Master Gate against parent thread)
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId)
+          && isValidId(messageId)
+          && isVerified()
+          && (
+            get(/databases/$(database)/documents/threads/$(threadId)).data.ownerId == request.auth.uid
+            || isAdmin()
+          );
+
+        allow list: if isValidId(threadId)
+          && isVerified()
+          && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isValidId(threadId)
+          && isValidId(messageId)
+          && isVerified()
+          && isValidChatMessage(incoming(), threadId, messageId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/threads/$(threadId)).data.ownerId == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isValidId(threadId)
+          && isValidId(messageId)
+          && isVerified()
+          && (
+            get(/databases/$(database)/documents/threads/$(threadId)).data.ownerId == request.auth.uid
+            || isAdmin()
+          );
+      }
+    }
+
+    // 4. Saved Quantum Workspaces
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(workspaceId)
+        && isVerified()
+        && isValidQuantumWorkspace(incoming(), workspaceId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(workspaceId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && isValidQuantumWorkspace(incoming(), workspaceId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'presetId', 'qasmSource', 'epsQ15', 'maxDeltaQ15',
+          'maxResyncTicks', 'batchWindowTicks', 'weightsQ15', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(workspaceId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 5. Online Multi-QPU Quantum Meshes
+    match /meshes/{meshId} {
+      allow get: if isValidId(meshId) && isVerified() && (existing().ownerId == request.auth.uid || isMeshMember(meshId) || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(meshId)
+        && isVerified()
+        && isValidQuantumMesh(incoming(), meshId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(meshId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isMeshMember(meshId) || isAdmin())
+        && isValidQuantumMesh(incoming(), meshId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().joinCode == existing().joinCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'activePresetId', 'epsQ15', 'maxDeltaQ15', 'maxResyncTicks', 'windowHash',
+          'logicalParityMask', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(meshId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /members/{memberId} {
+        allow get: if isValidId(meshId) && isValidId(memberId) && isVerified() && (
+          memberId == request.auth.uid || isMeshMember(meshId) || isAdmin()
+        );
+        allow list: if isValidId(meshId) && isVerified() && (
+          existing().uid == request.auth.uid || isMeshMember(meshId) || isAdmin()
+        );
+
+        allow create: if isValidId(meshId)
+          && isValidId(memberId)
+          && isVerified()
+          && isValidMeshMember(incoming(), meshId, memberId)
+          && incoming().uid == request.auth.uid
+          && incoming().joinedAt == request.time
+          && (
+            (incoming().role == 'owner' && get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid)
+            || (incoming().role == 'operator' && incoming().joinCode == get(/databases/$(database)/documents/meshes/$(meshId)).data.joinCode)
+          );
+
+        allow update: if false;
+
+        allow delete: if isValidId(meshId) && isValidId(memberId) && isVerified() && (
+          memberId == request.auth.uid
+          || get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+          || isAdmin()
+        );
+      }
+
+      match /qpus/{qpuId} {
+        allow get: if isValidId(meshId) && isValidId(qpuId) && isVerified() && (
+          existing().ownerId == request.auth.uid || isMeshMember(meshId) || isAdmin()
+        );
+        allow list: if isValidId(meshId) && isVerified() && (
+          existing().ownerId == request.auth.uid || isMeshMember(meshId) || isAdmin()
+        );
+
+        allow create: if isValidId(meshId)
+          && isValidId(qpuId)
+          && isVerified()
+          && isValidMeshQpuNode(incoming(), meshId, qpuId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isMeshMember(meshId)
+            || get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+          );
+
+        allow update: if isValidId(meshId)
+          && isValidId(qpuId)
+          && isVerified()
+          && (
+            existing().ownerId == request.auth.uid
+            || get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+            || isMeshMember(meshId)
+            || isAdmin()
+          )
+          && isValidMeshQpuNode(incoming(), meshId, qpuId)
+          && incoming().id == existing().id
+          && incoming().meshId == existing().meshId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'wgpuVerified', 'measuredGpuUs', 't1Us', 'gateErr2Q',
+            'shotsAllocated', 'shotsSavedByWgpu', 'lastWindowHash',
+            'logicalParity', 'faultInjectedCount', 'lastFlipMode', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(meshId)
+          && isValidId(qpuId)
+          && isVerified()
+          && (
+            existing().ownerId == request.auth.uid
+            || get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+            || isAdmin()
+          );
+      }
+
+      match /ops/{opId} {
+        allow get: if isValidId(meshId) && isValidId(opId) && isVerified() && (
+          get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+          || isMeshMember(meshId)
+          || isAdmin()
+        );
+        allow list: if isValidId(meshId) && isVerified() && (
+          get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+          || isMeshMember(meshId)
+          || isAdmin()
+        );
+
+        allow create: if isValidId(meshId)
+          && isValidId(opId)
+          && isVerified()
+          && isValidMeshOperation(incoming(), meshId, opId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            isMeshMember(meshId)
+            || get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+            || isAdmin()
+          );
+
+        allow update: if false;
+
+        allow delete: if isValidId(meshId)
+          && isValidId(opId)
+          && isVerified()
+          && (
+            get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+            || isAdmin()
+          );
+      }
+    }
+
+    // 6. Cloud-Saved Deep Research Reports
+    match /researchReports/{reportId} {
+      allow get: if isValidId(reportId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(reportId)
+        && isVerified()
+        && isValidResearchReport(incoming(), reportId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(reportId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && isValidResearchReport(incoming(), reportId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'reportMarkdown', 'citations', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(reportId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 7. Immutable Verified Quantum Run Experience Memory (AI Chat Learning Priors)
+    match /verifiedRuns/{runId} {
+      allow get: if isValidId(runId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(runId)
+        && isVerified()
+        && isValidVerifiedQuantumRun(incoming(), runId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isValidId(runId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 8. Self-Evolving Lean-Verified Scientific Wiki Papers
+    match /wikiPapers/{paperId} {
+      allow get: if isValidId(paperId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(paperId)
+        && isVerified()
+        && isValidWikiPaper(incoming(), paperId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(paperId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && isValidWikiPaper(incoming(), paperId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'citationsCount', 'qaPairs', 'jepaTaught', 'jepaGeneration',
+          'jepaOodBeforeQ15', 'jepaOodAfterQ15', 'freivaldsPassed', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(paperId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

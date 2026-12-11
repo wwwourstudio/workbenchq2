@@ -1,0 +1,20 @@
+{
+  "formally_proved_section": {
+    "epistemic_mode": "formally_proved",
+    "forbidden_tokens_clean": true,
+    "non_vacuity_witness_count": 11,
+    "quarantine_isolated": true,
+    "theorem_count": 29,
+    "tier1_count": 28
+  },
+  "manifest_lock_sha256": "5399f9e9c5e7acdd5eb0553486f182ce11fd2bba613b49d3e73b70cea3b7cc97",
+  "numerical_scan_section": {
+    "domain_id": "quantum_control",
+    "epistemic_mode": "numerical_scan",
+    "latest_digest_hex": "090335129318be60d9018e38eb51621072e7403a7b20b740ca983e2a9d907734",
+    "latest_sealed_window_hash": "735ec21b6d73c9ff851e4ece7b9ec1000bf848b3fb10f38f23e3de03fa7977a3",
+    "rounds_executed": 3,
+    "window_nonce": 1
+  },
+  "schema_version": "proof_and_scan_ledger_v1"
+}

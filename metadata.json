@@ -1,0 +1,6 @@
+{
+  "name": "WorkBench",
+  "description": "Universal Rust/Wasm and WebGPU quantum computer interface, multi-dialect OpenQASM 3.0/Quil/QIR transpiler, 3D Regge lattice viewport, and formal audit control plane.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

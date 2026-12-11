@@ -1,0 +1,675 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Network,
+  Play,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  ConnectedQpuNode,
+  GateEnvelope,
+  QpuDispatchLogEntry,
+  QuantumMeshDoc,
+  QuantumSolverResult,
+  UserProfileDoc,
+} from '../types/workbench';
+
+interface MultiQpuMeshModalProps {
+  open: boolean;
+  onClose: () => void;
+  userProfile: UserProfileDoc | null;
+  activeMesh: QuantumMeshDoc | null;
+  ownedMeshes: QuantumMeshDoc[];
+  fleetNodes: ConnectedQpuNode[];
+  dispatchLogs: QpuDispatchLogEntry[];
+  envelope: GateEnvelope;
+  solverResult: QuantumSolverResult;
+  onOpenQpuWizard: () => void;
+  onOpenAuth: (reason: string) => void;
+  onCreateOnlineMesh: (name: string) => Promise<void>;
+  onJoinOnlineMesh: (meshId: string, joinCode: string) => Promise<void>;
+  onSelectOwnedMesh: (mesh: QuantumMeshDoc) => void;
+  onDispatchDistributedRun: () => Promise<void>;
+  onToggleNodeDrift: (nodeId: string) => Promise<void>;
+  onRemoveNode: (nodeId: string) => Promise<void>;
+}
+
+export const MultiQpuMeshModal: React.FC<MultiQpuMeshModalProps> = ({
+  open,
+  onClose,
+  userProfile,
+  activeMesh,
+  ownedMeshes,
+  fleetNodes,
+  dispatchLogs,
+  envelope,
+  solverResult,
+  onOpenQpuWizard,
+  onOpenAuth,
+  onCreateOnlineMesh,
+  onJoinOnlineMesh,
+  onSelectOwnedMesh,
+  onDispatchDistributedRun,
+  onToggleNodeDrift,
+  onRemoveNode,
+}) => {
+  const [newMeshName, setNewMeshName] = useState('Distributed QPU Cluster');
+  const [joinMeshId, setJoinMeshId] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [meshBusy, setMeshBusy] = useState(false);
+  const [dispatchBusy, setDispatchBusy] = useState(false);
+  const [dispatchSettled, setDispatchSettled] = useState(false);
+  const [pingingNodeId, setPingingNodeId] = useState<string | null>(null);
+  const [nodePingSettled, setNodePingSettled] = useState(false);
+  const [nodePingResult, setNodePingResult] = useState<{
+    nodeId: string;
+    backendId: string;
+    providerName: string;
+    reachable: boolean;
+    status: number;
+    latencyMs: number;
+    detail: string;
+  } | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [meshError, setMeshError] = useState<string | null>(null);
+  const settleTimersRef = useRef<{ dispatch?: number; ping?: number }>({});
+
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(settleTimersRef.current.dispatch);
+      window.clearTimeout(settleTimersRef.current.ping);
+    };
+  }, []);
+
+  const stats = useMemo(() => {
+    const synced = fleetNodes.filter((n) => n.status === 'synced');
+    const totalQubits = synced.reduce((acc, n) => acc + n.qubitCapacity, 0);
+    const totalShotsSent = fleetNodes.reduce((acc, n) => acc + n.shotsAllocated, 0);
+    const totalShotsSaved = fleetNodes.reduce((acc, n) => acc + n.shotsSavedByWgpu, 0);
+    const avgGpuUs =
+      fleetNodes.length > 0
+        ? fleetNodes.reduce((acc, n) => acc + n.measuredGpuUs, 0) / fleetNodes.length
+        : 0;
+    return {
+      syncedCount: synced.length,
+      totalCount: fleetNodes.length,
+      totalQubits,
+      totalShotsSent,
+      totalShotsSaved,
+      avgGpuUs,
+    };
+  }, [fleetNodes]);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleCreateMesh = async () => {
+    if (!userProfile) {
+      onOpenAuth('Sign in or create an account to create a live online Multi-QPU Mesh.');
+      return;
+    }
+    setMeshBusy(true);
+    setMeshError(null);
+    try {
+      await onCreateOnlineMesh(newMeshName.trim() || 'Quantum Mesh');
+    } catch (err) {
+      setMeshError(err instanceof Error ? err.message : 'Unable to create online mesh.');
+    } finally {
+      setMeshBusy(false);
+    }
+  };
+
+  const handleJoinMesh = async () => {
+    if (!userProfile) {
+      onOpenAuth('Sign in or create an account to join a shared online Multi-QPU Mesh.');
+      return;
+    }
+    if (!joinMeshId.trim() || !joinCode.trim()) {
+      setMeshError('Enter both Mesh ID and Join Code.');
+      return;
+    }
+    setMeshBusy(true);
+    setMeshError(null);
+    try {
+      await onJoinOnlineMesh(joinMeshId.trim(), joinCode.trim());
+      setJoinMeshId('');
+      setJoinCode('');
+    } catch {
+      setMeshError('Mesh ID or Join Code did not match an active online cluster.');
+    } finally {
+      setMeshBusy(false);
+    }
+  };
+
+  const handleRunDistributed = async () => {
+    setDispatchSettled(false);
+    setDispatchBusy(true);
+    try {
+      await onDispatchDistributedRun();
+      window.clearTimeout(settleTimersRef.current.dispatch);
+      setDispatchSettled(true);
+      settleTimersRef.current.dispatch = window.setTimeout(() => setDispatchSettled(false), 850);
+    } finally {
+      setDispatchBusy(false);
+    }
+  };
+
+  const handlePingMeshQpu = async (node: ConnectedQpuNode) => {
+    setNodePingSettled(false);
+    setPingingNodeId(node.id);
+    const t0 = performance.now();
+    try {
+      const resp = await fetch('/api/qpu/probe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ providerId: node.providerId }),
+      });
+      const data = (await resp.json()) as {
+        reachable?: boolean;
+        status?: number;
+        latencyMs?: number;
+        label?: string;
+      };
+      const fallbackMs = Math.max(1, Math.round(performance.now() - t0));
+      const latencyMs = typeof data.latencyMs === 'number' ? data.latencyMs : fallbackMs;
+      const status = typeof data.status === 'number' ? data.status : 0;
+      const reachable = Boolean(data.reachable);
+      setNodePingResult({
+        nodeId: node.id,
+        backendId: node.backendId,
+        providerName: data.label ?? node.providerName,
+        reachable,
+        status,
+        latencyMs,
+        detail: reachable
+          ? `${node.backendId} responded HTTP ${status} in ${latencyMs} ms · WGPU pre-gate (${node.measuredGpuUs.toFixed(2)} µs) aligned`
+          : `${node.backendId} probe timed out (${latencyMs} ms) — mesh shots stay buffered on WebGPU`,
+      });
+    } catch {
+      const fallbackMs = Math.max(1, Math.round(performance.now() - t0));
+      setNodePingResult({
+        nodeId: node.id,
+        backendId: node.backendId,
+        providerName: node.providerName,
+        reachable: false,
+        status: 0,
+        latencyMs: fallbackMs,
+        detail: `Network error pinging ${node.backendId} via /api/qpu/probe.`,
+      });
+    } finally {
+      setPingingNodeId(null);
+      window.clearTimeout(settleTimersRef.current.ping);
+      setNodePingSettled(true);
+      settleTimersRef.current.ping = window.setTimeout(() => setNodePingSettled(false), 850);
+    }
+  };
+
+  const copyInvite = () => {
+    if (!activeMesh) return;
+    const text = `WorkBench Multi-QPU Mesh\nMesh ID: ${activeMesh.id}\nJoin Code: ${activeMesh.joinCode}`;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 1600);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:px-4 sm:py-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Multi-QPU Online Sync Mesh"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-white/[0.12] bg-[#0B0B0E] shadow-2xl sm:rounded-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4 border-b border-white/[0.08] px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-base sm:text-lg font-semibold text-white">
+              Multi-QPU Online Sync &amp; Shot Orchestrator
+            </h2>
+            <p className="mt-0.5 text-xs text-[#8E8E98]">
+              Synchronize multiple quantum computers online, partition circuits across combined qubits, and auto-reroute around drift.
+            </p>
+          </div>
+          <div className="flex w-full sm:w-auto shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenQpuWizard();
+              }}
+              className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141418] px-3 py-1.5 text-xs font-medium text-white hover:border-[#FF5516]"
+            >
+              <Plus className="h-3.5 w-3.5 text-[#FF5516]" />
+              <span>Add QPU Node</span>
+            </button>
+            <button
+              type="button"
+              disabled={dispatchBusy || stats.syncedCount === 0}
+              onClick={() => void handleRunDistributed()}
+              className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg bg-[#FF5516] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#FF6A33] disabled:opacity-45"
+            >
+              <Play className="h-3.5 w-3.5" />
+              <span>{dispatchBusy ? 'Syncing Mesh...' : 'Sync & Dispatch Shots'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="ml-auto sm:ml-0 flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141418] px-3 sm:px-2.5 py-1.5 text-xs font-medium text-[#D4D4DC] transition-colors hover:border-white/30 hover:text-white"
+              aria-label="Close multi-QPU sync"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Close</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+          {/* Cluster KPI Strip */}
+          <div className="grid grid-cols-2 gap-3 font-mono text-xs tabular-nums sm:grid-cols-4">
+            <div
+              className={`wb-telemetry-card rounded-lg border border-white/[0.08] bg-[#111116] p-3.5 ${
+                dispatchBusy || pingingNodeId
+                  ? 'wb-telemetry-card--pinging'
+                  : dispatchSettled
+                  ? 'wb-telemetry-card--settled'
+                  : ''
+              }`}
+            >
+              <div className="text-[11px] text-[#8E8E98]">Synced Online QPUs</div>
+              <div className="mt-1 text-lg font-semibold text-white">
+                {stats.syncedCount} / {stats.totalCount}
+              </div>
+              <div className="mt-0.5 text-[11px] text-emerald-400">
+                {activeMesh ? `Cloud Mesh: ${activeMesh.name}` : 'Local Multi-QPU Fleet'}
+              </div>
+            </div>
+
+            <div
+              className={`wb-telemetry-card rounded-lg border border-white/[0.08] bg-[#111116] p-3.5 ${
+                dispatchBusy || pingingNodeId
+                  ? 'wb-telemetry-card--pinging'
+                  : dispatchSettled
+                  ? 'wb-telemetry-card--settled'
+                  : ''
+              }`}
+            >
+              <div className="text-[11px] text-[#8E8E98]">Pooled Qubit Capacity</div>
+              <div className="mt-1 text-lg font-semibold text-white">{stats.totalQubits}Q</div>
+              <div className="mt-0.5 text-[11px] text-[#8E8E98]">
+                Active circuit: {solverResult.numQubits}Q ({solverResult.presetId})
+              </div>
+            </div>
+
+            <div
+              className={`wb-telemetry-card rounded-lg border border-white/[0.08] bg-[#111116] p-3.5 ${
+                dispatchBusy || pingingNodeId
+                  ? 'wb-telemetry-card--pinging'
+                  : dispatchSettled
+                  ? 'wb-telemetry-card--settled'
+                  : ''
+              }`}
+            >
+              <div className="text-[11px] text-[#8E8E98]">Shots Saved by wgpu</div>
+              <div className="mt-1 text-lg font-semibold text-emerald-400">
+                {stats.totalShotsSaved.toLocaleString()}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#8E8E98]">
+                {stats.totalShotsSent.toLocaleString()} sent to hardware
+              </div>
+            </div>
+
+            <div
+              className={`wb-telemetry-card rounded-lg border border-white/[0.08] bg-[#111116] p-3.5 ${
+                dispatchBusy || pingingNodeId
+                  ? 'wb-telemetry-card--pinging'
+                  : dispatchSettled
+                  ? 'wb-telemetry-card--settled'
+                  : ''
+              }`}
+            >
+              <div className="text-[11px] text-[#8E8E98]">Mean wgpu Pre-Gate</div>
+              <div className="mt-1 text-lg font-semibold text-[#FF5516]">
+                {stats.avgGpuUs.toFixed(2)} µs
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#8E8E98]">
+                Env eps={envelope.epsQ15} · W={envelope.batchWindowTicks}
+              </div>
+            </div>
+          </div>
+
+          {/* Real-Time Cloud Mesh Sync Controls */}
+          <div className="rounded-lg border border-white/[0.08] bg-[#08080B] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Network className="h-4 w-4 text-[#FF5516]" />
+                <div>
+                  <div className="text-xs font-semibold text-white">
+                    Live Cloud Cluster Sync (Cross-Device &amp; Multi-Operator)
+                  </div>
+                  <div className="text-[11px] text-[#8E8E98]">
+                    Create or join a shared Mesh ID so separate browsers, teams, and local wgpu rigs sync QPU state in real time.
+                  </div>
+                </div>
+              </div>
+
+              {activeMesh && (
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                  <span className="rounded border border-emerald-500/30 bg-emerald-950/20 px-2.5 py-1 text-emerald-300">
+                    ID: {activeMesh.id} · Code: {activeMesh.joinCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={copyInvite}
+                    className="flex items-center gap-1 rounded border border-white/[0.1] bg-[#141418] px-2.5 py-1 text-white hover:border-[#FF5516]"
+                  >
+                    {copiedInvite ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedInvite ? 'Copied' : 'Copy Invite'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newMeshName}
+                  onChange={(e) => setNewMeshName(e.target.value)}
+                  placeholder="New cluster name..."
+                  className="min-w-0 flex-1 rounded border border-white/[0.1] bg-[#111116] px-3 py-1.5 text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={meshBusy}
+                  onClick={() => void handleCreateMesh()}
+                  className="shrink-0 rounded bg-white px-3.5 py-1.5 text-xs font-semibold text-[#050505] hover:bg-[#E4E4EA] disabled:opacity-50"
+                >
+                  Create Live Mesh
+                </button>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={joinMeshId}
+                  onChange={(e) => setJoinMeshId(e.target.value)}
+                  placeholder="Mesh ID (mesh_...)"
+                  className="min-w-0 flex-1 rounded border border-white/[0.1] bg-[#111116] px-2.5 py-1.5 font-mono text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  placeholder="Code"
+                  className="w-24 rounded border border-white/[0.1] bg-[#111116] px-2.5 py-1.5 font-mono text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={meshBusy}
+                  onClick={() => void handleJoinMesh()}
+                  className="shrink-0 rounded border border-white/[0.14] bg-[#141418] px-3 py-1.5 text-xs font-medium text-white hover:border-[#FF5516] disabled:opacity-50"
+                >
+                  Join
+                </button>
+              </div>
+            </div>
+
+            {ownedMeshes.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <span className="font-mono text-[10.5px] text-[#6B6B76]">Your Meshes:</span>
+                {ownedMeshes.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onSelectOwnedMesh(m)}
+                    className={`rounded px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                      activeMesh?.id === m.id
+                        ? 'bg-[#FF5516] text-white'
+                        : 'border border-white/[0.08] bg-[#111116] text-[#A1A1AA] hover:text-white'
+                    }`}
+                  >
+                    {m.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {meshError && <div className="mt-2 text-xs text-rose-400">{meshError}</div>}
+          </div>
+
+          {/* Connected Quantum Computers Table */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="font-display text-sm font-semibold text-white">
+                Connected Quantum Computers ({fleetNodes.length})
+              </h3>
+              <span className="font-mono text-[11px] text-[#8E8E98]">
+                Circuit cuts &amp; shots balance automatically across healthy nodes
+              </span>
+            </div>
+
+            {(pingingNodeId || nodePingResult) && (
+              <div
+                className={`wb-telemetry-card mb-3 rounded-lg border px-4 py-2.5 text-xs ${
+                  pingingNodeId
+                    ? 'wb-telemetry-card--pinging border-[#FF5516]/45 bg-[#17110F] text-[#F4F5F7]'
+                    : nodePingResult?.reachable
+                    ? `border-emerald-500/40 bg-emerald-950/20 text-emerald-200 ${
+                        nodePingSettled ? 'wb-telemetry-card--settled' : ''
+                      }`
+                    : `border-amber-500/40 bg-amber-950/20 text-amber-200 ${
+                        nodePingSettled
+                          ? 'wb-telemetry-card--settled wb-telemetry-card--settled-warn'
+                          : ''
+                      }`
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-medium">
+                    {pingingNodeId ? (
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#FF5516]" />
+                    ) : nodePingResult?.reachable ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <AlertCircle className="h-3.5 w-3.5 text-amber-400" />
+                    )}
+                    <span>
+                      {pingingNodeId
+                        ? `Pinging External QPU (${fleetNodes.find((n) => n.id === pingingNodeId)?.backendId ?? 'Node'})`
+                        : `${nodePingResult?.providerName} (${nodePingResult?.backendId}) · ${
+                            nodePingResult?.reachable ? 'Reachable' : 'Timeout / Unreachable'
+                          }`}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] tabular-nums text-[#D4D4DC]">
+                    {pingingNodeId ? (
+                      <span className="text-[#FF5516]">Measuring RTT...</span>
+                    ) : (
+                      <>
+                        {nodePingResult && nodePingResult.status > 0 && `HTTP ${nodePingResult.status} · `}
+                        <span className="text-white">{nodePingResult?.latencyMs} ms</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-1 font-mono text-[11px] text-[#A1A1AA]">
+                  {pingingNodeId
+                    ? 'Probing external QPU gateway & WGPU pre-gate telemetry...'
+                    : nodePingResult?.detail}
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-lg border border-white/[0.08] bg-[#111116]">
+              <table className="w-full text-left font-mono text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b border-white/[0.08] text-[11px] text-[#8E8E98]">
+                    <th className="px-4 py-2.5 font-medium">Backend / Provider</th>
+                    <th className="px-3 py-2.5 font-medium">Operator</th>
+                    <th className="px-3 py-2.5 text-right font-medium">Qubits</th>
+                    <th className="px-3 py-2.5 text-right font-medium">T1 / 2Q Err</th>
+                    <th className="px-3 py-2.5 text-right font-medium">wgpu µs</th>
+                    <th className="px-3 py-2.5 text-right font-medium">Shots (Sent / Saved)</th>
+                    <th className="px-3 py-2.5 font-medium">Status</th>
+                    <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {fleetNodes.map((node) => (
+                    <tr key={node.id} className="hover:bg-white/[0.02]">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-white">{node.backendId}</div>
+                        <div className="text-[10.5px] text-[#8E8E98]">
+                          {node.providerName} · {node.transportMode === 'browser_webgpu' ? 'WebGPU' : 'wgpu-rs'}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-[#D4D4DC]">{node.operatorName}</td>
+                      <td className="px-3 py-3 text-right text-white">{node.qubitCapacity}Q</td>
+                      <td className="px-3 py-3 text-right text-[#A1A1AA]">
+                        {node.t1Us.toFixed(0)}µs / {(node.gateErr2Q * 100).toFixed(2)}%
+                      </td>
+                      <td className="px-3 py-3 text-right text-[#FF5516]">
+                        {node.measuredGpuUs.toFixed(2)}
+                      </td>
+                      <td className="px-3 py-3 text-right">
+                        <span className="text-white">{node.shotsAllocated}</span>
+                        <span className="text-[#6B6B76]"> / </span>
+                        <span className="text-emerald-400">{node.shotsSavedByWgpu}</span>
+                      </td>
+                      <td className="px-3 py-3">
+                        <span
+                          className={
+                            node.status === 'synced'
+                              ? 'text-emerald-400'
+                              : node.status === 'degraded'
+                              ? 'text-amber-400'
+                              : 'text-[#8E8E98]'
+                          }
+                        >
+                          {node.status === 'synced'
+                            ? 'Synced'
+                            : node.status === 'degraded'
+                            ? 'Drift Rerouted'
+                            : node.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={pingingNodeId === node.id}
+                            onClick={() => void handlePingMeshQpu(node)}
+                            title="Ping external QPU gateway telemetry"
+                            className="rounded border border-white/[0.1] px-2 py-1 text-[10.5px] text-[#D4D4DC] transition-colors hover:border-[#FF5516] hover:text-white disabled:opacity-50"
+                          >
+                            <Activity className="mr-1 inline h-3 w-3 text-[#FF5516]" />
+                            {pingingNodeId === node.id ? 'Pinging...' : 'Ping'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onToggleNodeDrift(node.id)}
+                            title={
+                              node.status === 'synced'
+                                ? 'Simulate drift & failover shots to healthy QPUs'
+                                : 'Recalibrate and restore node to sync'
+                            }
+                            className="rounded border border-white/[0.1] px-2 py-1 text-[10.5px] text-[#D4D4DC] hover:border-[#FF5516] hover:text-white"
+                          >
+                            <RefreshCw className="inline h-3 w-3 mr-1" />
+                            {node.status === 'synced' ? 'Failover' : 'Recalibrate'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onRemoveNode(node.id)}
+                            title="Remove QPU node"
+                            className="rounded border border-white/[0.1] p-1 text-[#8E8E98] hover:border-rose-500/40 hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Live Shot Dispatch & Queue Ledger */}
+          <div>
+            <div className="mb-2 flex items-center gap-2">
+              <Activity className="h-3.5 w-3.5 text-[#FF5516]" />
+              <h3 className="font-display text-sm font-semibold text-white">
+                Recent Hardware Shot Queue &amp; Dispatch Ledger
+              </h3>
+            </div>
+            <div className="max-h-44 overflow-y-auto rounded-lg border border-white/[0.08] bg-[#070709] p-3 font-mono text-[11px] tabular-nums">
+              {dispatchLogs.length === 0 ? (
+                <div className="py-3 text-center text-[#6B6B76]">
+                  Click &ldquo;Sync &amp; Dispatch Shots&rdquo; to distribute OpenQASM 3.0 partitions across synced QPUs.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {dispatchLogs.slice(0, 12).map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.04] pb-1.5 last:border-none"
+                    >
+                      <div className="flex items-center gap-2 text-[#D4D4DC]">
+                        <span className="text-[#6B6B76]">{entry.timestamp}</span>
+                        <span className="text-white">{entry.backendId}</span>
+                        <span className="text-[#8E8E98]">({entry.circuitName})</span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span>{entry.shotsSent} shots sent</span>
+                        <span className="text-emerald-400">{entry.shotsSaved} cached on wgpu</span>
+                        <span className="text-[#6B6B76]">{entry.windowHash.slice(0, 10)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#070709] px-4 py-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5">
+          <div className="font-mono text-[11px] text-[#8E8E98] tabular-nums">
+            {stats.syncedCount} synced QPU{stats.syncedCount === 1 ? '' : 's'} · {stats.totalQubits}Q pooled
+            {activeMesh ? ` · Live Mesh ${activeMesh.id}` : ''}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[40px] sm:min-h-0 rounded-lg border border-white/[0.16] bg-[#141418] px-4 py-1.5 text-xs font-medium text-white transition-colors hover:border-white/35 hover:bg-[#1B1B22]"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
