@@ -182,7 +182,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label={activeTab === 'signup' ? 'Create your WorkBench account' : 'Sign in to WorkBench'}
+        aria-label={activeTab === 'signup' ? 'Create your WorkBenchQ account' : 'Sign in to WorkBenchQ'}
       >
         <div className="flex items-center justify-between">
           <WorkBenchWordmark size={24} textSizeClass="text-[17px]" />

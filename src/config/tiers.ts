@@ -17,6 +17,10 @@ export interface TierDefinition {
   dailyPromptLimit: number;
   maxTiles: number;
   maxQubits: number;
+  maxMeshQpus: number;
+  allowRoadmapQpus: boolean;
+  jepaMatchLevel: string;
+  includedQpuApiCreditUsd: number;
   allowWebGpu: boolean;
   allowCodegen: boolean;
   allowMonteCarloDistill: boolean;
@@ -74,7 +78,7 @@ export const TIER_DEFINITIONS: Record<SubscriptionTier, TierDefinition> = {
   free: {
     id: 'free',
     name: 'Starter',
-    tagline: '7-day free trial, then $29/mo with PAYG token eligibility and core Q15 tooling.',
+    tagline: '7-day free trial, then $29/mo with 2-QPU Live Mesh matching and PAYG API tokens.',
     monthlyPriceUsd: 29,
     annualMonthlyPriceUsd: 24,
     trialDays: STARTER_TRIAL_DAYS,
@@ -82,6 +86,10 @@ export const TIER_DEFINITIONS: Record<SubscriptionTier, TierDefinition> = {
     dailyPromptLimit: 25_000,
     maxTiles: 128,
     maxQubits: 6,
+    maxMeshQpus: 2,
+    allowRoadmapQpus: false,
+    jepaMatchLevel: 'Domain Presets & Basic Match',
+    includedQpuApiCreditUsd: 9.38,
     allowWebGpu: false,
     allowCodegen: false,
     allowMonteCarloDistill: false,
@@ -89,16 +97,16 @@ export const TIER_DEFINITIONS: Record<SubscriptionTier, TierDefinition> = {
     thinkingMode: 'low',
     ctaLabel: 'Start 7-Day Free Trial',
     features: [
-      '7 free days included ($29/mo after trial)',
-      '25,000 included tokens / cycle (token-use metered)',
-      'Unlocks Pay-As-You-Go token top-ups while subscribed',
-      'Up to 128 4D tiles + 6-qubit OpenQASM 3.0 solver',
+      '7 free days ($29/mo after) · 25,000 tokens/cycle (75% QPU API pool)',
+      'Quantum Matchmaker: pool up to 2 Live GA QPUs per mesh',
+      'JEPA Domain Presets + 6-qubit OpenQASM 3.0 compiler',
+      'Unlocks PAYG QPU token packs (25% WBQ / 75% API payout)',
     ],
   },
   pro: {
     id: 'pro',
     name: 'Pro',
-    tagline: 'Production WebGPU acceleration, 10Q Bloch inspection & high-volume token pool.',
+    tagline: 'AI JEPA Mesh Architect, 5-QPU Live + Roadmap pooling, WebGPU & 250k tokens/mo.',
     monthlyPriceUsd: 200,
     annualMonthlyPriceUsd: 164,
     trialDays: 0,
@@ -106,6 +114,10 @@ export const TIER_DEFINITIONS: Record<SubscriptionTier, TierDefinition> = {
     dailyPromptLimit: 250_000,
     maxTiles: 512,
     maxQubits: 10,
+    maxMeshQpus: 5,
+    allowRoadmapQpus: true,
+    jepaMatchLevel: 'AI JEPA Mesh Architect',
+    includedQpuApiCreditUsd: 75,
     allowWebGpu: true,
     allowCodegen: true,
     allowMonteCarloDistill: false,
@@ -113,17 +125,16 @@ export const TIER_DEFINITIONS: Record<SubscriptionTier, TierDefinition> = {
     thinkingMode: 'medium',
     ctaLabel: 'Subscribe to Pro ($200/mo)',
     features: [
-      '250,000 included tokens / month + PAYG token top-ups',
-      'WebGPU WGSL compute up to 512 4D tiles',
-      '10-qubit solver + interactive 3D Bloch sphere',
-      'Cloud-saved chat threads & quantum workspaces',
-      'Rust, WGSL & Lean 4 codegen export (400 tok)',
+      '250,000 tokens/mo ($75 QPU API pool) + PAYG direct token packs',
+      'Quantum Matchmaker: up to 5 Live + 2027 Roadmap QPUs per mesh',
+      'AI JEPA Mesh Architect with cost & fidelity refinement controls',
+      'WebGPU 4D Lattice (512 tiles), 10Q Bloch & Rust/WGSL/Lean export',
     ],
   },
   lab: {
     id: 'lab',
     name: 'Quantum Lab',
-    tagline: 'Dedicated multi-QPU research lab capacity, 2M tokens/mo & formal verification.',
+    tagline: 'Full 12-QPU Mesh orchestration, 10k Inverse Architect, 2M tokens/mo & priority dispatch.',
     monthlyPriceUsd: 1000,
     annualMonthlyPriceUsd: 820,
     trialDays: 0,
@@ -131,6 +142,10 @@ export const TIER_DEFINITIONS: Record<SubscriptionTier, TierDefinition> = {
     dailyPromptLimit: 2_000_000,
     maxTiles: 1024,
     maxQubits: 10,
+    maxMeshQpus: 12,
+    allowRoadmapQpus: true,
+    jepaMatchLevel: 'Custom JEPA + 10k Architect',
+    includedQpuApiCreditUsd: 525,
     allowWebGpu: true,
     allowCodegen: true,
     allowMonteCarloDistill: true,
@@ -138,14 +153,45 @@ export const TIER_DEFINITIONS: Record<SubscriptionTier, TierDefinition> = {
     thinkingMode: 'high',
     ctaLabel: 'Subscribe to Quantum Lab ($1,000/mo)',
     features: [
-      '2,000,000 included tokens / month + PAYG token packs',
-      '1,024+ tile batches & Deep Research agent runs',
-      '200,000-trial Monte Carlo + MWPM vs JEPA stress suite',
-      'Evolutionary Q15 Auto-Distiller & Causal PQC audits',
-      'Priority multi-QPU online sync across devices',
+      '2,000,000 tokens/mo ($525 QPU API pool) + bulk PAYG settlement',
+      'Quantum Matchmaker: pool up to 12 Live & Utility Roadmap QPUs',
+      'Full AI JEPA Mesh Architect + 10k-Qubit Inverse Solver',
+      '200k Monte Carlo stress suite, Q15 Distiller & cross-device sync',
     ],
   },
 };
+
+export function getTierMeshAllowance(
+  profile: UserProfileDoc | null,
+  isSignedIn: boolean,
+): {
+  tierId: SubscriptionTier;
+  tierName: string;
+  maxMeshQpus: number;
+  allowRoadmapQpus: boolean;
+  jepaMatchLevel: string;
+  isGuestPreview: boolean;
+} {
+  if (!isSignedIn || !profile || !hasActiveMembership(profile)) {
+    return {
+      tierId: 'free',
+      tierName: 'Guest Preview',
+      maxMeshQpus: 2,
+      allowRoadmapQpus: false,
+      jepaMatchLevel: 'Preview Match (2 Live QPUs)',
+      isGuestPreview: true,
+    };
+  }
+  const def = TIER_DEFINITIONS[profile.tier] ?? TIER_DEFINITIONS.free;
+  return {
+    tierId: def.id,
+    tierName: def.name,
+    maxMeshQpus: def.maxMeshQpus,
+    allowRoadmapQpus: def.allowRoadmapQpus,
+    jepaMatchLevel: def.jepaMatchLevel,
+    isGuestPreview: false,
+  };
+}
 
 export function getTierPrice(tier: SubscriptionTier, cycle: BillingCycle): number {
   const def = TIER_DEFINITIONS[tier];

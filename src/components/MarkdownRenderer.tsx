@@ -37,7 +37,7 @@ export function renderInlineMarkdown(text: string): React.ReactNode[] {
       return (
         <code
           key={i}
-          className="rounded border border-white/[0.08] bg-[#141419] px-1.5 py-0.5 font-mono text-[12px] text-[#FF8C5A]"
+          className="[overflow-wrap:anywhere] rounded border border-white/[0.08] bg-[#141419] px-1.5 py-0.5 font-mono text-[12px] text-[#FF8C5A]"
         >
           {tok.slice(1, -1)}
         </code>
@@ -83,7 +83,7 @@ const CodeBlockCard: React.FC<{
   const displayLang = lang || (isQasm ? 'openqasm' : 'code');
 
   return (
-    <div className="my-3 overflow-hidden rounded-lg border border-white/[0.08] bg-[#07080C]">
+    <div className="my-3 min-w-0 max-w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#07080C]">
       <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#0D0E14] px-3 py-1.5 font-mono text-[11px]">
         <span className="text-[#8E8E98]">{displayLang}</span>
         <button
@@ -204,7 +204,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
             }
 
             out.push(
-              <div key={keyIdx++} className="my-3.5 overflow-x-auto rounded-lg border border-white/[0.08]">
+              <div key={keyIdx++} className="my-3.5 min-w-0 max-w-full overflow-x-auto rounded-lg border border-white/[0.08]">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead className="bg-[#111116] text-[#A1A1AA]">
                     <tr>
@@ -297,7 +297,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
             out.push(
               <ul
                 key={keyIdx++}
-                className={`my-2 space-y-1.5 pl-4 text-[#D4D4DC] ${compact ? 'text-[13.5px]' : 'text-[14px]'}`}
+                className={`my-2 space-y-1.5 pl-4 break-words text-[#D4D4DC] ${compact ? 'text-[13.5px]' : 'text-[14px]'}`}
               >
                 {items.map((it, ii) => (
                   <li key={ii} className="list-disc leading-relaxed marker:text-[#FF5516]">
@@ -319,7 +319,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
             out.push(
               <ol
                 key={keyIdx++}
-                className={`my-2 space-y-1.5 pl-5 text-[#D4D4DC] ${compact ? 'text-[13.5px]' : 'text-[14px]'}`}
+                className={`my-2 space-y-1.5 pl-5 break-words text-[#D4D4DC] ${compact ? 'text-[13.5px]' : 'text-[14px]'}`}
               >
                 {items.map((it, ii) => (
                   <li key={ii} className="list-decimal leading-relaxed marker:text-[#8E8E98]">
@@ -333,7 +333,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
 
           // Paragraph
           out.push(
-            <p key={keyIdx++} className={`my-2 leading-relaxed text-[#E4E4EA] ${compact ? 'text-[13.5px]' : 'text-[14px]'}`}>
+            <p key={keyIdx++} className={`my-2 break-words leading-relaxed text-[#E4E4EA] ${compact ? 'text-[13.5px]' : 'text-[14px]'}`}>
               {renderInlineMarkdown(trimmed)}
             </p>,
           );

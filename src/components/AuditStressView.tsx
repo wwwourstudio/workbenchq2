@@ -1708,7 +1708,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                     <th className="px-4 py-2.5 font-medium">Repository</th>
                     <th className="px-3 py-2.5 font-medium">Stack &amp; Domain</th>
                     <th className="px-3 py-2.5 font-medium">Verification Standard</th>
-                    <th className="px-3 py-2.5 font-medium">Audit Finding &amp; WorkBench Mapping</th>
+                    <th className="px-3 py-2.5 font-medium">Audit Finding &amp; WorkBenchQ Mapping</th>
                     <th className="px-4 py-2.5 text-right font-medium">Status</th>
                   </tr>
                 </thead>
@@ -1716,15 +1716,21 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   {filteredDeepmindRepos.map((item) => (
                     <tr key={item.repo} className="align-top hover:bg-white/[0.02]">
                       <td className="px-4 py-3 font-mono text-[11px]">
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-white hover:text-[#FF5516]"
-                        >
-                          <span>{item.repo.replace('google-deepmind/', '')}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0 text-[#8E8E98]" />
-                        </a>
+                        {/^https?:\/\//i.test(item.url) ? (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-white hover:text-[#FF5516]"
+                          >
+                            <span>{item.repo.replace('google-deepmind/', '')}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0 text-[#8E8E98]" />
+                          </a>
+                        ) : (
+                          <span className="font-medium text-white">
+                            {item.repo.replace('google-deepmind/', '')}
+                          </span>
+                        )}
                         <div className="mt-0.5 text-[10.5px] text-[#6B6B76]">
                           {item.categoryLabel}
                         </div>

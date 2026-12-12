@@ -26,7 +26,6 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { createSecureId } from '../lib/cryptoRandom';
 import {
   GateEnvelope,
   NavTab,
@@ -86,7 +85,7 @@ interface LeanWikiViewProps {
 const MAX_AUTO_PAPERS = 80;
 
 const BROKEN_REPAIRABLE_LEAN = `import Library.Core.Q15Bounds
-open WorkBench.Core
+open WorkBenchQ.Core
 
 theorem wiki_stress_broken_draft :
     envelopeValid {
@@ -101,7 +100,7 @@ theorem wiki_stress_broken_draft :
   sorry`;
 
 const UNSOUND_QUARANTINE_LEAN = `import Library.Core.Q15Bounds
-open WorkBench.Core
+open WorkBenchQ.Core
 
 theorem unsound_contradiction_attempt : 0 = 1 := by
   sorry`;
@@ -632,7 +631,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
       setWorkspaceMode('article');
     }
 
-    const replyId = createSecureId('a');
+    const replyId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     setChatMessages((prev) => [
       ...prev.slice(-24),
       {
@@ -1824,7 +1823,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
         </div>
       )}
 
-      {/* Slide-Over Local Wiki Agent + Local JEPA Wiki Research Drawer */}
+      {/* Slide-Over Local Wiki Agent + Exclusive Gemini Wiki Research Drawer */}
       {chatDrawerOpen && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
@@ -1838,7 +1837,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
               <div>
                 <h2 className="text-[14px] font-semibold text-white">Wiki &amp; Agent Army Chat</h2>
                 <p className="font-mono text-[10.5px] text-[#858B9D]">
-                  100% local Q15 engine · Lean corpus &amp; JEPA synthesizer
+                  100% local Q15 engine · optional Gemini strictly for Wiki Research
                 </p>
               </div>
               <button
@@ -1877,7 +1876,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                       {
                         id: `u_wr_${Date.now()}`,
                         role: 'user',
-                        content: `Local Wiki Research Brief: ${topic}`,
+                        content: `Wiki Research Brief: ${topic}`,
                         createdAtMs: Date.now(),
                       },
                     ]);
@@ -1896,12 +1895,12 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                         {
                           id: `a_wr_${Date.now()}`,
                           role: 'assistant',
-                          content: data.summary || 'Local Wiki research brief completed.',
+                          content: data.summary || 'Wiki research brief completed.',
                           createdAtMs: Date.now(),
                           actionNote:
-                            data.source === 'local_wiki_research'
-                              ? 'Local JEPA Wiki Brief'
-                              : 'Local JEPA Wiki Corpus',
+                            data.source === 'gemini_wiki_research'
+                              ? 'Gemini Wiki Research'
+                              : 'Local JEPA Wiki Fallback',
                         },
                       ]);
                     } catch {
@@ -1919,7 +1918,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                   }}
                   className="min-h-[32px] rounded border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20"
                 >
-                  Wiki Research Brief (Local)
+                  Wiki Research Brief (Gemini)
                 </button>
               )}
             </div>

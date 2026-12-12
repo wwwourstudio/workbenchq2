@@ -1,6 +1,8 @@
 export type NavTab =
   | 'chat'
   | 'research'
+  | 'qpus'
+  | 'architect'
   | 'mesh'
   | 'neural'
   | 'overview'
@@ -8,6 +10,7 @@ export type NavTab =
   | 'compiler'
   | 'sweeps'
   | 'audit'
+  | 'releases'
   | 'account';
 
 export interface UserWorkspacePrefs {
@@ -195,6 +198,8 @@ export interface QuantumCircuitPreset {
   name: string;
   category: 'QAOA' | 'VQE' | 'Entanglement' | 'Oracle' | 'QEC';
   numQubits: number;
+  gateCount: number;
+  errorThresholdPct: number;
   description: string;
   qasm: string;
 }
@@ -774,10 +779,42 @@ export interface VerifiedQuantumRunDoc {
 
 export interface ChatToolTraceItem {
   id: string;
-  tool: 'compile_and_simulate_circuit' | 'dispatch_to_qpu' | 'inspect_linked_qpus' | 'recall_verified_memory';
+  tool:
+    | 'compile_and_simulate_circuit'
+    | 'dispatch_to_qpu'
+    | 'inspect_linked_qpus'
+    | 'recall_verified_memory'
+    | 'knowledge_grounding'
+    | 'auto_configure_mesh'
+    | 'search_local_knowledge';
   status: 'running' | 'done' | 'error';
   title: string;
   detail: string;
+}
+
+export type KnowledgeStudioStage = 'research' | 'article' | 'compiler' | 'army';
+
+export interface ChatKnowledgeAttachment {
+  kind: 'wiki' | 'report';
+  id: string;
+  title: string;
+  domain?: string;
+  theoremName?: string;
+  statementSha256?: string;
+  summary: string;
+  citationsCount?: number;
+}
+
+export interface ChatResearchCardRef {
+  reportId?: string;
+  interactionId: string;
+  title: string;
+  prompt: string;
+  status: 'running' | 'completed' | 'failed';
+  citationsCount: number;
+  summaryExcerpt: string;
+  theoremName?: string;
+  publishedPaperId?: string;
 }
 
 export interface QpuProviderStatus {
@@ -848,5 +885,339 @@ export interface WikiChatMessage {
   actionNote?: string;
 }
 
+// --- Modular Self-Evolving JEPA & Automatic Release / Backup Vault Types ---
 
+export type StudioModuleId =
+  | 'chat'
+  | 'research'
+  | 'mesh'
+  | 'neural'
+  | 'overview'
+  | 'viewport'
+  | 'compiler'
+  | 'sweeps'
+  | 'audit'
+  | 'releases'
+  | 'account';
 
+export type BackendApiDomainId =
+  | 'api_chat'
+  | 'api_research'
+  | 'api_lean'
+  | 'api_qpu'
+  | 'api_jepa_shard';
+
+export type JepaAnyModuleId = StudioModuleId | BackendApiDomainId;
+
+export type JepaFixCategory = 'ui_ux' | 'bottleneck' | 'vulnerability';
+
+export type ModuleDensityMode = 'comfortable' | 'compact';
+export type ModuleMotionMode = 'normal' | 'reduced';
+
+export interface ModulePolicy {
+  density: ModuleDensityMode;
+  motionMode: ModuleMotionMode;
+  collapseSecondaryPanels: boolean;
+  tickThrottleMs: number;
+  renderWindowSize: number;
+  streamFlushMs: number;
+  prewarmWebGpu: boolean;
+  strictSanitizer: boolean;
+  maxPayloadChars: number;
+}
+
+export interface ModuleTelemetryMetrics {
+  commitsCount: number;
+  avgCommitMs: number;
+  p95CommitMs: number;
+  maxCommitMs: number;
+  avgFrameDeltaMs: number;
+  droppedFrames: number;
+  overflowEvents: number;
+  sanitizerBlocks: number;
+  errorBoundaryRecoveries: number;
+  gpuWarmHitRatePct: number;
+  lastSampleAtMs: number;
+}
+
+export interface ModuleCanaryState {
+  active: boolean;
+  startedAtMs: number;
+  expiresAtMs: number;
+  parameter: keyof ModulePolicy;
+  previousValue: string;
+  promotedValue: string;
+  baselineCommitMs: number;
+  baselineOverflow: number;
+  baselineDroppedFrames: number;
+  releaseId: string | null;
+}
+
+export interface ModuleGenomeState {
+  moduleId: StudioModuleId;
+  generation: number;
+  autoEvolveEnabled: boolean;
+  status: 'nominal' | 'canary' | 'adapting' | 'contained' | 'paused';
+  weightsQ15: number[]; // 8 fixed-point Q15 weights
+  oodBeforeQ15: number;
+  oodAfterQ15: number;
+  freivaldsPassed: boolean;
+  ibpVerified: boolean;
+  policy: ModulePolicy;
+  previousPolicy: ModulePolicy | null;
+  canary: ModuleCanaryState | null;
+  consecutiveDriftWindows: number;
+  cooldownUntilMs: number;
+  backoffLevel: number;
+  lastEvolvedAtMs: number | null;
+  lastFixSummary: string | null;
+  metrics: ModuleTelemetryMetrics;
+}
+
+export type JepaReleaseTrigger =
+  | 'auto_evolution'
+  | 'canary_auto_revert'
+  | 'manual_backup'
+  | 'rollback_restore'
+  | 'pre_restore_safety'
+  | 'fault_recovery'
+  | 'imported_backup';
+
+export type JepaReleaseStatus = 'active' | 'archived' | 'rolled_back' | 'auto_reverted';
+
+export interface JepaReleaseChange {
+  moduleId: JepaAnyModuleId;
+  category: JepaFixCategory;
+  parameter: string;
+  beforeValue: string;
+  afterValue: string;
+  measuredDelta: string;
+  reason: string;
+  ibpVerified: boolean;
+  freivaldsPassed: boolean;
+}
+
+export interface FrozenModuleBackupEntry {
+  generation: number;
+  weightsQ15: number[];
+  policy: ModulePolicy;
+}
+
+export type FrozenWorkspaceBackupMap = Record<StudioModuleId, FrozenModuleBackupEntry>;
+
+export interface JepaReleaseSnapshot {
+  id: string;
+  ownerId: string;
+  schemaVersion: 1;
+  sequence: number;
+  versionLabel: string;
+  parentReleaseId: string | null;
+  parentSha256: string;
+  trigger: JepaReleaseTrigger;
+  summary: string;
+  integritySha256: string;
+  hashVerified: boolean;
+  pinned: boolean;
+  status: JepaReleaseStatus;
+  changeCount: number;
+  ibpVerified: boolean;
+  freivaldsPassed: boolean;
+  changes: JepaReleaseChange[];
+  backupSnapshot: FrozenWorkspaceBackupMap;
+  snapshotPayloadJson: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface JepaGenomeCloudDoc {
+  uid: string;
+  schemaVersion: 1;
+  autoEvolveEnabled: boolean;
+  latestSequence: number;
+  latestReleaseId: string;
+  totalGenerations: number;
+  integritySha256: string;
+  genomePayloadJson: string;
+  updatedAtMs: number;
+}
+
+export interface BackendDomainTelemetry {
+  domainId: BackendApiDomainId;
+  label: string;
+  routePattern: string;
+  isStreamingSse: boolean;
+  requestCount: number;
+  error4xxCount: number;
+  rateLimited429Count: number;
+  error5xxCount: number;
+  avgLatencyMs: number;
+  p95LatencyMs: number;
+  avgTtfbMs: number;
+  p95TtfbMs: number;
+  generation: number;
+  weightsQ15: number[];
+  oodScoreQ15: number;
+  ibpVerified: boolean;
+  freivaldsPassed: boolean;
+  status: 'nominal' | 'adapting' | 'guarded';
+  tunedCacheTtlMs: number;
+  anomalyGuardStrict: boolean;
+  immutableSecurityFloor: string;
+  lastEvolvedAtMs: number | null;
+}
+
+export interface BackendReleaseEntry {
+  id: string;
+  sequence: number;
+  versionLabel: string;
+  domainId: BackendApiDomainId;
+  category: JepaFixCategory;
+  parameter: string;
+  beforeValue: string;
+  afterValue: string;
+  measuredDelta: string;
+  reason: string;
+  ibpVerified: boolean;
+  freivaldsPassed: boolean;
+  createdAtMs: number;
+}
+
+export interface BackendEvolutionSnapshot {
+  serverStartedAtMs: number;
+  totalRequestsObserved: number;
+  domains: BackendDomainTelemetry[];
+  recentChanges: BackendReleaseEntry[];
+  evaluatedAtMs: number;
+}
+
+// --- Quantum Hardware Catalog, JEPA Mesh Selector & Direct API 25/75 Settlement ---
+
+export type QpuHardwareAvailability = 'available_now' | 'upcoming';
+
+export type QpuHardwareModality =
+  | 'superconducting'
+  | 'trapped_ion'
+  | 'neutral_atom'
+  | 'photonic'
+  | 'annealing';
+
+export type QpuProblemDomain =
+  | 'metals_catalysis'
+  | 'battery_chemistry'
+  | 'optimization_qaoa'
+  | 'qec_fault_tolerant'
+  | 'cryptography_factoring'
+  | 'fluid_cfd_materials'
+  | 'quantum_ml_sampling';
+
+export interface QpuCatalogPricing {
+  perTaskUsd: number;
+  perShotUsd: number;
+  per1kShotsUsd: number;
+  tokensPer1kShots: number;
+  billingUnitNote: string;
+}
+
+export interface QpuCatalogSystem {
+  id: string;
+  name: string;
+  vendorName: string;
+  apiSettlementCompany: string;
+  providerId: QpuProviderId;
+  backendId: string;
+  availability: QpuHardwareAvailability;
+  releaseWindow: string;
+  hardwareModality: QpuHardwareModality;
+  meshModality: ModalityKind;
+  architecture: string;
+  physicalQubits: number;
+  logicalQubitsEstimate: number;
+  connectivity: string;
+  t1Us: number;
+  t2Us: number;
+  twoQubitErrorPct: number;
+  gateTimeLabel: string;
+  nativeGates: string;
+  bestDomains: QpuProblemDomain[];
+  summary: string;
+  endpointUrl: string;
+  pricing: QpuCatalogPricing;
+}
+
+export interface QpuProviderSplitShare {
+  providerId: QpuProviderId;
+  companyName: string;
+  systemIds: string[];
+  weightPct: number;
+  payoutUsd: number;
+  tokenShare: number;
+  apiConfigured: boolean;
+}
+
+export interface TokenPurchaseSettlementReceipt {
+  settlementId: string;
+  createdAtIso: string;
+  kind: 'token_purchase' | 'qpu_api_dispatch';
+  packId?: string;
+  tokensAmount: number;
+  grossUsd: number;
+  platformFeePct: number;
+  qpuApiPayoutPct: number;
+  platformFeeUsd: number;
+  qpuApiPayoutUsd: number;
+  selectedSystemIds: string[];
+  problemQuery?: string;
+  providerSplits: QpuProviderSplitShare[];
+  settlementHash: string;
+}
+
+export type JepaProblemCategory =
+  | 'materials_science'
+  | 'optimization'
+  | 'molecular_simulation'
+  | 'qec_research'
+  | 'general_quantum';
+
+export type JepaRefinementMode =
+  | 'balanced'
+  | 'lower_cost'
+  | 'max_fidelity'
+  | 'live_only'
+  | 'include_upcoming';
+
+export interface JepaMeshSystemRole {
+  systemId: string;
+  role: string;
+  shotSharePct: number;
+  fitScore: number;
+}
+
+export interface JepaMeshRecommendation {
+  query: string;
+  matchedDomain: QpuProblemDomain;
+  domainLabel: string;
+  problemCategory: JepaProblemCategory;
+  problemCategoryLabel: string;
+  recommendedAnsatz: string;
+  connectivityRequirement: string;
+  maxTwoQubitErrorPct: number;
+  recommendedCircuitPresetId: string;
+  optimizationObjective: JepaRefinementMode;
+  constraintNotes: string[];
+  headline: string;
+  reasoning: string;
+  recommendedSystemIds: string[];
+  systemRoles: JepaMeshSystemRole[];
+  estimatedQubitsNeeded: number;
+  estimatedShotsPerRun: number;
+  estimatedTokensPerRun: number;
+  estimatedGrossUsdPerRun: number;
+  platformCut25Usd: number;
+  qpuApiPayout75Usd: number;
+  q15EnvelopeSuggestion: {
+    epsQ15: number;
+    maxDeltaQ15: number;
+    maxResyncTicks: number;
+    regime: CouplingRegime;
+  };
+}

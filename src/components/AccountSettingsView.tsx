@@ -287,7 +287,6 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
   onLoadWorkspace,
   onBuyPaygTokens,
   onCancelMembership,
-  isSandboxBilling = false,
 }) => {
   const [section, setSection] = useState<AccountSettingsSection>('account');
   const [displayNameDraft, setDisplayNameDraft] = useState(userProfile?.displayName ?? '');
@@ -642,7 +641,6 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
                 </h2>
                 <span className="font-mono text-xs text-[#FF5516]">
                   {tierDef.name} · {userProfile.billingCycle}
-                  {isSandboxBilling ? ' · Sandbox Preview' : ''}
                 </span>
               </div>
 

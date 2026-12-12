@@ -3,6 +3,7 @@ import {
   Activity,
   Check,
   Code2,
+  Compass,
   Copy,
   Flame,
   Layers,
@@ -32,6 +33,7 @@ import {
 } from '../engine/meshSupercomputerEngine';
 import { TOKEN_FEE_SCHEDULE } from '../config/tiers';
 import { MeshNeuralTopologyCanvas } from './MeshNeuralTopologyCanvas';
+import { TelemetrySeriesConfig, WebGpuTelemetryGraph } from './WebGpuTelemetryGraph';
 
 interface MeshSupercomputerViewProps {
   userProfile: UserProfileDoc | null;
@@ -55,6 +57,7 @@ interface MeshSupercomputerViewProps {
   onOpenQpuWizard: () => void;
   onOpenMeshSync: () => void;
   onOpenCompiler: () => void;
+  onOpenArchitect?: () => void;
   stressResult: MwpmVsJepaStressResult | null;
   stressRunning: boolean;
   stressProgress: number;
@@ -82,6 +85,7 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
   onOpenQpuWizard,
   onOpenMeshSync,
   onOpenCompiler,
+  onOpenArchitect,
   stressResult,
   stressRunning,
   stressProgress,
@@ -154,32 +158,42 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
       });
   };
 
-  const chartPaths = useMemo(() => {
-    const pts = superState.history;
-    if (pts.length < 2) return null;
-    const w = 360;
-    const h = 104;
-    const maxVal = Math.max(
-      1,
-      ...pts.map((p) => Math.max(p.physicalErrorPct, p.mwpmLogicalErrorPct, p.jepaLogicalErrorPct)),
-    );
-    const toPath = (pick: (p: (typeof pts)[number]) => number) =>
-      pts
-        .map((p, i) => {
-          const x = (i / Math.max(1, pts.length - 1)) * (w - 8) + 4;
-          const norm = Math.min(1, Math.max(0, pick(p) / maxVal));
-          const y = h - 8 - norm * (h - 18);
-          return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-        })
-        .join(' ');
-    return {
-      w,
-      h,
-      jepa: toPath((p) => p.jepaLogicalErrorPct),
-      mwpm: toPath((p) => p.mwpmLogicalErrorPct),
-      phys: toPath((p) => p.physicalErrorPct),
-    };
-  }, [superState.history]);
+  const meshTelemetryTicks = useMemo(
+    () => superState.history.map((p, idx) => p.tick ?? idx + 1),
+    [superState.history],
+  );
+
+  const meshTelemetrySeries = useMemo<TelemetrySeriesConfig[]>(
+    () => [
+      {
+        id: 'jepa',
+        label: 'JEPA p_L',
+        color: '#10B981',
+        unit: '%',
+        decimals: 2,
+        areaFill: true,
+        values: superState.history.map((p) => p.jepaLogicalErrorPct),
+      },
+      {
+        id: 'mwpm',
+        label: 'MWPM p_L',
+        color: '#F59E0B',
+        unit: '%',
+        decimals: 2,
+        values: superState.history.map((p) => p.mwpmLogicalErrorPct),
+      },
+      {
+        id: 'phys',
+        label: 'Phys Err',
+        color: '#EF4444',
+        unit: '%',
+        decimals: 2,
+        dashed: true,
+        values: superState.history.map((p) => p.physicalErrorPct),
+      },
+    ],
+    [superState.history],
+  );
 
   const bitFlipMode = superState.bitFlipMode;
   const hasAnyFaults = superState.anySyndromeDecoding || superState.anyThresholdBreached;
@@ -230,6 +244,16 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 QEC Heal
+              </button>
+            )}
+            {onOpenArchitect && (
+              <button
+                type="button"
+                onClick={onOpenArchitect}
+                className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/10 bg-[#16181F] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08] whitespace-nowrap"
+              >
+                <Compass className="h-3.5 w-3.5 text-[#FF5516]" />
+                10k Architect
               </button>
             )}
             <button
@@ -328,52 +352,86 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
               %
             </div>
           </div>
-          <div
-            className={`wb-telemetry-card col-span-2 bg-[#151820] px-3.5 py-2.5 sm:col-span-1 ${
-              syncBusy
-                ? 'wb-telemetry-card--pinging'
+          {(() => {
+            const gpu = superState.gpuTelemetry;
+            const isWarming = gpu.shaderCacheStatus === 'warming';
+            const isBypassed =
+              gpu.shaderCacheStatus !== 'cpu_fallback' &&
+              (gpu.shaderCacheStatus === 'cached' || gpu.shaderWarmedFromStorage);
+            const cardAnimClass = syncBusy
+              ? 'wb-telemetry-card--pinging'
+              : isWarming
+                ? 'wb-telemetry-card--measuring'
                 : syncSettled
                   ? 'wb-telemetry-card--settled'
-                  : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#8C919F]">
-              <span>
-                {superState.gpuTelemetry.executionPath === 'webgpu_hardware'
-                  ? 'WebGPU JEPA'
-                  : 'Q15 JEPA'}
-              </span>
-              <span
-                className={
-                  superState.gpuTelemetry.shaderCacheStatus === 'cached'
-                    ? 'text-emerald-400'
-                    : superState.gpuTelemetry.shaderCacheStatus === 'warming'
-                      ? 'text-amber-300'
-                      : 'text-[#8C919F]'
-                }
+                  : isBypassed
+                    ? 'wb-telemetry-card--cache-bypass'
+                    : '';
+
+            return (
+              <div
+                className={`wb-telemetry-card col-span-2 bg-[#151820] px-3.5 py-2.5 sm:col-span-1 ${cardAnimClass}`}
               >
-                {superState.gpuTelemetry.shaderCacheStatus === 'cached'
-                  ? `CACHED · ${superState.gpuTelemetry.shaderCacheHits} hits`
-                  : superState.gpuTelemetry.shaderCacheStatus === 'warming'
-                    ? 'WARMING'
-                    : superState.gpuTelemetry.shaderCacheStatus === 'cpu_fallback'
-                      ? 'CPU PARITY'
-                      : superState.gpuTelemetry.shaderWarmedFromStorage
-                        ? 'MANIFEST WARM'
-                        : 'COLD'}
-              </span>
-            </div>
-            <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono tabular-nums">
-              <span className="text-sm font-semibold text-[#FF875A]">
-                {superState.gpuTelemetry.dispatchLatencyUs} µs
-              </span>
-              <span className="text-[10px] text-[#8C919F]">
-                {superState.gpuTelemetry.shaderCompileMs > 0
-                  ? `${superState.gpuTelemetry.shaderCompileMs}ms init`
-                  : '0ms stall'}
-              </span>
-            </div>
-          </div>
+                <div className="flex items-center justify-between gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#8C919F]">
+                  <span>
+                    {gpu.executionPath === 'webgpu_hardware'
+                      ? 'WebGPU JEPA'
+                      : 'Q15 JEPA'}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 ${
+                      gpu.shaderCacheStatus === 'cached'
+                        ? 'text-emerald-400'
+                        : isWarming
+                          ? 'text-amber-300'
+                          : gpu.shaderWarmedFromStorage && gpu.shaderCacheStatus !== 'cpu_fallback'
+                            ? 'text-cyan-300'
+                            : 'text-[#8C919F]'
+                    }`}
+                  >
+                    {isWarming ? (
+                      <span
+                        aria-hidden="true"
+                        className="wb-cache-warming-pulse h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300"
+                      />
+                    ) : isBypassed ? (
+                      <span
+                        aria-hidden="true"
+                        className={`wb-cache-bypass-pulse h-1.5 w-1.5 shrink-0 rounded-full ${
+                          gpu.shaderCacheStatus === 'cached' ? 'bg-emerald-400' : 'bg-cyan-300'
+                        }`}
+                      />
+                    ) : null}
+                    <span>
+                      {gpu.shaderCacheStatus === 'cached'
+                        ? `CACHED · ${gpu.shaderCacheHits} hits`
+                        : isWarming
+                          ? gpu.shaderWarmedFromStorage
+                            ? 'WARMING · BYPASS'
+                            : 'WARMING'
+                          : gpu.shaderCacheStatus === 'cpu_fallback'
+                            ? 'CPU PARITY'
+                            : gpu.shaderWarmedFromStorage
+                              ? 'MANIFEST WARM'
+                              : 'COLD'}
+                    </span>
+                  </span>
+                </div>
+                <div className="mt-0.5 flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                  <span className="text-sm font-semibold text-[#FF875A]">
+                    {gpu.dispatchLatencyUs} µs
+                  </span>
+                  <span className="text-[10px] text-[#8C919F]">
+                    {gpu.shaderCacheStatus === 'cached' && gpu.shaderWarmedFromStorage
+                      ? '0ms compile · bypassed'
+                      : gpu.shaderCompileMs > 0
+                        ? `${gpu.shaderCompileMs}ms init`
+                        : '0ms stall'}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </header>
 
@@ -1003,10 +1061,46 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[#8C919F]">
                         <span>{superState.gpuTelemetry.shaderCacheKey}</span>
                         <div className="flex items-center gap-2">
-                          <span className="text-cyan-300">
-                            {superState.gpuTelemetry.shaderCacheStatus === 'cached'
-                              ? `Cached (${superState.gpuTelemetry.shaderCompileMs}ms async · ${superState.gpuTelemetry.shaderCacheHits} hits)`
-                              : superState.gpuTelemetry.shaderCacheStatus}
+                          <span
+                            className={`inline-flex items-center gap-1.5 ${
+                              superState.gpuTelemetry.shaderCacheStatus === 'cached'
+                                ? 'text-emerald-300'
+                                : superState.gpuTelemetry.shaderCacheStatus === 'warming'
+                                  ? 'text-amber-300'
+                                  : 'text-cyan-300'
+                            }`}
+                          >
+                            {superState.gpuTelemetry.shaderCacheStatus === 'warming' ? (
+                              <span
+                                aria-hidden="true"
+                                className="wb-cache-warming-pulse h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300"
+                              />
+                            ) : superState.gpuTelemetry.shaderCacheStatus === 'cached' ||
+                              (superState.gpuTelemetry.shaderWarmedFromStorage &&
+                                superState.gpuTelemetry.shaderCacheStatus !== 'cpu_fallback') ? (
+                              <span
+                                aria-hidden="true"
+                                className={`wb-cache-bypass-pulse h-1.5 w-1.5 shrink-0 rounded-full ${
+                                  superState.gpuTelemetry.shaderCacheStatus === 'cached'
+                                    ? 'bg-emerald-400'
+                                    : 'bg-cyan-300'
+                                }`}
+                              />
+                            ) : null}
+                            <span>
+                              {superState.gpuTelemetry.shaderCacheStatus === 'cached'
+                                ? superState.gpuTelemetry.shaderWarmedFromStorage
+                                  ? `Compile bypassed (${superState.gpuTelemetry.shaderCacheHits} hits)`
+                                  : `Cached (${superState.gpuTelemetry.shaderCompileMs}ms async · ${superState.gpuTelemetry.shaderCacheHits} hits)`
+                                : superState.gpuTelemetry.shaderCacheStatus === 'warming'
+                                  ? superState.gpuTelemetry.shaderWarmedFromStorage
+                                    ? 'Warming (validation bypassed)'
+                                    : 'Warming pipeline…'
+                                  : superState.gpuTelemetry.shaderWarmedFromStorage &&
+                                      superState.gpuTelemetry.shaderCacheStatus !== 'cpu_fallback'
+                                    ? 'Manifest warm · bypass ready'
+                                    : superState.gpuTelemetry.shaderCacheStatus}
+                            </span>
                           </span>
                           {onRewarmShaderCache && (
                             <button
@@ -1025,34 +1119,16 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
                     </div>
                   ) : (
                     <div className="rounded-lg border border-white/[0.07] bg-[#101217] p-2.5">
-                      <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-[#8C919F]">
-                        <span>LIVE p_L DECAY</span>
-                        <span>
-                          ε={envelope.epsQ15} · {superState.gpuTelemetry.digestHex}
-                        </span>
-                      </div>
-                      {chartPaths ? (
-                        <svg viewBox={`0 0 ${chartPaths.w} ${chartPaths.h}`} className="h-28 w-full">
-                          <path
-                            d={chartPaths.phys}
-                            fill="none"
-                            stroke="#EF4444"
-                            strokeWidth="1.4"
-                            strokeDasharray="3 3"
-                          />
-                          <path d={chartPaths.mwpm} fill="none" stroke="#F59E0B" strokeWidth="1.7" />
-                          <path d={chartPaths.jepa} fill="none" stroke="#10B981" strokeWidth="2.1" />
-                        </svg>
-                      ) : (
-                        <div className="flex h-28 items-center justify-center font-mono text-[10.5px] text-[#8C919F]">
-                          Sampling live decoder telemetry…
-                        </div>
-                      )}
-                      <div className="mt-1 flex items-center gap-3 font-mono text-[9.5px] text-[#8C919F]">
-                        <span className="text-emerald-400">— JEPA</span>
-                        <span className="text-amber-300">— MWPM</span>
-                        <span className="text-rose-400">-- Phys Error</span>
-                      </div>
+                      <WebGpuTelemetryGraph
+                        title="WebGPU Decoder p_L Telemetry"
+                        subtitle={`ε=${envelope.epsQ15} · ${superState.gpuTelemetry.dispatchLatencyUs} µs · ${superState.gpuTelemetry.digestHex}`}
+                        ticks={meshTelemetryTicks}
+                        series={meshTelemetrySeries}
+                        yUnit="%"
+                        height={128}
+                        compact
+                        emptyMessage="Sampling live WebGPU decoder telemetry…"
+                      />
                     </div>
                   )}
 

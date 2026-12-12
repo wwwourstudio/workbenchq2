@@ -117,7 +117,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') onRunQuickCommand(quickCmd);
                 }}
-                aria-label="Quick WorkBench CLI command"
+                aria-label="Quick WorkBenchQ CLI command"
                 className="min-w-0 flex-1 bg-transparent py-1.5 font-mono text-xs text-[#E4E4EA] focus:outline-none"
               />
               <button
@@ -443,7 +443,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
             <div className="flex items-center gap-5 font-mono text-[11px]">
               <span className="flex items-center gap-2 text-white">
-                <span className="inline-block h-2 w-4 bg-[#FF5516]" /> WorkBench 500x
+                <span className="inline-block h-2 w-4 bg-[#FF5516]" /> WorkBenchQ 500x
               </span>
               <span className="flex items-center gap-2 text-[#8E8E98]">
                 <span className="inline-block h-2 w-4 bg-[#52525B]" /> Un-Gated Baseline
@@ -475,7 +475,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 strokeDasharray="4 4"
                 points={toPolyline(baselineSeries)}
               />
-              {/* WorkBench 500x curve */}
+              {/* WorkBenchQ 500x curve */}
               <polyline
                 fill="none"
                 stroke="#FF5516"

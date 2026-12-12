@@ -13,29 +13,38 @@ import {
 import {
   BillingCycle,
   ChatAxiomVerificationReport,
+  ChatKnowledgeAttachment,
   ChatModelId,
+  ChatResearchCardRef,
   ChatThreadDoc,
   ChatToolTraceItem,
   ConnectedQpuNode,
+  JepaMeshRecommendation,
+  KnowledgeStudioStage,
   ModalityKind,
   NavTab,
   PaygTokenPack,
+  QpuCatalogSystem,
   QpuConnectionProfile,
   QpuProviderId,
   QuantumMeshDoc,
   QuantumMeshOpDoc,
   QuantumWorkspaceDoc,
   SavedResearchReport,
+  StudioModuleId,
   SubscriptionTier,
   TokenActionKey,
+  TokenPurchaseSettlementReceipt,
   UserProfileDoc,
   UserWorkspacePrefs,
   VerifiedQuantumRunDoc,
   WgpuTransportMode,
   WikiPaperDoc,
 } from './types/workbench';
+import type { ChatRunnableFileAttachment } from './types/chatAttachments';
 import { auth, googleProvider } from './lib/firebase';
 import { createSecureId, createSecureJoinCode } from './lib/cryptoRandom';
+import { getWorkbenchSessionId } from './lib/sessionId';
 import {
   appendChatTurnAtomic,
   cancelUserMembership,
@@ -77,6 +86,19 @@ import {
 } from './services/firestoreService';
 import { loadLocalWikiPapers, saveLocalWikiPapers } from './engine/leanWikiEngine';
 import {
+  deriveMarkdownExcerpt,
+  deriveReportTitle,
+  formalizeSourceToWikiPaper,
+  knowledgeResearchStore,
+  linkReportToWikiPaper,
+  loadLocalResearchReports,
+  mergeResearchReports,
+  parseChatResearchRef,
+  saveLocalResearchReports,
+  serializeChatResearchRef,
+  useKnowledgeResearchSnapshot,
+} from './engine/knowledgeBridge';
+import {
   formatTokenCount,
   getTotalAvailableTokens,
   GUEST_TOKEN_ALLOWANCE,
@@ -90,24 +112,38 @@ import { ChatFirstView, LocalChatMessage, ParsedWorkBenchAction } from './compon
 import type { CommandPaletteAction } from './components/CommandPalette';
 import {
   ConnectedAccountTab,
+  ConnectedArchitectTab,
   ConnectedAuditTab,
   ConnectedCompilerTab,
+  ConnectedKnowledgeStudioTab,
   ConnectedMeshModal,
   ConnectedMeshTab,
   ConnectedNeuralTab,
-  ConnectedOverviewTab,
   ConnectedQpuWizardModal,
-  ConnectedResearchTab,
+  ConnectedQuantumHardwareTab,
   ConnectedSweepsTab,
   ConnectedTopBar,
   ConnectedViewportTab,
   ConnectedWorkspaceToolbar,
 } from './components/ConnectedStudioViews';
 import {
+  QPU_CATALOG_SYSTEMS,
+  buildFleetNodesFromCatalogSelection,
+} from './engine/qpuCatalogAndPricing';
+import type { ImportedMeshTelemetrySignal } from './components/MegascaleArchitectView';
+import type {
+  ArchitectureSolution,
+  BackwardsTargetSpec,
+} from './engine/megascaleArchitectEngine';
+import {
   simulationStore,
   useSimSelector,
   useSimulationLifecycle,
 } from './store/simulationStore';
+import { jepaModuleEvolution } from './engine/jepaModuleEvolution';
+import { JepaModuleShell, useJepaEvolutionSnapshot } from './components/JepaModuleShell';
+import { JepaInspectorDrawer } from './components/JepaInspectorDrawer';
+import { JepaReleasesView } from './components/JepaReleasesView';
 
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
@@ -123,6 +159,8 @@ const PREFS_STORAGE_KEY = 'workbench_user_prefs_v1';
 const VALID_NAV_TABS = new Set<NavTab>([
   'chat',
   'research',
+  'qpus',
+  'architect',
   'mesh',
   'neural',
   'overview',
@@ -130,6 +168,7 @@ const VALID_NAV_TABS = new Set<NavTab>([
   'compiler',
   'sweeps',
   'audit',
+  'releases',
   'account',
 ]);
 
@@ -221,12 +260,31 @@ export default function App() {
   const [chatStreaming, setChatStreaming] = useState(false);
   const [guestTokensUsed, setGuestTokensUsed] = useState(0);
   const [savedWorkspaces, setSavedWorkspaces] = useState<QuantumWorkspaceDoc[]>([]);
-  const [savedReports, setSavedReports] = useState<SavedResearchReport[]>([]);
+  const [savedReports, setSavedReports] = useState<SavedResearchReport[]>(() =>
+    loadLocalResearchReports(),
+  );
+  const savedReportsRef = useRef<SavedResearchReport[]>(savedReports);
+  savedReportsRef.current = savedReports;
   const [verifiedRuns, setVerifiedRuns] = useState<VerifiedQuantumRunDoc[]>([]);
   const verifiedRunsRef = useRef<VerifiedQuantumRunDoc[]>(verifiedRuns);
   verifiedRunsRef.current = verifiedRuns;
   const chatAbortRef = useRef<AbortController | null>(null);
   const [wikiPapers, setWikiPapers] = useState<WikiPaperDoc[]>(() => loadLocalWikiPapers());
+  const wikiPapersRef = useRef<WikiPaperDoc[]>(wikiPapers);
+  wikiPapersRef.current = wikiPapers;
+  const [knowledgeStage, setKnowledgeStage] = useState<KnowledgeStudioStage>('article');
+  const [selectedWikiPaperId, setSelectedWikiPaperId] = useState<string>(
+    () => loadLocalWikiPapers()[0]?.id ?? '',
+  );
+  const [chatAttachedKnowledge, setChatAttachedKnowledge] = useState<ChatKnowledgeAttachment[]>([]);
+  const [chatPrefillDraft, setChatPrefillDraft] = useState<{ text: string; seq: number } | null>(
+    null,
+  );
+  const researchSnapshot = useKnowledgeResearchSnapshot();
+  const isResearchRunning =
+    researchSnapshot.phase === 'starting' ||
+    researchSnapshot.phase === 'polling_plan' ||
+    researchSnapshot.phase === 'polling_report';
   const loadedCollectionsRef = useRef<{
     uid: string | null;
     workspaces: boolean;
@@ -245,6 +303,8 @@ export default function App() {
   const [cloudMeshOps, setCloudMeshOps] = useState<QuantumMeshOpDoc[]>([]);
   const meshNodesRef = useRef<ConnectedQpuNode[]>(meshNodes);
   meshNodesRef.current = meshNodes;
+  const [architectImportedSignal, setArchitectImportedSignal] =
+    useState<ImportedMeshTelemetrySignal | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((msg: string) => {
@@ -262,9 +322,63 @@ export default function App() {
   }, []);
 
   const openPricingModal = useCallback(() => setPricingOpen(true), []);
+  const jepaSnapshot = useJepaEvolutionSnapshot();
+  const [jepaDrawerOpen, setJepaDrawerOpen] = useState(false);
+  const [jepaDrawerModuleId, setJepaDrawerModuleId] = useState<StudioModuleId>('chat');
+
+  const openJepaInspector = useCallback((modId: StudioModuleId) => {
+    setJepaDrawerModuleId(modId);
+    setJepaDrawerOpen(true);
+  }, []);
 
   // Boot simulation store lifecycle (16-tick warmup, visibility/tab scheduler, idle WebGPU probe)
   useSimulationLifecycle(userPrefs.autoPlaySimulation, showToast, openPricingModal);
+
+  // Boot client JEPA modular evolution engine once on mount
+  useEffect(() => {
+    jepaModuleEvolution.start();
+  }, []);
+
+  // Keep SEO document title, canonical link, and social URL meta tags synced dynamically
+  useEffect(() => {
+    const TAB_TITLES: Record<NavTab, string> = {
+      chat: 'WorkBenchQ – Quantum Computing, WebGPU & Q15 JEPA Studio',
+      overview: 'Knowledge Studio – Deep Research & Lean 4 Wiki | WorkBenchQ',
+      research: 'Knowledge Studio – Deep Research & Lean 4 Wiki | WorkBenchQ',
+      qpus: 'Quantum Matchmaker & Multi-QPU Mesh Selector | WorkBenchQ',
+      architect: '10k-Qubit Backwards Architect | WorkBenchQ',
+      mesh: 'Multi-QPU Mesh Supercomputer | WorkBenchQ',
+      viewport: '4D WebGPU Quantum Viewport | WorkBenchQ',
+      compiler: 'OpenQASM 3.0 & QIR Compiler | WorkBenchQ',
+      neural: 'Q15 JEPA Neural Engine | WorkBenchQ',
+      sweeps: 'Quantum Sweeps & CLI Codegen | WorkBenchQ',
+      audit: 'Lean 4 Audit & 200k Stress Test | WorkBenchQ',
+      releases: 'JEPA Releases, Changelist & Backups | WorkBenchQ',
+      account: 'Account, QPU Systems & Settings | WorkBenchQ',
+    };
+    document.title = TAB_TITLES[activeTab] ?? TAB_TITLES.chat;
+
+    const currentUrl = `${window.location.origin}${window.location.pathname}`;
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = currentUrl;
+
+    const ensureMeta = (attr: 'property' | 'name', key: string, content: string) => {
+      let tag = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+      if (!tag) {
+        tag = document.createElement('meta');
+        tag.setAttribute(attr, key);
+        document.head.appendChild(tag);
+      }
+      tag.content = content;
+    };
+    ensureMeta('property', 'og:url', currentUrl);
+    ensureMeta('name', 'twitter:url', currentUrl);
+  }, [activeTab]);
 
   // Auth listener & profile bootstrap
   useEffect(() => {
@@ -272,6 +386,9 @@ export default function App() {
       setFirebaseUser(user);
       setAuthReady(true);
       setSyncErrorMsg(null);
+      void jepaModuleEvolution.attachVerifiedUser(
+        user?.uid && user.emailVerified ? user.uid : null,
+      );
       if (!user) {
         loadedCollectionsRef.current = {
           uid: null,
@@ -284,7 +401,7 @@ export default function App() {
         setUserProfile(null);
         setThreads([]);
         setSavedWorkspaces([]);
-        setSavedReports([]);
+        setSavedReports(loadLocalResearchReports());
         setVerifiedRuns([]);
         setOwnedMeshes([]);
         setActiveMesh(null);
@@ -358,17 +475,29 @@ export default function App() {
         });
     }
 
-    if (activeTab === 'research' && !loadedCollectionsRef.current.reports) {
+    if (
+      (activeTab === 'chat' || activeTab === 'overview' || activeTab === 'research') &&
+      !loadedCollectionsRef.current.reports
+    ) {
       loadedCollectionsRef.current.reports = true;
       void loadResearchReports(uid)
-        .then((reps) => setSavedReports(reps))
+        .then((reps) => {
+          setSavedReports((prev) => {
+            const merged = mergeResearchReports(reps, prev);
+            saveLocalResearchReports(merged);
+            return merged;
+          });
+        })
         .catch(() => {
           loadedCollectionsRef.current.reports = false;
           setSyncErrorMsg('Failed to load saved research reports from Firestore.');
         });
     }
 
-    if (activeTab === 'overview' && !loadedCollectionsRef.current.wikiPapers) {
+    if (
+      (activeTab === 'chat' || activeTab === 'overview' || activeTab === 'research') &&
+      !loadedCollectionsRef.current.wikiPapers
+    ) {
       loadedCollectionsRef.current.wikiPapers = true;
       void loadWikiPapers(uid)
         .then((cloudPapers) => {
@@ -466,6 +595,11 @@ export default function App() {
   }, [fleetNodes]);
 
   const handleSelectTab = useCallback((tab: NavTab) => {
+    if (tab === 'research') {
+      setKnowledgeStage('research');
+      simulationStore.setActiveTab('overview');
+      return;
+    }
     simulationStore.setActiveTab(tab);
   }, []);
 
@@ -619,7 +753,7 @@ export default function App() {
     setActiveThreadId(null);
     setChatMessages([]);
     simulationStore.setActiveTab('chat');
-    showToast('Signed out of WorkBench');
+    showToast('Signed out of WorkBenchQ');
   }, [showToast]);
 
   const handleBillTokenAction = useCallback(
@@ -699,7 +833,10 @@ export default function App() {
     async (payload: Record<string, unknown>) => {
       const resp = await fetch('/api/billing/sandbox-entitlement', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-wb-session-id': getWorkbenchSessionId(),
+        },
         body: JSON.stringify(payload),
       });
       const data = (await resp.json().catch(() => ({}))) as {
@@ -837,44 +974,165 @@ export default function App() {
     }
   }, [callSandboxBilling, firebaseUser, isAdminAccount, showToast, userProfile]);
 
-  const handleBuyPaygTokens = useCallback(
-    async (pack: PaygTokenPack) => {
+  const handlePurchaseTokensWithSplit = useCallback(
+    async (params: {
+      packId: string;
+      selectedSystemIds: string[];
+      shotThousands?: number;
+      problemQuery?: string;
+    }): Promise<TokenPurchaseSettlementReceipt | null> => {
       if (!firebaseUser || !userProfile) {
         setAuthModalMode('signin');
         setAuthModalOpen(true);
-        return;
+        return null;
       }
       if (!hasActiveMembership(userProfile)) {
-        showToast('Active membership or 7-day trial required before purchasing PAYG tokens.');
+        showToast('Active membership or 7-day trial required before purchasing QPU tokens.');
         setPricingOpen(true);
-        return;
+        return null;
       }
       try {
+        const resp = await fetch('/api/qpu/purchase-tokens', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-wb-session-id': getWorkbenchSessionId(),
+          },
+          body: JSON.stringify({
+            packId: params.packId,
+            selectedSystemIds: params.selectedSystemIds,
+            shotThousands: params.shotThousands,
+            problemQuery: params.problemQuery,
+            currentPaygBalance: userProfile.paygTokenBalance,
+          }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          receipt?: TokenPurchaseSettlementReceipt;
+          nextPaygTokenBalance?: number;
+        };
+        if (!resp.ok || !data.ok || !data.receipt) {
+          throw new Error(data.error || 'Token settlement request failed.');
+        }
+
+        const tokensAdded = data.receipt.tokensAmount;
         if (isAdminAccount) {
-          const res = await purchasePaygTokenPack(firebaseUser.uid, userProfile, pack.tokens);
+          const res = await purchasePaygTokenPack(firebaseUser.uid, userProfile, tokensAdded);
           setUserProfile((prev) =>
             prev ? { ...prev, paygTokenBalance: res.paygTokenBalance } : prev,
           );
-          showToast(`Added +${formatTokenCount(pack.tokens)} PAYG tokens ($${pack.priceUsd})`);
-          return;
+        } else {
+          setSandboxBillingMode(true);
+          const nextPayg =
+            typeof data.nextPaygTokenBalance === 'number'
+              ? data.nextPaygTokenBalance
+              : userProfile.paygTokenBalance + tokensAdded;
+          setUserProfile((prev) =>
+            prev ? { ...prev, paygTokenBalance: nextPayg } : prev,
+          );
         }
-        const ent = await callSandboxBilling({
-          action: 'buy_payg',
-          uid: firebaseUser.uid,
-          packId: pack.id,
-          currentPaygBalance: userProfile.paygTokenBalance,
-        });
-        setSandboxBillingMode(true);
-        const nextPayg = ent.paygTokenBalance ?? userProfile.paygTokenBalance + pack.tokens;
-        setUserProfile((prev) =>
-          prev ? { ...prev, paygTokenBalance: nextPayg } : prev,
+
+        showToast(
+          `+${formatTokenCount(tokensAdded)} tok credited · $${data.receipt.qpuApiPayoutUsd.toFixed(2)} (75%) settled to QPU APIs · $${data.receipt.platformFeeUsd.toFixed(2)} (25%) WorkBenchQ`,
         );
-        showToast(`Sandbox Preview: +${formatTokenCount(pack.tokens)} PAYG tokens credited`);
-      } catch {
-        showToast('PAYG token purchase failed. Confirm an active membership and retry.');
+        return data.receipt;
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'QPU token checkout failed. Confirm active membership and retry.',
+        );
+        return null;
       }
     },
-    [callSandboxBilling, firebaseUser, isAdminAccount, showToast, userProfile],
+    [firebaseUser, isAdminAccount, showToast, userProfile],
+  );
+
+  const handleBuyPaygTokens = useCallback(
+    async (pack: PaygTokenPack) => {
+      const currentFleet = activeMesh ? meshNodesRef.current : simulationStore.getState().localFleetNodes;
+      const mappedIds = currentFleet
+        .map(
+          (n) =>
+            QPU_CATALOG_SYSTEMS.find(
+              (sys) => sys.backendId === n.backendId || sys.providerId === n.providerId,
+            )?.id,
+        )
+        .filter((id): id is string => Boolean(id));
+      await handlePurchaseTokensWithSplit({
+        packId: pack.id,
+        selectedSystemIds:
+          mappedIds.length > 0
+            ? mappedIds
+            : ['ibm_marrakesh_156q', 'quantinuum_h2_1', 'quera_aquila_256q'],
+      });
+    },
+    [activeMesh, handlePurchaseTokensWithSplit],
+  );
+
+  const handleDeploySelectionToMesh = useCallback(
+    async (
+      selectedSystems: QpuCatalogSystem[],
+      recommendation: JepaMeshRecommendation | null,
+      targetTab: 'mesh' | 'compiler',
+    ) => {
+      if (selectedSystems.length === 0) return;
+      const ownerId = firebaseUser?.uid ?? 'local_session';
+      const operatorName = userProfile?.displayName ?? 'WorkBenchQ Operator';
+      const winHash = simulationStore.getState().latestReport?.traceHash ?? '51545345314d565a';
+
+      if (recommendation) {
+        if (recommendation.recommendedCircuitPresetId) {
+          simulationStore.selectPreset(recommendation.recommendedCircuitPresetId);
+        }
+        simulationStore.autoConfigureByJepa(
+          {
+            modality: selectedSystems[0].meshModality,
+            tileCount: Math.max(128, Math.min(256, recommendation.estimatedQubitsNeeded)),
+            regime: recommendation.q15EnvelopeSuggestion.regime,
+            epsQ15: recommendation.q15EnvelopeSuggestion.epsQ15,
+            maxDeltaQ15: recommendation.q15EnvelopeSuggestion.maxDeltaQ15,
+            maxResyncTicks: recommendation.q15EnvelopeSuggestion.maxResyncTicks,
+            hardwareLabel: `${selectedSystems.length}-QPU JEPA Mesh`,
+          },
+          userProfile,
+        );
+      }
+
+      const nodes = buildFleetNodesFromCatalogSelection(
+        selectedSystems.map((s) => s.id),
+        ownerId,
+        operatorName,
+        winHash,
+      );
+      simulationStore.updateLocalFleetNodes(() => nodes);
+
+      if (activeMesh && firebaseUser?.emailVerified && firebaseUser.uid) {
+        try {
+          await Promise.all(
+            nodes.map((node) =>
+              upsertMeshQpuNode(activeMesh.id, { ...node, ownerId: firebaseUser.uid }),
+            ),
+          );
+        } catch {
+          // local cluster fleet is already updated
+        }
+      }
+
+      simulationStore.recordJournalEvent(
+        'mesh_sync',
+        `Deployed ${selectedSystems.length} QPUs (${selectedSystems.map((s) => s.name).join(', ')}) from Quantum Matchmaker`,
+        winHash,
+      );
+      showToast(
+        `Synced ${nodes.length} QPU${nodes.length === 1 ? '' : 's'} (${nodes
+          .reduce((sum, n) => sum + n.qubitCapacity, 0)
+          .toLocaleString('en-US')}Q total) into active workspace`,
+      );
+      simulationStore.setActiveTab(targetTab);
+    },
+    [activeMesh, firebaseUser?.emailVerified, firebaseUser?.uid, showToast, userProfile],
   );
 
   const handleSaveWorkspace = useCallback(
@@ -916,6 +1174,7 @@ export default function App() {
             role: m.role,
             content: m.content,
             action: parseActionDirective(m.content),
+            researchRef: parseChatResearchRef(m.content),
           })),
         );
       } catch {
@@ -1194,32 +1453,62 @@ export default function App() {
 
   const handleSaveResearchReport = useCallback(
     async (report: Omit<SavedResearchReport, 'ownerId' | 'updatedAtMs'>) => {
-      if (!firebaseUser || !firebaseUser.emailVerified) {
-        showToast('Verify your email & sign in to save reports to Firestore.');
-        return;
+      const localRecord: SavedResearchReport = {
+        ...report,
+        ownerId: firebaseUser?.uid ?? 'local_session',
+        updatedAtMs: Date.now(),
+      };
+      setSavedReports((prev) => {
+        const next = [localRecord, ...prev.filter((r) => r.id !== localRecord.id)].slice(0, 30);
+        saveLocalResearchReports(next);
+        return next;
+      });
+      if (firebaseUser && firebaseUser.emailVerified) {
+        try {
+          const saved = await saveResearchReport(firebaseUser.uid, report);
+          setSavedReports((prev) => {
+            const next = [saved, ...prev.filter((r) => r.id !== saved.id)].slice(0, 30);
+            saveLocalResearchReports(next);
+            return next;
+          });
+          showToast(`Saved "${saved.title}" to Knowledge Studio library`);
+          return;
+        } catch {
+          showToast(`Saved "${localRecord.title}" locally (cloud sync unavailable)`);
+          return;
+        }
       }
-      try {
-        const saved = await saveResearchReport(firebaseUser.uid, report);
-        setSavedReports((prev) => [saved, ...prev.filter((r) => r.id !== saved.id)].slice(0, 25));
-        showToast(`Saved "${saved.title}" to Cloud Research Library`);
-      } catch {
-        showToast('Unable to save research report to Firestore.');
-      }
+      showToast(`Saved "${localRecord.title}" to Knowledge Studio library`);
     },
     [firebaseUser, showToast],
   );
 
+  // Auto-save completed Deep Research reports into the unified Knowledge Studio library
+  useEffect(() => {
+    knowledgeResearchStore.setOnComplete((reportPayload) => {
+      void handleSaveResearchReport(reportPayload);
+    });
+    return () => knowledgeResearchStore.setOnComplete(null);
+  }, [handleSaveResearchReport]);
+
   const handleDeleteResearchReport = useCallback(
     async (reportId: string) => {
-      try {
-        await deleteResearchReport(reportId);
-        setSavedReports((prev) => prev.filter((r) => r.id !== reportId));
-        showToast('Deleted saved research report');
-      } catch {
-        showToast('Unable to delete research report.');
+      setSavedReports((prev) => {
+        const next = prev.filter((r) => r.id !== reportId);
+        saveLocalResearchReports(next);
+        return next;
+      });
+      if (firebaseUser && firebaseUser.emailVerified) {
+        try {
+          await deleteResearchReport(reportId);
+        } catch {
+          showToast('Removed locally; Firestore deletion failed.');
+          return;
+        }
       }
+      showToast('Deleted research report');
     },
-    [showToast],
+    [firebaseUser, showToast],
   );
 
   const handleDeleteVerifiedRun = useCallback(
@@ -1249,6 +1538,8 @@ export default function App() {
         priorAssumptions?: string[];
         priorNeuralIssues?: string[];
       },
+      knowledgeContext?: ChatKnowledgeAttachment[],
+      fileAttachments?: ChatRunnableFileAttachment[],
     ) => {
       const tierMode = thinkingModeOverride ?? TIER_DEFINITIONS[userProfile?.tier ?? 'free'].thinkingMode;
       const localModelId: ChatModelId =
@@ -1267,7 +1558,23 @@ export default function App() {
       const turnBaseCount = baseMessages.length;
       const userMsgId = makeId('msg_u');
       const assistantMsgId = makeId('msg_a');
-      const userMsg: LocalChatMessage = { id: userMsgId, role: 'user', content: text };
+      const userMsg: LocalChatMessage = {
+        id: userMsgId,
+        role: 'user',
+        content: text,
+        ...(fileAttachments && fileAttachments.length > 0
+          ? {
+              attachedFiles: fileAttachments.map((f) => ({
+                id: f.id,
+                name: f.name,
+                source: f.source,
+                repoFullName: f.repoFullName,
+                language: f.language,
+                lineCount: f.lineCount,
+              })),
+            }
+          : {}),
+      };
       const initialAxiomReport: ChatAxiomVerificationReport = {
         phase: 'building',
         verdict: 'pass_with_assumptions',
@@ -1406,6 +1713,12 @@ export default function App() {
             thinkingMode: tierMode,
             verifiedRuns: rankedMemory,
             linkedQpus: linkedQpusPayload,
+            ...(knowledgeContext && knowledgeContext.length > 0
+              ? { knowledgeContext: knowledgeContext.slice(0, 4) }
+              : {}),
+            ...(fileAttachments && fileAttachments.length > 0
+              ? { fileAttachments: fileAttachments.slice(0, 6) }
+              : {}),
             ...(axiomAttack ? { axiomAttack } : {}),
           }),
         });
@@ -1616,17 +1929,281 @@ export default function App() {
     [firebaseUser?.uid, firebaseUser?.emailVerified],
   );
 
+  const handleOpenKnowledgeStudio = useCallback(
+    (opts: {
+      stage?: KnowledgeStudioStage;
+      reportId?: string;
+      paperId?: string;
+      prefillPrompt?: string;
+    }) => {
+      if (opts.paperId) {
+        setSelectedWikiPaperId(opts.paperId);
+        setKnowledgeStage(opts.stage ?? 'article');
+      } else if (opts.reportId) {
+        const match = savedReportsRef.current.find((r) => r.id === opts.reportId);
+        if (match) {
+          knowledgeResearchStore.loadSavedReport(match);
+        }
+        setKnowledgeStage(opts.stage ?? 'research');
+      } else if (opts.prefillPrompt) {
+        knowledgeResearchStore.resetForNewResearch(opts.prefillPrompt);
+        setKnowledgeStage(opts.stage ?? 'research');
+      } else if (opts.stage) {
+        setKnowledgeStage(opts.stage);
+      }
+      simulationStore.setActiveTab('overview');
+    },
+    [],
+  );
+
+  const handleOpenChatWithAttachment = useCallback(
+    (attachment: ChatKnowledgeAttachment, prefillPrompt?: string) => {
+      setChatAttachedKnowledge((prev) => [
+        attachment,
+        ...prev.filter((item) => !(item.id === attachment.id && item.kind === attachment.kind)),
+      ].slice(0, 4));
+      if (prefillPrompt) {
+        setChatPrefillDraft({ text: prefillPrompt, seq: Date.now() });
+      }
+      simulationStore.setActiveTab('chat');
+      showToast(`Attached "${attachment.title.slice(0, 48)}" to Chat composer`);
+    },
+    [showToast],
+  );
+
+  const handleSendGroundedChatFromStudio = useCallback(
+    async (prompt: string, attachments: ChatKnowledgeAttachment[]) => {
+      await handleSendChatMessage(prompt, true, undefined, undefined, attachments);
+    },
+    [handleSendChatMessage],
+  );
+
+  const handleRunInlineResearch = useCallback(
+    async (prompt: string) => {
+      const cleanPrompt = prompt.trim();
+      if (!cleanPrompt) return;
+      const billed = await handleBillTokenAction('research_launch');
+      if (!billed) return;
+
+      const baseMessages = chatMessagesRef.current;
+      const turnBaseCount = baseMessages.length;
+      const userMsgId = makeId('msg_u');
+      const assistantMsgId = makeId('msg_a');
+      const runningRef: ChatResearchCardRef = {
+        reportId: '',
+        interactionId: '',
+        title: cleanPrompt.slice(0, 140),
+        prompt: cleanPrompt,
+        summaryExcerpt: 'Synthesizing citations, Lean 4 invariants, and empirical evidence…',
+        citationsCount: 0,
+        status: 'running',
+      };
+      const userMsg: LocalChatMessage = {
+        id: userMsgId,
+        role: 'user',
+        content: cleanPrompt,
+      };
+      const assistantPlaceholder: LocalChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: 'Running autonomous Deep Research synthesis in the background…',
+        researchRef: runningRef,
+      };
+      setChatMessages([...baseMessages, userMsg, assistantPlaceholder]);
+
+      let threadId = activeThreadId;
+      if (firebaseUser && firebaseUser.emailVerified && userProfile) {
+        try {
+          if (!threadId) {
+            threadId = makeId('thr');
+            setActiveThreadId(threadId);
+            await createChatThread(
+              firebaseUser.uid,
+              threadId,
+              cleanPrompt.slice(0, 72),
+              'workbench-jepa-q15-deep',
+            );
+          }
+          await appendChatTurnAtomic(
+            firebaseUser.uid,
+            threadId,
+            userMsgId,
+            'user',
+            cleanPrompt,
+            'workbench-jepa-q15-deep',
+            turnBaseCount + 1,
+            turnBaseCount === 0 ? cleanPrompt.slice(0, 72) : undefined,
+          );
+        } catch {
+          // continue locally if persistence unavailable
+        }
+      }
+
+      const result = await knowledgeResearchStore.startResearch({
+        promptOverride: cleanPrompt,
+        origin: 'chat',
+        collaborativeOverride: false,
+      });
+
+      if (result.ok && result.report) {
+        const rep = result.report;
+        const summaryBody = deriveMarkdownExcerpt(rep.reportMarkdown, 1100);
+        const completedRef: ChatResearchCardRef = {
+          reportId: rep.id,
+          interactionId: rep.interactionId || rep.id,
+          title: rep.title || deriveReportTitle(rep.reportMarkdown, cleanPrompt),
+          prompt: cleanPrompt,
+          summaryExcerpt: deriveMarkdownExcerpt(rep.reportMarkdown, 320),
+          citationsCount: rep.citations?.length ?? 0,
+          status: 'completed',
+        };
+        const persistedContent = `${summaryBody}\n\n${serializeChatResearchRef(completedRef)}`;
+
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? { ...m, content: persistedContent, researchRef: completedRef }
+              : m,
+          ),
+        );
+
+        if (firebaseUser && firebaseUser.emailVerified && threadId) {
+          void appendChatTurnAtomic(
+            firebaseUser.uid,
+            threadId,
+            assistantMsgId,
+            'assistant',
+            persistedContent,
+            'workbench-jepa-q15-deep',
+            turnBaseCount + 2,
+          ).catch(() => {});
+        }
+      } else {
+        const failMsg = result.error || 'Deep Research could not complete this investigation.';
+        const failedRef: ChatResearchCardRef = {
+          ...runningRef,
+          status: 'failed',
+        };
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? { ...m, content: failMsg, researchRef: failedRef, error: true }
+              : m,
+          ),
+        );
+      }
+    },
+    [activeThreadId, firebaseUser, handleBillTokenAction, userProfile],
+  );
+
+  const handleFormalizeToWiki = useCallback(
+    async (source: {
+      title: string;
+      prompt: string;
+      markdown: string;
+      reportId?: string;
+    }) => {
+      showToast('Compiling Lean 4 theorem & NonVacuity witness for Wiki promotion…');
+      const sim = simulationStore.getState();
+      const matchedReport = source.reportId
+        ? savedReportsRef.current.find((r) => r.id === source.reportId)
+        : undefined;
+      const result = await formalizeSourceToWikiPaper({
+        ownerId: firebaseUser?.uid ?? 'local_session',
+        title: source.title || matchedReport?.title || deriveReportTitle(source.markdown, source.prompt),
+        prompt: source.prompt || matchedReport?.prompt || source.title,
+        markdown: matchedReport?.reportMarkdown || source.markdown,
+        citations: matchedReport?.citations,
+        envelope: sim.envelope,
+        jepaState: sim.jepaState,
+        fabric: sim.agentJepaFabric,
+        latestReport: sim.latestReport,
+        existingPaperCount: wikiPapersRef.current.length,
+        onTeachJepa: simulationStore.teachJepaFromWikiPaper,
+      });
+
+      if (!result.paper) {
+        const diag =
+          result.compileResult.diagnostics?.[0] ||
+          'Lean 4 compiler rejected the candidate theorem (Tier-1 Core verification required).';
+        showToast(diag);
+        return;
+      }
+
+      await handlePublishWikiPaper(result.paper);
+      if (source.reportId) {
+        linkReportToWikiPaper(source.reportId, result.paper.id);
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.researchRef && m.researchRef.reportId === source.reportId
+              ? {
+                  ...m,
+                  researchRef: { ...m.researchRef, publishedPaperId: result.paper!.id },
+                }
+              : m,
+          ),
+        );
+      }
+      setSelectedWikiPaperId(result.paper.id);
+      setKnowledgeStage('article');
+      simulationStore.setActiveTab('overview');
+      showToast(`Verified & published "${result.paper.theoremName}" to Knowledge Studio Wiki`);
+    },
+    [firebaseUser?.uid, handlePublishWikiPaper, showToast],
+  );
+
   const commandActions: CommandPaletteAction[] = useMemo(
     () => [
-      { id: 'nav-chat', label: 'Go to WorkBench Chat', detail: 'AI Quantum Assistant', run: () => handleSelectTab('chat') },
-      { id: 'nav-overview', label: 'Go to Lean Wiki', detail: '100% Lean-Verified Self-Evolving Papers, Q&A, Compiler & JEPA Bridge', run: () => handleSelectTab('overview') },
-      { id: 'nav-research', label: 'Go to Deep Research', detail: 'Autonomous Web Investigation & Cited Reports', run: () => handleSelectTab('research') },
-      { id: 'nav-mesh', label: 'Go to Mesh Supercomputer', detail: 'Unified Online Neural Net, QEC & Bit-Flip Control', run: () => handleSelectTab('mesh') },
-      { id: 'nav-viewport', label: 'Go to 4D Viewport', detail: 'WGSL 3D Lattice & Branch-Tree', run: () => handleSelectTab('viewport') },
-      { id: 'nav-compiler', label: 'Go to Compiler & QPU', detail: 'OpenQASM, Cirq, Bloch Sphere & QEC', run: () => handleSelectTab('compiler') },
-      { id: 'nav-neural', label: 'Go to Neural Engine', detail: 'SimSelect, OpenFermion, Qualtran, qsim & TorchLean', run: () => handleSelectTab('neural') },
-      { id: 'nav-sweeps', label: 'Go to Sweeps & CLI', detail: 'Prompt, .bin/.json & Codegen', run: () => handleSelectTab('sweeps') },
-      { id: 'nav-audit', label: 'Go to Audit & Stress', detail: 'Lean 4, 3-Node Chain & 200k', run: () => handleSelectTab('audit') },
+      { id: 'nav-chat', label: 'Go to WorkBenchQ Chat', detail: 'AI Quantum Assistant & Inline Research', run: () => handleSelectTab('chat') },
+      {
+        id: 'nav-overview',
+        label: 'Go to Knowledge Studio',
+        detail: 'Unified Deep Research, Lean 4 Verified Wiki, Compiler & Copilot (Alt+2)',
+        run: () => handleOpenKnowledgeStudio({ stage: 'article' }),
+      },
+      {
+        id: 'nav-research',
+        label: 'Start Deep Research in Knowledge Studio',
+        detail: 'Autonomous Investigation, Collaborative Planning & 1-Click Wiki Promotion',
+        run: () => handleOpenKnowledgeStudio({ stage: 'research' }),
+      },
+      {
+        id: 'nav-qpus',
+        label: 'Go to Quantum Matchmaker & Multi-QPU Mesh',
+        detail: 'JEPA AI Assistant, QPU Catalog & 25/75 API Token Settlement (Alt+H)',
+        run: () => handleSelectTab('qpus'),
+      },
+      {
+        id: 'nav-architect',
+        label: 'Go to 10k-Qubit Backwards Architect',
+        detail: 'Compare 4 Non-Convex Stacks, Inverse Breakthrough Solver & Lean 4 Proof (Alt+3)',
+        run: () => handleSelectTab('architect'),
+      },
+      { id: 'nav-mesh', label: 'Go to Mesh Supercomputer', detail: 'Unified Online Neural Net, QEC & Bit-Flip Control (Alt+4)', run: () => handleSelectTab('mesh') },
+      { id: 'nav-viewport', label: 'Go to 4D Viewport', detail: 'WGSL 3D Lattice & Branch-Tree (Alt+5)', run: () => handleSelectTab('viewport') },
+      { id: 'nav-compiler', label: 'Go to Compiler & QPU', detail: 'OpenQASM, Cirq, Bloch Sphere & QEC (Alt+6)', run: () => handleSelectTab('compiler') },
+      { id: 'nav-neural', label: 'Go to Neural Engine', detail: 'SimSelect, OpenFermion, Qualtran, qsim & TorchLean (Alt+7)', run: () => handleSelectTab('neural') },
+      { id: 'nav-sweeps', label: 'Go to Sweeps & CLI', detail: 'Prompt, .bin/.json & Codegen (Alt+8)', run: () => handleSelectTab('sweeps') },
+      { id: 'nav-audit', label: 'Go to Audit & Stress', detail: 'Lean 4, 3-Node Chain & 200k (Alt+9)', run: () => handleSelectTab('audit') },
+      { id: 'nav-releases', label: 'Go to Releases & Backups', detail: 'Transparent JEPA Changelist, Live Diffs & Point-in-Time Restore (Alt+0)', run: () => handleSelectTab('releases') },
+      {
+        id: 'jepa-backup',
+        label: 'Create Pinned JEPA Backup',
+        detail: 'Seal current 11-module genome & policy snapshot',
+        run: () => {
+          const rel = jepaModuleEvolution.createManualBackup('Command palette milestone backup');
+          showToast(`Saved pinned JEPA backup ${rel.versionLabel}.`);
+        },
+      },
+      {
+        id: 'jepa-evolve',
+        label: 'Run JEPA Self-Evolution Cycle',
+        detail: 'Verify Q15 IBP + Freivalds policies across modules & APIs',
+        run: () => {
+          jepaModuleEvolution.runManualEvolutionCycle();
+          showToast('Executed Q15 JEPA evolution cycle across all modules.');
+        },
+      },
       ...(userProfile
         ? [{ id: 'nav-account', label: 'Account, Systems & Settings', detail: 'Profile, Connected QPUs & Preferences', run: () => handleSelectTab('account') }]
         : []),
@@ -1646,15 +2223,17 @@ export default function App() {
       { id: 'export-bundle', label: 'Export Complete Audit Bundle', detail: 'JSON + Lean/Rust/WGSL', run: () => void simulationStore.exportFullBundle(userProfile) },
       { id: 'open-pricing', label: 'View Membership Plans & PAYG Tokens', detail: 'Starter $29 (7d free) · Pro $200 · Quantum Lab $1,000', run: () => setPricingOpen(true) },
     ],
-    [handleSelectTab, userProfile],
+    [handleOpenKnowledgeStudio, handleSelectTab, showToast, userProfile],
   );
 
   const isSignedIn = Boolean(userProfile || firebaseUser);
+  const isFullHeightStudio =
+    activeTab === 'chat' || activeTab === 'overview' || activeTab === 'research';
 
   return (
     <div
       className={`${
-        activeTab === 'chat' ? 'h-dvh overflow-hidden' : 'min-h-screen'
+        isFullHeightStudio ? 'h-dvh overflow-hidden' : 'min-h-screen'
       } flex flex-col bg-transparent text-[#F4F5F7]`}
     >
       <ConnectedTopBar
@@ -1699,7 +2278,7 @@ export default function App() {
         </div>
       )}
 
-      <div className={`flex flex-1 min-w-0 ${activeTab === 'chat' ? 'min-h-0' : ''}`}>
+      <div className={`flex flex-1 min-w-0 ${isFullHeightStudio ? 'min-h-0' : ''}`}>
         <AppSidebar
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
@@ -1710,20 +2289,26 @@ export default function App() {
             setAuthModalMode('signin');
             setAuthModalOpen(true);
           }}
-          wikiPaperCount={wikiPapers.length}
+          wikiPaperCount={wikiPapers.length + savedReports.length}
           syncedQpuCount={fleetNodes.filter((n) => n.status === 'synced').length}
+          releaseCount={jepaSnapshot.releases.length}
+          researchRunning={isResearchRunning}
         />
 
         <div
           className={`flex-1 min-w-0 flex flex-col overflow-x-hidden ${
-            activeTab === 'chat' ? 'min-h-0' : ''
+            isFullHeightStudio ? 'min-h-0' : ''
           }`}
         >
           {activeTab !== 'chat' &&
             activeTab !== 'research' &&
+            activeTab !== 'qpus' &&
             activeTab !== 'account' &&
+            activeTab !== 'architect' &&
             activeTab !== 'mesh' &&
-            activeTab !== 'overview' && (
+            activeTab !== 'overview' &&
+            activeTab !== 'sweeps' &&
+            activeTab !== 'releases' && (
             <ConnectedWorkspaceToolbar
               activeMesh={activeMesh}
               meshNodes={meshNodes}
@@ -1738,156 +2323,327 @@ export default function App() {
 
           <main
             className={`flex-1 min-w-0 ${
-              activeTab === 'chat'
+              isFullHeightStudio
                 ? 'flex min-h-0 flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0'
                 : 'pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-0'
             }`}
           >
             {activeTab === 'chat' && (
-              <ChatFirstView
-                userProfile={userProfile}
-                threads={threads}
-                activeThreadId={activeThreadId}
-                messages={chatMessages}
-                workspaces={savedWorkspaces}
-                guestTokensUsed={guestTokensUsed}
-                guestTokenLimit={GUEST_TOKEN_ALLOWANCE}
-                onSelectThread={handleSelectThread}
-                onNewThread={() => {
-                  setActiveThreadId(null);
-                  setChatMessages([]);
-                }}
-                onDeleteThread={handleDeleteThread}
-                onRenameThread={handleRenameThread}
-                onSendMessage={handleSendChatMessage}
-                onStopStreaming={() => {
-                  chatAbortRef.current?.abort();
-                  setChatStreaming(false);
-                }}
-                streaming={chatStreaming}
-                onOpenAuth={(reason) => {
-                  setAuthReason(reason ?? null);
-                  setAuthModalMode('signin');
-                  setAuthModalOpen(true);
-                }}
-                onOpenPricing={() => setPricingOpen(true)}
-                onSaveWorkspace={handleSaveWorkspace}
-                onRenameWorkspace={handleRenameWorkspace}
-                onDeleteWorkspace={handleDeleteWorkspace}
-                onLoadWorkspace={simulationStore.loadWorkspace}
-                verifiedRuns={verifiedRuns}
-                onDeleteVerifiedRun={handleDeleteVerifiedRun}
-                onNavigateTab={handleSelectTab}
-                onLoadQasmToComposer={simulationStore.loadQasmToComposer}
-                fleetNodes={fleetNodes}
-                activeMesh={activeMesh}
-                onOpenQpuConnect={() => setQpuWizardOpen(true)}
-                onOpenMeshSync={() => setMeshModalOpen(true)}
-                onOpenCommandPalette={() => setPaletteOpen(true)}
-                defaultIncludeTelemetry={userPrefs.defaultIncludeTelemetry}
-              />
-            )}
-
-            {activeTab === 'research' && (
-              <ConnectedResearchTab
-                onShowToast={showToast}
-                userProfile={userProfile}
-                savedReports={savedReports}
-                onSaveReport={handleSaveResearchReport}
-                onDeleteReport={handleDeleteResearchReport}
-                onDiscussInChat={(summary) => {
-                  handleSelectTab('chat');
-                  void handleSendChatMessage(summary, true, 'high');
-                }}
-                onBillTokenAction={handleBillTokenAction}
-              />
+              <JepaModuleShell
+                moduleId="chat"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+                compactFooter
+                className="flex flex-1 min-h-0 flex-col"
+              >
+                <ChatFirstView
+                  userProfile={userProfile}
+                  threads={threads}
+                  activeThreadId={activeThreadId}
+                  messages={chatMessages}
+                  workspaces={savedWorkspaces}
+                  guestTokensUsed={guestTokensUsed}
+                  guestTokenLimit={GUEST_TOKEN_ALLOWANCE}
+                  onSelectThread={handleSelectThread}
+                  onNewThread={() => {
+                    setActiveThreadId(null);
+                    setChatMessages([]);
+                  }}
+                  onDeleteThread={handleDeleteThread}
+                  onRenameThread={handleRenameThread}
+                  onSendMessage={handleSendChatMessage}
+                  onStopStreaming={() => {
+                    chatAbortRef.current?.abort();
+                    setChatStreaming(false);
+                  }}
+                  streaming={chatStreaming}
+                  onOpenAuth={(reason) => {
+                    setAuthReason(reason ?? null);
+                    setAuthModalMode('signin');
+                    setAuthModalOpen(true);
+                  }}
+                  onOpenPricing={() => setPricingOpen(true)}
+                  onSaveWorkspace={handleSaveWorkspace}
+                  onRenameWorkspace={handleRenameWorkspace}
+                  onDeleteWorkspace={handleDeleteWorkspace}
+                  onLoadWorkspace={simulationStore.loadWorkspace}
+                  verifiedRuns={verifiedRuns}
+                  onDeleteVerifiedRun={handleDeleteVerifiedRun}
+                  onNavigateTab={handleSelectTab}
+                  onLoadQasmToComposer={simulationStore.loadQasmToComposer}
+                  fleetNodes={fleetNodes}
+                  activeMesh={activeMesh}
+                  onOpenQpuConnect={() => setQpuWizardOpen(true)}
+                  onOpenMeshSync={() => setMeshModalOpen(true)}
+                  onOpenCommandPalette={() => setPaletteOpen(true)}
+                  defaultIncludeTelemetry={userPrefs.defaultIncludeTelemetry}
+                  wikiPapers={wikiPapers}
+                  savedReports={savedReports}
+                  attachedKnowledge={chatAttachedKnowledge}
+                  onChangeAttachedKnowledge={setChatAttachedKnowledge}
+                  prefillDraft={chatPrefillDraft}
+                  onRunInlineResearch={handleRunInlineResearch}
+                  onOpenKnowledgeStudio={handleOpenKnowledgeStudio}
+                  onFormalizeToWiki={handleFormalizeToWiki}
+                />
+              </JepaModuleShell>
             )}
 
             {activeTab === 'account' && (
-              <ConnectedAccountTab
-                firebaseUser={firebaseUser}
-                userProfile={userProfile}
-                activeMesh={activeMesh}
-                meshNodes={meshNodes}
-                ownedMeshes={ownedMeshes}
-                savedWorkspaces={savedWorkspaces}
-                prefs={userPrefs}
-                onUpdatePrefs={handleUpdatePrefs}
-                onResetPrefs={handleResetPrefs}
-                onUpdateDisplayName={handleUpdateDisplayName}
-                onSendVerification={handleSendVerification}
-                onReloadAuthUser={handleReloadAuthUser}
-                onSendPasswordReset={handleResetPassword}
-                onSignOut={handleSignOut}
-                onOpenPricing={() => setPricingOpen(true)}
-                onOpenQpuConnect={() => setQpuWizardOpen(true)}
-                onOpenMeshSync={() => setMeshModalOpen(true)}
-                onSelectMesh={(m) => setActiveMesh(m)}
-                onToggleNodeDrift={handleToggleNodeDrift}
-                onRemoveNode={handleRemoveNode}
-                onSaveWorkspace={handleSaveWorkspace}
-                onDeleteWorkspace={handleDeleteWorkspace}
-                onLoadWorkspace={simulationStore.loadWorkspace}
-                onBuyPaygTokens={handleBuyPaygTokens}
-                onCancelMembership={handleCancelMembership}
-                isSandboxBilling={sandboxBillingMode}
-              />
+              <JepaModuleShell
+                moduleId="account"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedAccountTab
+                  firebaseUser={firebaseUser}
+                  userProfile={userProfile}
+                  activeMesh={activeMesh}
+                  meshNodes={meshNodes}
+                  ownedMeshes={ownedMeshes}
+                  savedWorkspaces={savedWorkspaces}
+                  prefs={userPrefs}
+                  onUpdatePrefs={handleUpdatePrefs}
+                  onResetPrefs={handleResetPrefs}
+                  onUpdateDisplayName={handleUpdateDisplayName}
+                  onSendVerification={handleSendVerification}
+                  onReloadAuthUser={handleReloadAuthUser}
+                  onSendPasswordReset={handleResetPassword}
+                  onSignOut={handleSignOut}
+                  onOpenPricing={() => setPricingOpen(true)}
+                  onOpenQpuConnect={() => setQpuWizardOpen(true)}
+                  onOpenMeshSync={() => setMeshModalOpen(true)}
+                  onSelectMesh={(m) => setActiveMesh(m)}
+                  onToggleNodeDrift={handleToggleNodeDrift}
+                  onRemoveNode={handleRemoveNode}
+                  onSaveWorkspace={handleSaveWorkspace}
+                  onDeleteWorkspace={handleDeleteWorkspace}
+                  onLoadWorkspace={simulationStore.loadWorkspace}
+                  onBuyPaygTokens={handleBuyPaygTokens}
+                  onCancelMembership={handleCancelMembership}
+                  isSandboxBilling={sandboxBillingMode}
+                />
+              </JepaModuleShell>
+            )}
+
+            {activeTab === 'qpus' && (
+              <JepaModuleShell
+                moduleId="mesh"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedQuantumHardwareTab
+                  userProfile={userProfile}
+                  isSignedIn={isSignedIn}
+                  activeMesh={activeMesh}
+                  meshNodes={meshNodes}
+                  onDeploySelectionToMesh={handleDeploySelectionToMesh}
+                  onPurchaseTokensWithSplit={handlePurchaseTokensWithSplit}
+                  onOpenAuth={(reason) => {
+                    setAuthReason(reason ?? null);
+                    setAuthModalMode('signin');
+                    setAuthModalOpen(true);
+                  }}
+                  onOpenPricing={() => setPricingOpen(true)}
+                  onNavigateTab={handleSelectTab}
+                  onShowToast={showToast}
+                />
+              </JepaModuleShell>
+            )}
+
+            {activeTab === 'architect' && (
+              <JepaModuleShell
+                moduleId="mesh"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedArchitectTab
+                  userProfile={userProfile}
+                  importedMeshSignal={architectImportedSignal}
+                  onDeployToMesh={async (
+                    solution: ArchitectureSolution,
+                    spec: BackwardsTargetSpec,
+                  ) => {
+                    await simulationStore.deployMegascaleBlueprint(
+                      solution,
+                      spec,
+                      userProfile,
+                      activeMesh,
+                      Boolean(firebaseUser?.uid && firebaseUser.emailVerified),
+                    );
+                    handleSelectTab('mesh');
+                  }}
+                  onPublishWikiPaper={handlePublishWikiPaper}
+                  onOpenPublishedWikiPaper={(paperId) =>
+                    handleOpenKnowledgeStudio({ stage: 'article', paperId })
+                  }
+                  onLoadQasmToCompiler={(qasm) => {
+                    simulationStore.loadQasmToComposer(qasm, false);
+                    handleSelectTab('compiler');
+                  }}
+                  onDiscussInChat={handleOpenChatWithAttachment}
+                  onShowToast={showToast}
+                />
+              </JepaModuleShell>
             )}
 
             {activeTab === 'mesh' && (
-              <ConnectedMeshTab
-                userProfile={userProfile}
-                activeMesh={activeMesh}
-                meshNodes={meshNodes}
-                cloudMeshOps={cloudMeshOps}
-                onOpenQpuWizard={() => setQpuWizardOpen(true)}
-                onOpenMeshSync={() => setMeshModalOpen(true)}
-                onOpenCompiler={() => handleSelectTab('compiler')}
-              />
+              <JepaModuleShell
+                moduleId="mesh"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedMeshTab
+                  userProfile={userProfile}
+                  activeMesh={activeMesh}
+                  meshNodes={meshNodes}
+                  cloudMeshOps={cloudMeshOps}
+                  onOpenQpuWizard={() => setQpuWizardOpen(true)}
+                  onOpenMeshSync={() => setMeshModalOpen(true)}
+                  onOpenCompiler={() => handleSelectTab('compiler')}
+                  onOpenArchitect={() => {
+                    const sim = simulationStore.getState();
+                    const activeFleet = activeMesh ? meshNodesRef.current : sim.localFleetNodes;
+                    const errVals = activeFleet
+                      .map((n) => n.gateErr2Q)
+                      .filter((v): v is number => typeof v === 'number' && v > 0);
+                    const avgErr =
+                      errVals.length > 0
+                        ? errVals.reduce((acc, v) => acc + v, 0) / errVals.length
+                        : Math.max(0.0005, Math.min(0.005, sim.envelope.epsQ15 / 128_000));
+                    setArchitectImportedSignal({
+                      seq: Date.now(),
+                      physicalErrorRate: avgErr,
+                      epsQ15: sim.envelope.epsQ15,
+                      nodeCount: activeFleet.length,
+                      sourceLabel: activeMesh ? activeMesh.name : 'Local Mesh Fleet',
+                    });
+                    handleSelectTab('architect');
+                  }}
+                />
+              </JepaModuleShell>
             )}
 
-            {activeTab === 'overview' && (
-              <ConnectedOverviewTab
-                userProfile={userProfile}
-                onNavigate={handleSelectTab}
-                wikiPapers={wikiPapers}
-                onPublishWikiPaper={handlePublishWikiPaper}
-                onUpdateWikiPaper={handleUpdateWikiPaper}
-                onDeleteWikiPaper={handleDeleteWikiPaper}
-                cloudSynced={Boolean(firebaseUser?.uid && firebaseUser.emailVerified)}
-              />
+            {(activeTab === 'overview' || activeTab === 'research') && (
+              <JepaModuleShell
+                moduleId="overview"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+                compactFooter
+                className="flex flex-1 min-h-0 flex-col"
+              >
+                <ConnectedKnowledgeStudioTab
+                  userProfile={userProfile}
+                  onNavigate={handleSelectTab}
+                  wikiPapers={wikiPapers}
+                  savedReports={savedReports}
+                  stage={knowledgeStage}
+                  onChangeStage={setKnowledgeStage}
+                  selectedPaperId={selectedWikiPaperId}
+                  onSelectPaperId={setSelectedWikiPaperId}
+                  onPublishWikiPaper={handlePublishWikiPaper}
+                  onUpdateWikiPaper={handleUpdateWikiPaper}
+                  onDeleteWikiPaper={handleDeleteWikiPaper}
+                  onSaveReport={handleSaveResearchReport}
+                  onDeleteReport={handleDeleteResearchReport}
+                  cloudSynced={Boolean(firebaseUser?.uid && firebaseUser.emailVerified)}
+                  onShowToast={showToast}
+                  onBillTokenAction={handleBillTokenAction}
+                  chatMessages={chatMessages}
+                  chatStreaming={chatStreaming}
+                  onSendGroundedChat={handleSendGroundedChatFromStudio}
+                  onStopChatStreaming={() => {
+                    chatAbortRef.current?.abort();
+                    setChatStreaming(false);
+                  }}
+                  onOpenChatWithAttachment={handleOpenChatWithAttachment}
+                />
+              </JepaModuleShell>
             )}
 
             {activeTab === 'viewport' && (
-              <ConnectedViewportTab userProfile={userProfile} viewMode3D={viewMode3D} />
+              <JepaModuleShell
+                moduleId="viewport"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedViewportTab
+                  userProfile={userProfile}
+                  viewMode3D={viewMode3D}
+                  onToggleViewMode3D={() => setViewMode3D((v) => !v)}
+                />
+              </JepaModuleShell>
             )}
 
             {activeTab === 'compiler' && (
-              <ConnectedCompilerTab
-                activeMesh={activeMesh}
-                meshNodes={meshNodes}
-                onOpenQpuConnect={() => setQpuWizardOpen(true)}
-                onOpenMeshSync={() => setMeshModalOpen(true)}
-                onDispatchDistributedRun={handleDispatchDistributedRun}
-                onNavigateNeural={() => handleSelectTab('neural')}
-              />
+              <JepaModuleShell
+                moduleId="compiler"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedCompilerTab
+                  activeMesh={activeMesh}
+                  meshNodes={meshNodes}
+                  onOpenQpuConnect={() => setQpuWizardOpen(true)}
+                  onOpenMeshSync={() => setMeshModalOpen(true)}
+                  onDispatchDistributedRun={handleDispatchDistributedRun}
+                  onNavigateNeural={() => handleSelectTab('neural')}
+                />
+              </JepaModuleShell>
             )}
 
             {activeTab === 'neural' && (
-              <ConnectedNeuralTab
-                activeMesh={activeMesh}
-                meshNodes={meshNodes}
-                onOpenCompiler={() => handleSelectTab('compiler')}
-                onRunStressAudit={() => {
-                  handleSelectTab('audit');
-                  void simulationStore.runStressTest();
-                }}
-              />
+              <JepaModuleShell
+                moduleId="neural"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedNeuralTab
+                  activeMesh={activeMesh}
+                  meshNodes={meshNodes}
+                  onOpenCompiler={() => handleSelectTab('compiler')}
+                  onRunStressAudit={() => {
+                    handleSelectTab('audit');
+                    void simulationStore.runStressTest();
+                  }}
+                />
+              </JepaModuleShell>
             )}
 
-            {activeTab === 'sweeps' && <ConnectedSweepsTab />}
+            {activeTab === 'sweeps' && (
+              <JepaModuleShell
+                moduleId="sweeps"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedSweepsTab userProfile={userProfile} />
+              </JepaModuleShell>
+            )}
 
-            {activeTab === 'audit' && <ConnectedAuditTab />}
+            {activeTab === 'audit' && (
+              <JepaModuleShell
+                moduleId="audit"
+                onOpenInspector={openJepaInspector}
+                onOpenReleases={() => handleSelectTab('releases')}
+              >
+                <ConnectedAuditTab />
+              </JepaModuleShell>
+            )}
+
+            {activeTab === 'releases' && (
+              <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+                <JepaModuleShell
+                  moduleId="releases"
+                  onOpenInspector={openJepaInspector}
+                  onOpenReleases={() => handleSelectTab('releases')}
+                >
+                  <JepaReleasesView
+                    onInspectModule={openJepaInspector}
+                    onNavigateModule={handleSelectTab}
+                  />
+                </JepaModuleShell>
+              </div>
+            )}
           </main>
         </div>
       </div>
@@ -1978,6 +2734,15 @@ export default function App() {
           onRemoveNode={handleRemoveNode}
         />
       )}
+
+      <JepaInspectorDrawer
+        open={jepaDrawerOpen}
+        moduleId={jepaDrawerModuleId}
+        onSelectModule={setJepaDrawerModuleId}
+        onNavigateModule={handleSelectTab}
+        onClose={() => setJepaDrawerOpen(false)}
+        onOpenReleases={() => handleSelectTab('releases')}
+      />
     </div>
   );
 }

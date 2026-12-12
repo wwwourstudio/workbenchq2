@@ -643,7 +643,7 @@ export const QpuConnectWizardModal: React.FC<QpuConnectWizardModalProps> = ({
 
   const rustBridgeSnippet = useMemo(() => {
     if (activeProvider.id === 'ibm') {
-      return `// WorkBench wgpu-rs -> IBM Quantum Runtime (${backendId || 'ibm_torino'}) Sampler V2 Bridge
+      return `// WorkBenchQ wgpu-rs -> IBM Quantum Runtime (${backendId || 'ibm_torino'}) Sampler V2 Bridge
 // Cargo dependencies: wgpu = "24", pollster = "0.4", bytemuck = "1.18", reqwest = "0.12"
 use wgpu::util::DeviceExt;
 
@@ -664,12 +664,12 @@ pub async fn run_ibm_runtime_bridge(api_token: &str, qasm3: &str) {
     // 2. Calibrated IBM target: ${backendId || 'ibm_torino'} (${activeQubitCapacity}Q · T1 ${finalT1Us}us · 2Q ${finalGateErrPct.toFixed(2)}%)
     // 3. Thermal comp: bank=${ibmThermalComp.qubitBank}, bath=${ibmThermalComp.cryoTempMk.toFixed(1)}mK, zz_null=${ibmThermalComp.zzNullingKhz}kHz, echo_drag=${ibmThermalComp.echoDragGainPct}%
     // 4. Submit divergent OpenQASM 3.0 PUBs with resilience_level=${ibmResilienceLevel}, dd=${ibmDynamicalDecoupling}
-    println!("WorkBench wgpu->IBM Runtime ready for ${backendId || 'ibm_torino'} ({} bytes)", qasm3.len());
+    println!("WorkBenchQ wgpu->IBM Runtime ready for ${backendId || 'ibm_torino'} ({} bytes)", qasm3.len());
     let _ = (device, queue, api_token);
 }`;
     }
     if (activeProvider.id === 'rigetti') {
-      return `// WorkBench wgpu-rs -> Rigetti QCS (${backendId || 'ankaa-3'}) Quil 2.0 Bridge
+      return `// WorkBenchQ wgpu-rs -> Rigetti QCS (${backendId || 'ankaa-3'}) Quil 2.0 Bridge
 // Cargo dependencies: wgpu = "24", pollster = "0.4", bytemuck = "1.18", qcs = "0.21"
 use wgpu::util::DeviceExt;
 
@@ -689,11 +689,11 @@ pub async fn run_rigetti_qcs_bridge(qpu_node: &str, quil_program: &str) {
     // 1. Dispatch WGSL_LEAP_GATER on GPU (@workgroup_size(64))
     // 2. Skip QCS reservation calls for silent Q15 tiles
     // 3. Submit divergent Quil 2.0 anchors to Rigetti QCS node ${backendId || 'ankaa-3'} (${activeQubitCapacity}Q)
-    println!("WorkBench wgpu->QCS bridge ready for {} ({} bytes Quil)", qpu_node, quil_program.len());
+    println!("WorkBenchQ wgpu->QCS bridge ready for {} ({} bytes Quil)", qpu_node, quil_program.len());
     let _ = (device, queue);
 }`;
     }
-    return `// WorkBench wgpu-rs -> ${activeProvider.name} (${backendId}) Bridge
+    return `// WorkBenchQ wgpu-rs -> ${activeProvider.name} (${backendId}) Bridge
 // Cargo dependencies: wgpu = "24", pollster = "0.4", bytemuck = "1.18", reqwest = "0.12"
 use wgpu::util::DeviceExt;
 
@@ -713,7 +713,7 @@ pub async fn run_wgpu_qpu_bridge(endpoint: &str, token: &str) {
     // 1. Dispatch WGSL_LEAP_GATER on GPU (@workgroup_size(64))
     // 2. Map staging out_bitmask + window_digest back to host
     // 3. Forward divergent tile anchors to ${backendId} (${endpointUrl})
-    println!("WorkBench wgpu bridge ready for ${backendId} on {}", endpoint);
+    println!("WorkBenchQ wgpu bridge ready for ${backendId} on {}", endpoint);
     let _ = (device, queue, token);
 }`;
   }, [
@@ -733,7 +733,7 @@ pub async fn run_wgpu_qpu_bridge(endpoint: &str, token: &str) {
 
   const pythonBridgeSnippet = useMemo(() => {
     if (activeProvider.id === 'ibm') {
-      return `# WorkBench WebGPU Bitmask -> IBM Quantum Runtime (${backendId || 'ibm_torino'}) Sampler V2
+      return `# WorkBenchQ WebGPU Bitmask -> IBM Quantum Runtime (${backendId || 'ibm_torino'}) Sampler V2
 # pip install wgpu-py qiskit qiskit-ibm-runtime
 from qiskit import qasm3
 from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2
@@ -766,7 +766,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
     return {"job_id": job.job_id(), "backend": backend.name, "anchors": len(divergent_tile_ids)}`;
     }
     if (activeProvider.id === 'rigetti') {
-      return `# WorkBench WebGPU Bitmask -> Rigetti QCS (${backendId || 'ankaa-3'}) Quil 2.0 Relay
+      return `# WorkBenchQ WebGPU Bitmask -> Rigetti QCS (${backendId || 'ankaa-3'}) Quil 2.0 Relay
 # pip install wgpu-py pyquil
 from pyquil import get_qc, Program
 
@@ -788,7 +788,7 @@ def dispatch_divergent_anchors(quil_source: str, divergent_tile_ids: list[int], 
     result = qc.run(exe)
     return {"node": "${backendId || 'ankaa-3'}", "anchors": len(divergent_tile_ids), "ro_shape": result.readout_data["ro"].shape}`;
     }
-    return `# WorkBench WebGPU Bitmask -> ${activeProvider.name} OpenQASM 3.0 Relay
+    return `# WorkBenchQ WebGPU Bitmask -> ${activeProvider.name} OpenQASM 3.0 Relay
 # pip install wgpu-py httpx
 import httpx
 
@@ -918,7 +918,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                     Verify Local WebGPU Compute Adapter
                   </h3>
                   <p className="mt-1 text-xs text-[#8E8E98]">
-                    WorkBench executes its deterministic Q15 gater inside your GPU via WGSL before dispatching shots to a QPU.
+                    WorkBenchQ executes its deterministic Q15 gater inside your GPU via WGSL before dispatching shots to a QPU.
                   </p>
                 </div>
                 <button
@@ -1604,7 +1604,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                             onClick={onClose}
                             className="rounded bg-emerald-500 px-3 py-1 text-xs font-semibold text-[#050505] hover:bg-emerald-400"
                           >
-                            Open WorkBench Controls
+                            Open WorkBenchQ Controls
                           </button>
                         </div>
                         <div className="mt-2 grid grid-cols-1 gap-2 font-mono text-[11px] text-[#D4D4DC] tabular-nums sm:grid-cols-3">

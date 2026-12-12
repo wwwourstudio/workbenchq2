@@ -24,7 +24,7 @@ import {
   parseTileFramesJson,
   runEnvelopeSweep,
 } from '../engine/hybridEngine';
-import { generateProductionArtifacts } from '../engine/leanSpecs';
+import { ENVELOPE_PRESETS, generateProductionArtifacts } from '../engine/leanSpecs';
 import { buildRustWorkspaceBundle } from '../engine/rustWorkspaceExporter';
 
 interface SweepsCliViewProps {
@@ -33,20 +33,31 @@ interface SweepsCliViewProps {
   weightsQ15: number[];
   sealedWindows: SealedWindowHeader[];
   onApplyEnvelope: (epsQ15: number, maxDeltaQ15: number, maxResyncTicks: number) => void;
+  onApplyPreset: (key: 'tight' | 'balanced' | 'throughput') => void;
+  onChangeTileCount: (count: number) => void;
   onExecuteBatchTicks: (spec: CliRunSpec) => Promise<void>;
   onLoadTraceTiles: (loaded: TileFrame4D[], sourceLabel: string) => void;
+  onResetTrace: () => void;
 }
 
 const DRY_RUN_THRESHOLD = 16;
 const MAX_BATCH_TICKS = 64;
+const SWEEP_HORIZONS = [12, 24, 48] as const;
+
+const PRESET_BUTTONS: Array<{ key: 'tight' | 'balanced' | 'throughput'; label: string }> = [
+  { key: 'tight', label: 'Tight' },
+  { key: 'balanced', label: 'Balanced' },
+  { key: 'throughput', label: 'Throughput' },
+];
 
 const QUICK_COMMANDS = [
-  'tight drift ticks=8',
-  'balanced ticks=12',
-  'fast resync eps=96 ticks=24',
-  'sweep ticks=16',
-  'sweep-export ticks=16',
+  'eps=96 resync=16 ticks=8',
+  'fast resync ticks=24',
+  'loose delta=8192 tiles=64',
+  'status',
 ];
+
+type SortMode = 'savings' | 'mae';
 
 export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
   tiles,
@@ -54,19 +65,22 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
   weightsQ15,
   sealedWindows,
   onApplyEnvelope,
+  onApplyPreset,
+  onChangeTileCount,
   onExecuteBatchTicks,
   onLoadTraceTiles,
+  onResetTrace,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const [promptInput, setPromptInput] = useState('eps=128 delta=4096 resync=32 ticks=24');
+  const [promptInput, setPromptInput] = useState('eps=128 delta=4096 resync=32 ticks=12');
   const [commandHistory, setCommandHistory] = useState<string[]>([
-    'eps=128 delta=4096 resync=32 ticks=24',
+    'eps=128 delta=4096 resync=32 ticks=12',
   ]);
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
   const [cliLog, setCliLog] = useState<string[]>([
-    'WorkBench CLI ready. Try `eps=64 delta=2048 resync=16 ticks=16`, `tight drift`, `balanced`, `sweep`, `status`, or `clear`.',
+    'Deterministic CLI ready. Commands: `eps=64 delta=2048 resync=16 ticks=12`, `sweep ticks=24`, `sweep-export`, `status`, or `clear`.',
   ]);
   const [spec, setSpec] = useState<CliRunSpec>({
     epsQ15: envelope.epsQ15,
@@ -79,16 +93,18 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
   });
   const [pendingDryRun, setPendingDryRun] = useState<CliRunSpec | null>(null);
   const [executingBatch, setExecutingBatch] = useState(false);
+
+  const [sweepTicks, setSweepTicks] = useState<number>(12);
   const [pruneInactive, setPruneInactive] = useState(true);
+  const [sortMode, setSortMode] = useState<SortMode>('savings');
   const [showAllCandidates, setShowAllCandidates] = useState(false);
-  const [sweepResults, setSweepResults] = useState<SweepCandidate[]>(() =>
-    runEnvelopeSweep(tiles, 12, undefined, undefined, undefined, true),
-  );
+  const [sweepNonce, setSweepNonce] = useState(0);
+
   const [artifactTab, setArtifactTab] = useState<'rust' | 'lean' | 'wgsl' | 'bundle'>('rust');
   const [bundleFileIdx, setBundleFileIdx] = useState(0);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Keep CLI spec synchronized when live envelope or tile count changes externally
+  // Sync CLI spec when live envelope or tile buffer updates externally
   useEffect(() => {
     setSpec((prev) => {
       if (
@@ -109,13 +125,36 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
     });
   }, [envelope.epsQ15, envelope.maxDeltaQ15, envelope.maxResyncTicks, tiles.length]);
 
-  // Auto-scroll CLI console to latest output line
   useEffect(() => {
     const el = logContainerRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
   }, [cliLog]);
+
+  // Reactive 24-point envelope sweep synced to live tiles, horizon, pruning, sort mode, and manual re-run
+  const sweepResults = useMemo(() => {
+    void sweepNonce;
+    const raw = runEnvelopeSweep(tiles, sweepTicks, undefined, undefined, undefined, pruneInactive);
+    const sorted = [...raw].sort((a, b) =>
+      sortMode === 'mae'
+        ? a.meanAbsErrQ15 - b.meanAbsErrQ15 || b.savedCalls - a.savedCalls
+        : b.savedCalls - a.savedCalls || a.meanAbsErrQ15 - b.meanAbsErrQ15,
+    );
+    return sorted.map((item, idx) => ({ ...item, rank: idx + 1 }));
+  }, [tiles, sweepTicks, pruneInactive, sortMode, sweepNonce]);
+
+  const activePresetKey = useMemo(() => {
+    const match = PRESET_BUTTONS.find(({ key }) => {
+      const p = ENVELOPE_PRESETS[key];
+      return (
+        p.epsQ15 === envelope.epsQ15 &&
+        p.maxDeltaQ15 === envelope.maxDeltaQ15 &&
+        p.maxResyncTicks === envelope.maxResyncTicks
+      );
+    });
+    return match?.key ?? null;
+  }, [envelope.epsQ15, envelope.maxDeltaQ15, envelope.maxResyncTicks]);
 
   const rustBundle = useMemo(
     () => (artifactTab === 'bundle' ? buildRustWorkspaceBundle(envelope, weightsQ15) : []),
@@ -141,16 +180,25 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const exportSweepJson = (ranked: SweepCandidate[]) => {
+  const exportSweepJson = (ranked: SweepCandidate[], horizonTicks = sweepTicks) => {
     const latestHeader = sealedWindows[sealedWindows.length - 1] ?? {
       windowId: 1,
       tickStart: 1,
-      tickEnd: spec.ticksPerPrompt,
+      tickEnd: horizonTicks,
       totalQpuCallsSaved: ranked[0]?.savedCalls ?? 0,
       prevWindowHash: '0'.repeat(64),
       windowHash: envelope.envelopeHash,
     };
     const payload = {
+      envelope: {
+        eps_q15: envelope.epsQ15,
+        max_delta_q15: envelope.maxDeltaQ15,
+        max_resync_ticks: envelope.maxResyncTicks,
+        envelope_hash: envelope.envelopeHash,
+      },
+      sweep_horizon_ticks: horizonTicks,
+      sort_mode: sortMode,
+      ca_cutoff_pruned: pruneInactive,
       sealed_window: {
         tick_start: latestHeader.tickStart,
         tick_end: latestHeader.tickEnd,
@@ -158,17 +206,39 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
         prev_window_hash: latestHeader.prevWindowHash,
         window_hash: latestHeader.windowHash,
       },
-      ca_cutoff_pruned: pruneInactive,
       ranked_candidates: ranked,
     };
     downloadBlob('workbench_sweep_audit.json', JSON.stringify(payload, null, 2), 'application/json');
-    appendLog(`Exported ${ranked.length} sweep candidates to workbench_sweep_audit.json`);
+    appendLog(`Exported ${ranked.length} ranked sweep candidates (${horizonTicks}t) to workbench_sweep_audit.json`);
+  };
+
+  const handleRerunSweep = () => {
+    setSweepNonce((n) => n + 1);
+    const top = sweepResults[0];
+    if (top) {
+      appendLog(
+        `Re-ran sweep (${sweepResults.length}/24 configs, ${sweepTicks}t${pruneInactive ? ', CA pruned' : ''}): best eps=${top.epsQ15} delta=${top.maxDeltaQ15} resync=${top.maxResyncTicks} → ${top.savingsPct}% saved (MAE ${top.meanAbsErrQ15}).`,
+      );
+    }
+  };
+
+  const handleSelectPreset = (key: 'tight' | 'balanced' | 'throughput') => {
+    const preset = ENVELOPE_PRESETS[key];
+    onApplyPreset(key);
+    setPromptInput(`eps=${preset.epsQ15} delta=${preset.maxDeltaQ15} resync=${preset.maxResyncTicks} ticks=${spec.ticksPerPrompt}`);
+    appendLog(
+      `Applied ${preset.label} preset: eps=${preset.epsQ15}, delta=${preset.maxDeltaQ15}, resync=${preset.maxResyncTicks}.`,
+    );
   };
 
   const runBatchExecution = async (runSpec: CliRunSpec) => {
     const actualTicks = Math.min(MAX_BATCH_TICKS, Math.max(1, runSpec.ticksPerPrompt));
     setExecutingBatch(true);
     try {
+      if (runSpec.tileCount !== tiles.length) {
+        onChangeTileCount(runSpec.tileCount);
+        setSpec((prev) => ({ ...prev, inputSource: 'synthetic-4d' }));
+      }
       onApplyEnvelope(runSpec.epsQ15, runSpec.maxDeltaQ15, runSpec.maxResyncTicks);
       await onExecuteBatchTicks({ ...runSpec, ticksPerPrompt: actualTicks });
       const cappedNote =
@@ -176,7 +246,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
           ? ` (capped from ${runSpec.ticksPerPrompt} to ${MAX_BATCH_TICKS})`
           : '';
       appendLog(
-        `Executed ${actualTicks} ticks${cappedNote} on ${tiles.length} tiles (eps=${runSpec.epsQ15}, delta=${runSpec.maxDeltaQ15}, resync=${runSpec.maxResyncTicks}).`,
+        `Executed ${actualTicks} ticks${cappedNote} on ${runSpec.tileCount} tiles (eps=${runSpec.epsQ15}, delta=${runSpec.maxDeltaQ15}, resync=${runSpec.maxResyncTicks}).`,
       );
     } finally {
       setExecutingBatch(false);
@@ -202,7 +272,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
 
     if (lower === 'status') {
       appendLog(
-        `Live Envelope: eps=${envelope.epsQ15} · delta=${envelope.maxDeltaQ15} · resync=${envelope.maxResyncTicks} · W=${envelope.batchWindowTicks} · tiles=${tiles.length} · source=${spec.inputSource}`,
+        `Live Envelope: eps=${envelope.epsQ15} · delta=${envelope.maxDeltaQ15} · resync=${envelope.maxResyncTicks} · tiles=${tiles.length} · horizon=${sweepTicks}t · source=${spec.inputSource}`,
       );
       return;
     }
@@ -211,7 +281,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
 
     if (parsed.action === 'help') {
       appendLog(
-        'Commands: `eps=64 delta=2048 resync=16 ticks=12`, `tight drift`, `balanced`, `fast resync`, `sweep`, `sweep-export`, `status`, `clear`.',
+        'Syntax: `eps=64 delta=2048 resync=16 tiles=64 ticks=12`, `tight`, `balanced`, `loose`, `fast resync`, `sweep ticks=24`, `sweep-export`, `status`, `clear`.',
       );
       return;
     }
@@ -224,25 +294,34 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
     setSpec(nextSpec);
 
     if (parsed.action === 'sweep' || parsed.action === 'sweep-export') {
+      const nextHorizon = Math.max(1, Math.min(64, nextSpec.ticksPerPrompt));
+      setSweepTicks(nextHorizon);
       const ranked = runEnvelopeSweep(
         tiles,
-        nextSpec.ticksPerPrompt,
+        nextHorizon,
         undefined,
         undefined,
         undefined,
         pruneInactive,
       );
-      setSweepResults(ranked);
-      const top = ranked[0];
+      const sorted = [...ranked]
+        .sort((a, b) =>
+          sortMode === 'mae'
+            ? a.meanAbsErrQ15 - b.meanAbsErrQ15 || b.savedCalls - a.savedCalls
+            : b.savedCalls - a.savedCalls || a.meanAbsErrQ15 - b.meanAbsErrQ15,
+        )
+        .map((item, idx) => ({ ...item, rank: idx + 1 }));
+
+      const top = sorted[0];
       if (top) {
         appendLog(
-          `Sweep complete (${ranked.length}/24 configs${pruneInactive ? ', CA pruned' : ''}): best eps=${top.epsQ15} delta=${top.maxDeltaQ15} resync=${top.maxResyncTicks} → saved ${top.savedCalls}/${top.baselineCalls} (${top.savingsPct}%)`,
+          `Sweep complete (${sorted.length}/24 configs, ${nextHorizon}t${pruneInactive ? ', CA pruned' : ''}): best eps=${top.epsQ15} delta=${top.maxDeltaQ15} resync=${top.maxResyncTicks} → saved ${top.savedCalls}/${top.baselineCalls} (${top.savingsPct}%)`,
         );
       } else {
         appendLog('Sweep returned 0 candidates.');
       }
       if (parsed.action === 'sweep-export') {
-        exportSweepJson(ranked);
+        exportSweepJson(sorted, nextHorizon);
       }
       return;
     }
@@ -268,8 +347,11 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
 
   const handleApplyCandidate = (row: SweepCandidate) => {
     onApplyEnvelope(row.epsQ15, row.maxDeltaQ15, row.maxResyncTicks);
+    setPromptInput(
+      `eps=${row.epsQ15} delta=${row.maxDeltaQ15} resync=${row.maxResyncTicks} ticks=${spec.ticksPerPrompt}`,
+    );
     appendLog(
-      `Applied Sweep #${row.rank}: eps=${row.epsQ15}, delta=${row.maxDeltaQ15}, resync=${row.maxResyncTicks} (${row.savingsPct}% QPU calls saved).`,
+      `Applied Sweep #${row.rank}: eps=${row.epsQ15}, delta=${row.maxDeltaQ15}, resync=${row.maxResyncTicks} (${row.savingsPct}% QPU calls saved, MAE ${row.meanAbsErrQ15}).`,
     );
   };
 
@@ -286,11 +368,8 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
       }
       onLoadTraceTiles(loaded, file.name);
       setSpec((prev) => ({ ...prev, tileCount: loaded.length, inputSource: file.name }));
-      setSweepResults(
-        runEnvelopeSweep(loaded, spec.ticksPerPrompt, undefined, undefined, undefined, pruneInactive),
-      );
       appendLog(
-        `Loaded ${loaded.length} TileFrame records (${(loaded.length * 16).toLocaleString()} B) from ${file.name}`,
+        `Loaded ${loaded.length} TileFrame records (${(loaded.length * 16).toLocaleString()} B) from ${file.name}; sweep updated automatically.`,
       );
     } catch (err) {
       appendLog(`Trace load error: ${err instanceof Error ? err.message : 'invalid file'}`);
@@ -315,20 +394,21 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
       ? 'lean_envelope_spec.rs'
       : artifactTab === 'wgsl'
       ? 'gate_packed.wgsl'
-      : selectedBundleFile?.path.split('/').pop() ?? 'workbench-qpu-rust-crate.json';
+      : selectedBundleFile?.path.split('/').pop() ?? 'Cargo.toml';
 
   const visibleCandidates = showAllCandidates ? sweepResults : sweepResults.slice(0, 10);
   const topCandidate = sweepResults[0] ?? null;
+  const prunedCount = Math.max(0, 24 - sweepResults.length);
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-4 px-3.5 py-4 pb-20 sm:space-y-5 sm:px-5 sm:py-5 md:pb-6 lg:px-6">
-      {/* Compact Live Envelope Summary Header (Unboxed Metadata) */}
-      <div className="flex flex-col gap-2 border-b border-white/[0.08] pb-3.5 sm:flex-row sm:items-end sm:justify-between">
+      {/* Dedicated Sweeps & CLI Header (100% Sweeps-specific working controls) */}
+      <header className="flex flex-col gap-3.5 border-b border-white/[0.08] pb-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="min-w-0">
-          <h1 className="font-display text-lg font-semibold tracking-tight text-white">
+          <h1 className="font-display text-lg font-semibold tracking-tight text-white sm:text-xl">
             Envelope Sweeps &amp; Deterministic CLI
           </h1>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11.5px] text-[#8E93A2] tabular-nums">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11.5px] text-[#8E93A2] tabular-nums">
             <span>
               eps <strong className="text-white">{envelope.epsQ15}</strong>
             </span>
@@ -345,41 +425,120 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
               tiles <strong className="text-white">{tiles.length}</strong>
             </span>
             <span aria-hidden="true">·</span>
-            <span className="truncate">source {spec.inputSource}</span>
+            <span className="truncate max-w-[180px]" title={spec.inputSource}>
+              source {spec.inputSource}
+            </span>
+            {topCandidate && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Best{' '}
+                  <strong className="text-emerald-400">{topCandidate.savingsPct}% saved</strong>{' '}
+                  <span>
+                    (eps={topCandidate.epsQ15}, MAE {topCandidate.meanAbsErrQ15})
+                  </span>
+                </span>
+              </>
+            )}
           </div>
         </div>
-        {topCandidate && (
-          <div className="font-mono text-[11.5px] text-[#8E93A2] tabular-nums">
-            Best sweep:{' '}
-            <span className="font-semibold text-emerald-400">{topCandidate.savingsPct}% saved</span>{' '}
-            <span>
-              (eps={topCandidate.epsQ15}, MAE {topCandidate.meanAbsErrQ15})
-            </span>
+
+        {/* Dedicated Page Action Strip */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Baseline Envelope Presets */}
+          <div
+            role="group"
+            aria-label="Baseline envelope preset"
+            className="inline-flex items-center rounded-lg border border-white/[0.09] bg-[#13151B] p-0.5"
+          >
+            {PRESET_BUTTONS.map(({ key, label }) => {
+              const isActive = activePresetKey === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectPreset(key)}
+                  title={ENVELOPE_PRESETS[key].summary}
+                  className={`min-h-[34px] rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    isActive
+                      ? 'bg-[#262936] text-white'
+                      : 'text-[#8E93A2] hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
-        )}
-      </div>
+
+          {/* Sweep Evaluation Horizon */}
+          <div
+            role="group"
+            aria-label="Sweep horizon ticks"
+            className="inline-flex items-center rounded-lg border border-white/[0.09] bg-[#13151B] p-0.5 font-mono"
+          >
+            <span className="px-2 text-[11px] text-[#8E93A2]">Horizon</span>
+            {SWEEP_HORIZONS.map((horizon) => {
+              const active = sweepTicks === horizon;
+              return (
+                <button
+                  key={horizon}
+                  type="button"
+                  onClick={() => setSweepTicks(horizon)}
+                  className={`min-h-[34px] rounded-md px-2.5 py-1 text-[11.5px] whitespace-nowrap shrink-0 tabular-nums transition-colors ${
+                    active
+                      ? 'border border-cyan-500/45 bg-cyan-500/15 text-cyan-200'
+                      : 'text-[#8E93A2] hover:text-white'
+                  }`}
+                >
+                  {horizon}t
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Re-Run & Authoritative Audit Export */}
+          <button
+            type="button"
+            onClick={handleRerunSweep}
+            className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#13151B] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:border-white/30"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Re-Run</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => exportSweepJson(sweepResults, sweepTicks)}
+            className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#FF5516] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#FF6A33]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export Audit</span>
+          </button>
+        </div>
+      </header>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left Column: Prompt-to-Envelope CLI & Trace I/O */}
-        <div className="flex min-w-0 flex-col gap-5 lg:col-span-5">
-          {/* Prompt-to-Envelope CLI Console */}
+        {/* Left Column: Unified Deterministic CLI & Trace I/O */}
+        <div className="min-w-0 lg:col-span-5">
           <section className="rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-4 sm:p-5">
+            {/* Deterministic CLI Header */}
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <Terminal className="h-4 w-4 shrink-0 text-[#FF5516]" />
                   <h2 className="font-display text-base font-semibold text-white">
-                    Prompt-to-Envelope CLI
+                    Deterministic CLI
                   </h2>
                 </div>
                 <p className="mt-0.5 text-xs text-[#8E8E98]">
-                  Deterministic parser mapping commands to validated GateEnvelope batches.
+                  Map envelope params, tile counts, and sweep horizons to validated batches.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setCliLog(['Console cleared.'])}
-                className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#111319] px-2.5 py-1 text-[11px] text-[#8E93A2] transition-colors hover:border-white/25 hover:text-white"
+                className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#111319] px-2.5 py-1 text-[11px] text-[#8E93A2] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                 title="Clear console output"
               >
                 <Trash2 className="h-3 w-3" />
@@ -387,7 +546,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
               </button>
             </div>
 
-            {/* Quick Command Strip */}
+            {/* Distinct CLI Syntax Examples (zero preset/export duplicates) */}
             <div className="mt-3 flex flex-wrap gap-1.5">
               {QUICK_COMMANDS.map((cmd) => (
                 <button
@@ -398,7 +557,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     setPromptInput(cmd);
                     void handleRunPrompt(cmd);
                   }}
-                  className="min-h-[34px] rounded-md border border-white/[0.08] bg-[#111319] px-2.5 py-1.5 font-mono text-[11px] text-[#D4D4DC] transition-colors hover:border-[#FF5516]/60 hover:text-white disabled:opacity-50"
+                  className="min-h-[36px] rounded-md border border-white/[0.08] bg-[#111319] px-2.5 py-1 font-mono text-[11px] text-[#D4D4DC] whitespace-nowrap transition-colors hover:border-[#FF5516]/60 hover:text-white disabled:opacity-50"
                 >
                   {cmd}
                 </button>
@@ -433,15 +592,15 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     }
                   }
                 }}
-                placeholder="eps=64 delta=2048 resync=16 ticks=16"
+                placeholder="eps=64 delta=2048 resync=16 tiles=64 ticks=12"
                 aria-label="CLI prompt input"
-                className="min-h-[36px] min-w-0 flex-1 bg-transparent px-2 py-1 font-mono text-xs text-white placeholder:text-[#6B6B76] focus:outline-none"
+                className="min-h-[38px] min-w-0 flex-1 bg-transparent px-2 py-1 font-mono text-xs text-white placeholder:text-[#6B6B76] focus:outline-none"
               />
               <button
                 type="button"
                 disabled={executingBatch}
                 onClick={() => void handleRunPrompt()}
-                className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md bg-[#FF5516] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#FF6A33] disabled:opacity-50"
+                className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-md bg-[#FF5516] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#FF6A33] disabled:opacity-50"
               >
                 <Play className="h-3 w-3" />
                 <span>{executingBatch ? 'Running...' : 'Execute'}</span>
@@ -456,16 +615,19 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                   threshold)
                 </div>
                 <div className="mt-1.5 font-mono text-[11px] leading-relaxed text-[#D4D4DC] tabular-nums">
-                  Evals: {(tiles.length * Math.min(MAX_BATCH_TICKS, pendingDryRun.ticksPerPrompt)).toLocaleString()} · Est. VRAM:{' '}
-                  {((tiles.length * 16) / 1024).toFixed(2)} KB/tick · Bounds: eps={pendingDryRun.epsQ15}, delta=
-                  {pendingDryRun.maxDeltaQ15}
+                  Evals:{' '}
+                  {(
+                    pendingDryRun.tileCount * Math.min(MAX_BATCH_TICKS, pendingDryRun.ticksPerPrompt)
+                  ).toLocaleString()}{' '}
+                  · Est. VRAM: {((pendingDryRun.tileCount * 16) / 1024).toFixed(2)} KB/tick · Bounds:
+                  eps={pendingDryRun.epsQ15}, delta={pendingDryRun.maxDeltaQ15}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
                     disabled={executingBatch}
                     onClick={() => void handleConfirmDryRun()}
-                    className="min-h-[36px] rounded-md bg-[#FF5516] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#FF6A33] disabled:opacity-50"
+                    className="min-h-[38px] rounded-md bg-[#FF5516] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[#FF6A33] disabled:opacity-50"
                   >
                     Confirm &amp; Execute
                   </button>
@@ -475,7 +637,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                       setPendingDryRun(null);
                       appendLog('Cancelled dry-run batch.');
                     }}
-                    className="min-h-[36px] rounded-md border border-white/[0.12] px-3.5 py-1.5 text-xs text-[#A1A1AA] hover:text-white"
+                    className="min-h-[38px] rounded-md border border-white/[0.12] px-3.5 py-1.5 text-xs text-[#A1A1AA] whitespace-nowrap hover:text-white"
                   >
                     Cancel
                   </button>
@@ -486,7 +648,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
             {/* Scrolling Terminal Output */}
             <div
               ref={logContainerRef}
-              className="mt-3 h-44 overflow-y-auto rounded-lg border border-white/[0.06] bg-[#111319] p-3 font-mono text-[11px] leading-relaxed text-[#A1A1AA] sm:h-48"
+              className="mt-3 h-48 overflow-y-auto rounded-lg border border-white/[0.06] bg-[#111319] p-3 font-mono text-[11px] leading-relaxed text-[#A1A1AA] sm:h-52"
             >
               {cliLog.map((line, i) => (
                 <div
@@ -497,44 +659,42 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                 </div>
               ))}
             </div>
-          </section>
 
-          {/* Binary (.bin 16B LE) & JSON Trace Loader */}
-          <section className="rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-4 sm:p-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-white">
-                TileFrame Trace Loader
-              </h2>
-              <span className="font-mono text-[11px] text-[#8E93A2] tabular-nums">
-                {tiles.length} records · {(tiles.length * 16).toLocaleString()} B
-              </span>
-            </div>
-            <p className="mt-1 break-words font-mono text-[11px] text-[#8E8E98]">
-              16B LE layout: [tile_id: u32][actual_q15: i32][pred_q15: i32][ticks_since_anchor: u32]
-            </p>
+            {/* Hairline-Separated Trace Buffer I/O (merged cleanly without nested card clutter) */}
+            <div className="mt-5 border-t border-white/[0.08] pt-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-display text-sm font-semibold text-white">
+                  TileFrame Trace Buffer
+                </h3>
+                <span className="font-mono text-[11px] text-[#8E93A2] tabular-nums">
+                  {tiles.length} tiles · {(tiles.length * 16).toLocaleString()} B
+                </span>
+              </div>
+              <p className="mt-1 break-words font-mono text-[11px] text-[#8E8E98]">
+                16B LE struct: [tile_id: u32][actual_q15: i32][pred_q15: i32][ticks_since_anchor: u32]
+              </p>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,.bin"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleFileUpload(file);
-                e.target.value = '';
-              }}
-              className="hidden"
-            />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,.bin"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleFileUpload(file);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
 
-            <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-medium text-[#050505] whitespace-nowrap transition-colors hover:bg-[#E4E4EA]"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>Import .bin / .json</span>
-              </button>
-              <div className="grid grid-cols-2 gap-2 sm:flex">
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-medium text-[#050505] whitespace-nowrap transition-colors hover:bg-[#E4E4EA] sm:flex-none"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Import .bin / .json</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -542,12 +702,12 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     const copy = new Uint8Array(bytes.byteLength);
                     copy.set(bytes);
                     downloadBlob('workbench_trace.bin', copy.buffer, 'application/octet-stream');
-                    appendLog(`Downloaded workbench_trace.bin (${bytes.byteLength} B).`);
+                    appendLog(`Saved live trace buffer to workbench_trace.bin (${bytes.byteLength} B).`);
                   }}
-                  className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-2 text-xs text-[#D4D4DC] whitespace-nowrap transition-colors hover:border-white/30 hover:text-white"
+                  className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-2 text-xs text-[#D4D4DC] whitespace-nowrap transition-colors hover:border-white/30 hover:text-white sm:flex-none"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Sample .bin</span>
+                  <span>Save .bin</span>
                 </button>
                 <button
                   type="button"
@@ -563,88 +723,92 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                       JSON.stringify(jsonArr, null, 2),
                       'application/json',
                     );
-                    appendLog(`Downloaded workbench_trace.json (${tiles.length} tiles).`);
+                    appendLog(`Saved live trace buffer to workbench_trace.json (${tiles.length} tiles).`);
                   }}
-                  className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-2 text-xs text-[#D4D4DC] whitespace-nowrap transition-colors hover:border-white/30 hover:text-white"
+                  className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-2 text-xs text-[#D4D4DC] whitespace-nowrap transition-colors hover:border-white/30 hover:text-white sm:flex-none"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Sample .json</span>
+                  <span>Save .json</span>
                 </button>
+                {spec.inputSource !== 'synthetic-4d' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetTrace();
+                      setSpec((prev) => ({ ...prev, inputSource: 'synthetic-4d' }));
+                      appendLog('Restored default synthetic 4D tile stream.');
+                    }}
+                    className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-2 text-xs text-[#8E93A2] whitespace-nowrap transition-colors hover:border-white/30 hover:text-white"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset Synthetic</span>
+                  </button>
+                )}
               </div>
             </div>
           </section>
         </div>
 
-        {/* Right Column: Multi-Point Envelope Sweep Optimizer & Production Codegen */}
+        {/* Right Column: Sweep Optimizer Matrix & Production Codegen */}
         <div className="flex min-w-0 flex-col gap-5 lg:col-span-7">
-          {/* Envelope Sweep Optimizer */}
+          {/* Envelope Sweep Optimizer (clean non-wrapping header) */}
           <section className="rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-4 sm:p-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <h2 className="font-display text-base font-semibold text-white">
                   Envelope Sweep Optimizer ({sweepResults.length}/24 Active)
                 </h2>
-                <p className="mt-0.5 text-xs text-[#8E8E98]">
-                  Ranked by QPU tile calls saved and bounded mean residual error.
+                <p className="mt-0.5 text-xs text-[#8E8E98] tabular-nums">
+                  {sweepTicks}-tick horizon · ranked by{' '}
+                  {sortMode === 'savings' ? 'QPU calls saved' : 'lowest Q15 MAE'}.
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    const nextPrune = !pruneInactive;
-                    setPruneInactive(nextPrune);
-                    setSweepResults(
-                      runEnvelopeSweep(
-                        tiles,
-                        spec.ticksPerPrompt,
-                        undefined,
-                        undefined,
-                        undefined,
-                        nextPrune,
-                      ),
-                    );
-                  }}
-                  className={`col-span-2 min-h-[36px] rounded-lg border px-3 py-1.5 font-mono text-[11px] whitespace-nowrap transition-colors sm:col-span-1 ${
+                  onClick={() => setPruneInactive((v) => !v)}
+                  className={`min-h-[36px] rounded-lg border px-2.5 py-1.5 font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors ${
                     pruneInactive
                       ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
                       : 'border-white/[0.12] bg-[#111319] text-[#8E8E98] hover:text-white'
                   }`}
                 >
-                  CA Prune: {pruneInactive ? `ON (-${24 - sweepResults.length})` : 'OFF'}
+                  CA Prune: {pruneInactive ? `ON (-${prunedCount})` : 'OFF'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSweepResults(
-                      runEnvelopeSweep(
-                        tiles,
-                        spec.ticksPerPrompt,
-                        undefined,
-                        undefined,
-                        undefined,
-                        pruneInactive,
-                      ),
-                    )
-                  }
-                  className="flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:border-white/30"
+
+                <div
+                  role="group"
+                  aria-label="Sweep sort order"
+                  className="inline-flex items-center rounded-lg border border-white/[0.09] bg-[#111319] p-0.5"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Re-Run</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => exportSweepJson(sweepResults)}
-                  className="flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[#FF5516] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#FF6A33]"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Export JSON</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setSortMode('savings')}
+                    className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      sortMode === 'savings'
+                        ? 'bg-[#262936] text-white'
+                        : 'text-[#8E93A2] hover:text-white'
+                    }`}
+                  >
+                    Max Savings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSortMode('mae')}
+                    className={`min-h-[32px] rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      sortMode === 'mae'
+                        ? 'bg-[#262936] text-white'
+                        : 'text-[#8E93A2] hover:text-white'
+                    }`}
+                  >
+                    Lowest MAE
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Mobile (< sm) Stacked Sweep Cards — Zero Horizontal Clipping on iPhone */}
+            {/* Mobile (< sm) Stacked Sweep Cards */}
             <div className="mt-4 space-y-2 sm:hidden">
               {visibleCandidates.map((row) => {
                 const isLive =
@@ -673,7 +837,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleApplyCandidate(row)}
-                        className={`min-h-[34px] rounded-md border px-3 py-1 text-[11px] font-medium whitespace-nowrap ${
+                        className={`min-h-[40px] rounded-md border px-3.5 py-1.5 text-[11px] font-medium whitespace-nowrap ${
                           isLive
                             ? 'border-[#FF5516]/60 bg-[#FF5516]/20 text-[#FF875A]'
                             : 'border-white/[0.14] bg-[#181A21] text-white hover:border-[#FF5516]'
@@ -695,7 +859,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
             </div>
 
             {/* iPad & Desktop (sm+) Scrollable Tabular Matrix */}
-            <div className="mt-4 hidden max-h-[290px] overflow-x-auto overflow-y-auto sm:block">
+            <div className="mt-4 hidden max-h-[296px] overflow-x-auto overflow-y-auto sm:block">
               <table className="w-full min-w-[540px] text-left font-mono text-xs tabular-nums">
                 <thead className="sticky top-0 z-10 bg-[#181A21]">
                   <tr className="border-b border-white/[0.08] text-[#8E8E98]">
@@ -725,7 +889,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                         <td className="py-2.5 px-2 text-[#D4D4DC]">{row.maxResyncTicks}</td>
                         <td className="py-2.5 px-2 text-right">
                           <div className="inline-flex items-center justify-end gap-2">
-                            <span className="hidden md:inline-block h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.07]">
+                            <span className="hidden h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.07] md:inline-block">
                               <span
                                 className="block h-full bg-emerald-400"
                                 style={{ width: `${Math.min(100, Math.max(4, row.savingsPct))}%` }}
@@ -741,7 +905,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleApplyCandidate(row)}
-                            className={`rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                            className={`min-h-[30px] rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                               isLive
                                 ? 'border-[#FF5516]/60 bg-[#FF5516]/20 text-[#FF875A]'
                                 : 'border-white/[0.12] text-white hover:border-[#FF5516]'
@@ -773,15 +937,16 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
             )}
           </section>
 
-          {/* Production Rust / WGSL / Lean 4 Codegen Exporter */}
+          {/* Production Artifact Codegen (non-overlapping tabs & single export path per view) */}
           <section className="rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-4 sm:p-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <h2 className="font-display text-base font-semibold text-white">
                   Production Artifact Codegen
                 </h2>
-                <p className="mt-0.5 text-xs text-[#8E8E98]">
-                  Synced to live envelope: Lean 4 specs, Rust +simd128 bindings, and Dawn WGSL kernels.
+                <p className="mt-0.5 font-mono text-[11px] text-[#8E8E98] tabular-nums">
+                  Locked to envelope #{envelope.envelopeHash.slice(0, 12)} · eps={envelope.epsQ15} · delta=
+                  {envelope.maxDeltaQ15}
                 </p>
               </div>
 
@@ -791,19 +956,19 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     key={t}
                     type="button"
                     onClick={() => setArtifactTab(t)}
-                    className={`min-h-[34px] rounded-md px-2.5 py-1.5 font-mono text-[11px] whitespace-nowrap transition-colors ${
+                    className={`min-h-[34px] rounded-md px-2.5 py-1.5 font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors ${
                       artifactTab === t
                         ? 'bg-[#FF5516] text-white'
                         : 'text-[#8E8E98] hover:text-white'
                     }`}
                   >
-                    {t === 'lean'
-                      ? 'Lean 4'
-                      : t === 'rust'
+                    {t === 'rust'
                       ? 'Rust Spec'
+                      : t === 'lean'
+                      ? 'Lean 4'
                       : t === 'wgsl'
                       ? 'WGSL'
-                      : 'Rust/Wasm Bundle'}
+                      : 'Crate Bundle'}
                   </button>
                 ))}
               </div>
@@ -816,8 +981,8 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     key={file.path}
                     type="button"
                     onClick={() => setBundleFileIdx(idx)}
-                    className={`min-h-[32px] rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                      bundleFileIdx === idx
+                    className={`min-h-[32px] rounded-md border px-2.5 py-1 font-mono text-[11px] whitespace-nowrap transition-colors ${
+                      (rustBundle[bundleFileIdx] ? bundleFileIdx : 0) === idx
                         ? 'border-[#FF5516]/60 bg-[#FF5516]/15 text-white'
                         : 'border-white/[0.08] bg-[#111319] text-[#8E8E98] hover:text-white'
                     }`}
@@ -842,12 +1007,12 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                       JSON.stringify({ envelope, weightsQ15, files: rustBundle }, null, 2),
                       'application/json',
                     );
-                    appendLog(`Exported full ${rustBundle.length}-file Rust/WGSL workspace bundle.`);
+                    appendLog(`Exported full ${rustBundle.length}-file Rust/WGSL crate bundle.`);
                   }}
-                  className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 whitespace-nowrap transition-colors hover:bg-cyan-500/20"
+                  className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 whitespace-nowrap shrink-0 transition-colors hover:bg-cyan-500/20"
                 >
                   <FileArchive className="h-3.5 w-3.5" />
-                  <span>Full Bundle ({rustBundle.length} files)</span>
+                  <span>Export Crate ({rustBundle.length} files)</span>
                 </button>
               )}
               <button
@@ -857,7 +1022,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                   setCopiedCode(true);
                   setTimeout(() => setCopiedCode(false), 1400);
                 }}
-                className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-1.5 text-xs text-white whitespace-nowrap transition-colors hover:border-white/30"
+                className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-1.5 text-xs text-white whitespace-nowrap shrink-0 transition-colors hover:border-white/30"
               >
                 {copiedCode ? (
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
