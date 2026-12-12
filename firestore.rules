@@ -393,6 +393,96 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isSha256Hex(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidJepaGenome(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'schemaVersion', 'autoEvolveEnabled', 'latestSequence', 'latestReleaseId',
+        'totalGenerations', 'integritySha256', 'genomePayloadJson', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'schemaVersion', 'autoEvolveEnabled', 'latestSequence', 'latestReleaseId',
+        'totalGenerations', 'integritySha256', 'genomePayloadJson', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == userId && isValidId(data.uid)
+      && data.schemaVersion is int && data.schemaVersion == 1
+      && data.autoEvolveEnabled is bool
+      && data.latestSequence is int && data.latestSequence >= 0 && data.latestSequence <= 1000000
+      && data.latestReleaseId is string && data.latestReleaseId.size() <= 128 && data.latestReleaseId.matches('^[a-zA-Z0-9_\\-]*$')
+      && data.totalGenerations is int && data.totalGenerations >= 0 && data.totalGenerations <= 10000000
+      && isSha256Hex(data.integritySha256)
+      && data.genomePayloadJson is string && data.genomePayloadJson.size() >= 2 && data.genomePayloadJson.size() <= 16000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidJepaReleaseChange(item) {
+      return item is map
+        && item.keys().hasAll([
+          'moduleId', 'category', 'parameter', 'beforeValue', 'afterValue',
+          'measuredDelta', 'reason', 'ibpVerified', 'freivaldsPassed'
+        ])
+        && item.keys().hasOnly([
+          'moduleId', 'category', 'parameter', 'beforeValue', 'afterValue',
+          'measuredDelta', 'reason', 'ibpVerified', 'freivaldsPassed'
+        ])
+        && item.moduleId in [
+          'chat', 'research', 'mesh', 'neural', 'overview', 'viewport',
+          'compiler', 'sweeps', 'audit', 'releases', 'account',
+          'api_chat', 'api_research', 'api_lean', 'api_qpu', 'api_jepa_shard'
+        ]
+        && item.category in ['ui_ux', 'bottleneck', 'vulnerability']
+        && item.parameter is string && item.parameter.size() >= 1 && item.parameter.size() <= 64
+        && item.beforeValue is string && item.beforeValue.size() <= 120
+        && item.afterValue is string && item.afterValue.size() <= 120
+        && item.measuredDelta is string && item.measuredDelta.size() <= 120
+        && item.reason is string && item.reason.size() >= 1 && item.reason.size() <= 240
+        && item.ibpVerified is bool
+        && item.freivaldsPassed is bool;
+    }
+
+    function isValidJepaRelease(data, releaseId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'schemaVersion', 'sequence', 'versionLabel', 'parentReleaseId',
+        'parentSha256', 'trigger', 'summary', 'integritySha256', 'pinned', 'status',
+        'changeCount', 'ibpVerified', 'freivaldsPassed', 'changes', 'snapshotPayloadJson',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'schemaVersion', 'sequence', 'versionLabel', 'parentReleaseId',
+        'parentSha256', 'trigger', 'summary', 'integritySha256', 'pinned', 'status',
+        'changeCount', 'ibpVerified', 'freivaldsPassed', 'changes', 'snapshotPayloadJson',
+        'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == releaseId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.schemaVersion is int && data.schemaVersion == 1
+      && data.sequence is int && data.sequence >= 1 && data.sequence <= 1000000
+      && data.versionLabel is string && data.versionLabel.size() >= 3 && data.versionLabel.size() <= 32 && data.versionLabel.matches('^v[0-9]+\\.[0-9]+\\.[0-9]+$')
+      && data.parentReleaseId is string && data.parentReleaseId.size() <= 128 && data.parentReleaseId.matches('^[a-zA-Z0-9_\\-]*$')
+      && isSha256Hex(data.parentSha256)
+      && data.trigger in [
+        'auto_evolution', 'canary_auto_revert', 'manual_backup',
+        'rollback_restore', 'pre_restore_safety', 'fault_recovery', 'imported_backup'
+      ]
+      && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 180
+      && isSha256Hex(data.integritySha256)
+      && data.pinned is bool
+      && data.status in ['active', 'archived', 'rolled_back', 'auto_reverted']
+      && data.changeCount is int && data.changeCount >= 0 && data.changeCount <= 12
+      && data.ibpVerified is bool
+      && data.freivaldsPassed is bool
+      && data.changes is list && data.changes.size() <= 12
+      && (data.changes.size() < 1 || isValidJepaReleaseChange(data.changes[0]))
+      && (data.changes.size() < 2 || isValidJepaReleaseChange(data.changes[1]))
+      && (data.changes.size() < 3 || isValidJepaReleaseChange(data.changes[2]))
+      && data.snapshotPayloadJson is string && data.snapshotPayloadJson.size() >= 2 && data.snapshotPayloadJson.size() <= 24000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. User Profiles, Trial Metering & Owner/Admin-Controlled Entitlements (PII-isolated)
@@ -409,6 +499,7 @@ service cloud.firestore {
         && (!('tokenBalance' in incoming()) || incoming().tokenBalance <= 25000)
         && (!('paygTokenBalance' in incoming()) || incoming().paygTokenBalance == 0)
         && (!('tokensUsed' in incoming()) || incoming().tokensUsed == 0)
+        && (!('trialEndsAtMs' in incoming()) || incoming().trialEndsAtMs <= request.time.toMillis() + 691200000)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -432,7 +523,7 @@ service cloud.firestore {
             ])
             && (!('tokensUsed' in existing()) || incoming().tokensUsed >= existing().tokensUsed)
             && (
-              incoming().usageDate != existing().usageDate
+              incoming().usageDate > existing().usageDate
               || incoming().dailyPromptCount >= existing().dailyPromptCount
             )
             && (
@@ -747,6 +838,70 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(paperId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 9. Owner-Isolated Live Q15 JEPA Module Genome State
+    match /jepaGenomes/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidJepaGenome(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidJepaGenome(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().schemaVersion == existing().schemaVersion
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'autoEvolveEnabled', 'latestSequence', 'latestReleaseId',
+          'totalGenerations', 'integritySha256', 'genomePayloadJson', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // 10. Immutable Hash-Chained Automatic JEPA Releases & Backup Snapshots
+    match /jepaReleases/{releaseId} {
+      allow get: if isValidId(releaseId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(releaseId)
+        && isVerified()
+        && isValidJepaRelease(incoming(), releaseId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(releaseId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && isValidJepaRelease(incoming(), releaseId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().schemaVersion == existing().schemaVersion
+        && incoming().sequence == existing().sequence
+        && incoming().versionLabel == existing().versionLabel
+        && incoming().parentReleaseId == existing().parentReleaseId
+        && incoming().parentSha256 == existing().parentSha256
+        && incoming().trigger == existing().trigger
+        && incoming().summary == existing().summary
+        && incoming().integritySha256 == existing().integritySha256
+        && incoming().changeCount == existing().changeCount
+        && incoming().ibpVerified == existing().ibpVerified
+        && incoming().freivaldsPassed == existing().freivaldsPassed
+        && incoming().changes == existing().changes
+        && incoming().snapshotPayloadJson == existing().snapshotPayloadJson
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'status', 'updatedAt']);
+
+      allow delete: if isValidId(releaseId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }
   }
 }

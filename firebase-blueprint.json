@@ -477,6 +477,75 @@
         "jepaTaught", "jepaGeneration", "jepaOodBeforeQ15", "jepaOodAfterQ15",
         "freivaldsPassed", "citationsCount", "createdAt", "updatedAt"
       ]
+    },
+    "JepaGenome": {
+      "title": "JepaGenome",
+      "description": "Owner-isolated live Q15 JEPA module genome state and learned policy snapshot across all studio modules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schemaVersion": { "type": "integer" },
+        "autoEvolveEnabled": { "type": "boolean" },
+        "latestSequence": { "type": "integer" },
+        "latestReleaseId": { "type": "string", "minLength": 0, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "totalGenerations": { "type": "integer" },
+        "integritySha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "genomePayloadJson": { "type": "string", "minLength": 2, "maxLength": 16000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "schemaVersion", "autoEvolveEnabled", "latestSequence", "latestReleaseId",
+        "totalGenerations", "integritySha256", "genomePayloadJson", "createdAt", "updatedAt"
+      ]
+    },
+    "JepaRelease": {
+      "title": "JepaRelease",
+      "description": "Immutable hash-chained automatic JEPA evolution release, changelist, and restorable full-workspace backup snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "schemaVersion": { "type": "integer" },
+        "sequence": { "type": "integer" },
+        "versionLabel": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "parentReleaseId": { "type": "string", "minLength": 0, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "parentSha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "auto_evolution",
+            "canary_auto_revert",
+            "manual_backup",
+            "rollback_restore",
+            "pre_restore_safety",
+            "fault_recovery",
+            "imported_backup"
+          ],
+          "maxLength": 32
+        },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "integritySha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "pinned": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived", "rolled_back", "auto_reverted"],
+          "maxLength": 24
+        },
+        "changeCount": { "type": "integer" },
+        "ibpVerified": { "type": "boolean" },
+        "freivaldsPassed": { "type": "boolean" },
+        "changes": { "type": "array" },
+        "snapshotPayloadJson": { "type": "string", "minLength": 2, "maxLength": 24000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "schemaVersion", "sequence", "versionLabel", "parentReleaseId",
+        "parentSha256", "trigger", "summary", "integritySha256", "pinned", "status",
+        "changeCount", "ibpVerified", "freivaldsPassed", "changes", "snapshotPayloadJson",
+        "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -523,6 +592,14 @@
     "/wikiPapers/{paperId}": {
       "schema": { "$ref": "#/entities/WikiPaper" },
       "description": "Self-evolving Lean 4 Tier-1 verified scientific papers, Q&A pairs, auto-repair logs, and JEPA curriculum receipts."
+    },
+    "/jepaGenomes/{userId}": {
+      "schema": { "$ref": "#/entities/JepaGenome" },
+      "description": "Owner-isolated live Q15 JEPA module genome state and evolved UI/performance/security policies."
+    },
+    "/jepaReleases/{releaseId}": {
+      "schema": { "$ref": "#/entities/JepaRelease" },
+      "description": "Hash-chained automatic JEPA evolution releases, changelists, and restorable full-workspace backup snapshots."
     }
   }
 }

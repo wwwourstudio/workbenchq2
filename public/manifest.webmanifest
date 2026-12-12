@@ -1,0 +1,23 @@
+{
+  "name": "WorkBenchQ – Quantum Computing, WebGPU & Q15 JEPA Studio",
+  "short_name": "WorkBenchQ",
+  "description": "Build, transpile, and verify quantum circuits on WebGPU with WorkBenchQ—featuring OpenQASM 3.0, QIR, Lean 4 formal proofs, and self-evolving Q15 JEPA nets.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#14161B",
+  "theme_color": "#14161B",
+  "icons": [
+    {
+      "src": "/favicon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
