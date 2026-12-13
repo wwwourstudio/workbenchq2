@@ -3,9 +3,14 @@ import type express from 'express';
 
 const EPHEMERAL_BOOT_SIGNING_KEY = crypto.randomBytes(32);
 
+export function hasConfiguredSigningSecret(): boolean {
+  const configured = process.env.WORKBENCH_SIGNING_SECRET?.trim();
+  return Boolean(configured && configured.length >= 32);
+}
+
 function getSigningKey(): Buffer {
   const configured = process.env.WORKBENCH_SIGNING_SECRET?.trim();
-  if (configured && configured.length >= 16) {
+  if (configured && configured.length >= 32) {
     return crypto.createHash('sha256').update(configured, 'utf8').digest();
   }
   return EPHEMERAL_BOOT_SIGNING_KEY;
@@ -26,14 +31,51 @@ export function isSafeHttpUrl(candidate: unknown): candidate is string {
   }
 }
 
+const DEFAULT_FRAME_ANCESTORS = "'self' https://aistudio.google.com";
+
+/**
+ * Content-Security-Policy for the production build. Allows only this origin plus the Google /
+ * Firebase endpoints the Auth + Firestore SDKs need, Google Fonts, and WebAssembly compilation.
+ * Override framing with CSP_FRAME_ANCESTORS; set CSP_REPORT_ONLY=1 to observe before enforcing.
+ */
+export function buildContentSecurityPolicy(): string {
+  const frameAncestors = process.env.CSP_FRAME_ANCESTORS?.trim() || DEFAULT_FRAME_ANCESTORS;
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/",
+    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com",
+    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com/recaptcha/",
+    "img-src 'self' data: blob: https:",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https://github.com",
+    `frame-ancestors ${frameAncestors}`,
+  ].join('; ');
+}
+
 export function applySecurityHeaders(
-  _req: express.Request,
+  req: express.Request,
   res: express.Response,
   next: express.NextFunction,
 ): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  // Camera stays allowed for this origin only (planned presence check); everything else off.
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(self), payment=(), usb=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (process.env.NODE_ENV === 'production') {
+    const header =
+      process.env.CSP_REPORT_ONLY === '1'
+        ? 'Content-Security-Policy-Report-Only'
+        : 'Content-Security-Policy';
+    res.setHeader(header, buildContentSecurityPolicy());
+    if (req.secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+  }
   next();
 }
 
@@ -54,6 +96,8 @@ export function applyScopedCors(req: express.Request, res: express.Response): vo
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-WB-Session-Id');
   }
 }
+
+const MAX_RATE_BUCKETS = 20_000;
 
 interface RateEntry {
   timestamps: number[];
@@ -90,16 +134,28 @@ export function createRateLimiter(maxRequests: number, windowMs: number): expres
     }
 
     entry.timestamps.push(now);
-    buckets.set(key, entry);
+    buckets.delete(key);
+    buckets.set(key, entry); // re-insert so Map order tracks recency
     if (buckets.size > 2000) {
       for (const [k, v] of buckets.entries()) {
         if (v.timestamps.length === 0 || v.timestamps[v.timestamps.length - 1] < cutoff) {
           buckets.delete(k);
         }
       }
+      // Hard cap so IP rotation (e.g. large IPv6 ranges) cannot grow memory without bound.
+      while (buckets.size > MAX_RATE_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest === undefined) break;
+        buckets.delete(oldest);
+      }
     }
     next();
   };
+}
+
+/** HMAC-SHA256 (base64url) of an arbitrary string under the server signing key. */
+export function hmacSign(data: string): string {
+  return crypto.createHmac('sha256', getSigningKey()).update(data, 'utf8').digest('base64url');
 }
 
 export function signSandboxPayload(payload: Record<string, unknown>): string {

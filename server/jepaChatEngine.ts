@@ -8,6 +8,7 @@ import {
   DEFAULT_QIR_PASS_PIPELINE,
 } from '../src/engine/qirCompiler.ts';
 import { runQuantumCircuitSolver } from '../src/engine/quantumSolver.ts';
+import { clampQ15, clampStepQ15, mulQ15 } from '../src/engine/q15.ts';
 import {
   QUANTUM_MASTERY_DOMAIN_MAP,
   buildCapabilityQasm,
@@ -125,23 +126,6 @@ export interface ClosedLoopJepaRolloutMetrics {
   freivaldsRounds: number;
 }
 
-function clampQ15Int(x: number): number {
-  const r = Math.trunc(x);
-  if (r < -32768) return -32768;
-  if (r > 32767) return 32767;
-  return r;
-}
-
-function mulQ15Int(a: number, b: number): number {
-  const ca = clampQ15Int(a);
-  const cb = clampQ15Int(b);
-  return clampQ15Int(Math.floor((ca * cb) / 32768));
-}
-
-function clampStepQ15Int(pred: number, target: number, alphaQ15: number): number {
-  const diff = clampQ15Int(target) - clampQ15Int(pred);
-  return clampQ15Int(clampQ15Int(pred) + mulQ15Int(alphaQ15, diff));
-}
 
 /**
  * Exact 64-round Freivalds verification for Q15 integer matrix multiplication W * X = Y.
@@ -249,10 +233,10 @@ export function evaluateClosedLoopJepaRollout(opts: {
       const harmonic = Math.round(ampQ15 * Math.sin(((t + basePhase) * Math.PI) / 11));
       const burstFlag = (digest[(t + 4) % digest.length] & 7) === 0 ? 1 : 0;
       const oodShock = burstFlag ? Math.round(((digest[t % digest.length] - 128) / 128) * 960) : 0;
-      const target = clampQ15Int(harmonic + oodShock);
+      const target = clampQ15(harmonic + oodShock);
 
       // JEPA predictor step
-      const pred = clampStepQ15Int(z, target, clampAlphaQ15);
+      const pred = clampStepQ15(z, target, clampAlphaQ15);
       const residual = target - pred;
       const absRes = Math.abs(residual);
 
@@ -268,7 +252,7 @@ export function evaluateClosedLoopJepaRollout(opts: {
         sinceResync = 0;
       } else {
         z = pred;
-        cumDrift = clampQ15Int(cumDrift + residual);
+        cumDrift = clampQ15(cumDrift + residual);
         sinceResync += 1;
       }
 
@@ -755,7 +739,7 @@ function buildSuperAgentNarrative(params: {
       `To solve **${title}** rigorously without external AI heuristics:`,
       `1. **JEPA World Model (Gen-${jepaGen}):** Maps causal state transitions into fixed-point Q15 space (**${oodBefore} → ${oodAfter} Q15** closed-loop OOD MSE, ${rollout.shotSuppressionPct}% shot suppression).`,
       `2. **Quantum Mesh Acceleration:** Dispatches hard combinatorial or correlated sub-problems across ${meshSummary} via QIR compilation + DD+ZNE.`,
-      `3. **Formal Lean 4 Guarantees:** All critical bounds are machine-checked under \`${axiomReport.theoremName}\` (${rollout.freivaldsRounds}-round Freivalds ${rollout.freivaldsPassed ? 'PASS' : 'FAIL'}).`,
+      `3. **Formal Lean 4 Guarantees:** All critical bounds are ${axiomReport.compilerMode === 'lean4_kernel' ? 'checked by the Lean 4 kernel' : 'AST-checked (not run through the Lean kernel)'} under \`${axiomReport.theoremName}\` (${rollout.freivaldsRounds}-round Freivalds ${rollout.freivaldsPassed ? 'PASS' : 'FAIL'}).`,
     );
   }
 
@@ -1318,7 +1302,7 @@ export async function runJepaChatSynthesis(input: JepaChatSynthesisInput): Promi
       `| Qubits / Modality | \`${sim.numQubits}Q\` · \`${chosen.modality}\` | Q15 bounded |`,
       `| Gate Reduction | \`${totalGates} → ${optimizedGateCount}\` gates (\`-${latencyReductionPct}%\` latency) | Unrolled QIR |`,
       `| Mitigated Fidelity (DD+ZNE) | \`${fidelityPct}%\` | ${guardrailPassed ? 'PASS' : 'GUARD'} |`,
-      `| Expectation ⟨Z⟩ & Top State | \`⟨Z⟩ = ${sim.expectationZ}\` · \`\\|${topBitstring}⟩\` (${topProbPct}%) | Exact statevector |`,
+      `| Expectation ⟨Z⟩ & Top State | \`⟨Z⟩ = ${sim.expectationZ}\` · \`∣${topBitstring}⟩\` (${topProbPct}%) | Exact statevector |`,
       '',
       '```qasm',
       emittedQasm,

@@ -3,37 +3,10 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { applyScopedCors } from './security.ts';
+import { jepaBatchClosedLoopCpu } from '../src/engine/q15.ts';
 
 const SHARD_MAX_DOMAINS = 1024;
 const SHARD_GENESIS_HASH = '0'.repeat(64);
-
-const clampQ15Int = (x: number, lo = -32768, hi = 32767): number => {
-  const xi = Math.trunc(x) | 0;
-  if (xi < lo) return lo;
-  if (xi > hi) return hi;
-  return xi;
-};
-
-const mulQ15Int = (a: number, b: number): number => {
-  const ca = clampQ15Int(a);
-  const cb = clampQ15Int(b);
-  return clampQ15Int((ca * cb + 16384) >> 15);
-};
-
-const clampStepQ15Int = (pred: number, target: number, alpha: number): number => {
-  const cp = clampQ15Int(pred);
-  const ct = clampQ15Int(target);
-  const ca = clampQ15Int(alpha, 0, 32767);
-  const diff = clampQ15Int(ct - cp);
-  return clampQ15Int(cp + mulQ15Int(diff, ca));
-};
-
-const mixU32Int = (a: number, b: number): number => {
-  let x = ((a >>> 0) ^ Math.imul(b >>> 0, 2654435761)) >>> 0;
-  x = Math.imul((x ^ (x >>> 16)) >>> 0, 2246822519) >>> 0;
-  x = Math.imul((x ^ (x >>> 13)) >>> 0, 3266489917) >>> 0;
-  return (x ^ (x >>> 16)) >>> 0;
-};
 
 export function createJepaShardRouter(
   rootDir: string,
@@ -200,15 +173,6 @@ export function createJepaShardRouter(
         : existing?.lastWindowHash ?? SHARD_GENESIS_HASH;
 
     const n = stateQ15.length;
-    const dim = weightsQ15.length;
-    const cap = subEpsDriftCapQ15;
-    const maskWords = Math.ceil(n / 32);
-    const divergeMask = new Array<number>(maskWords).fill(0);
-    const resyncMask = new Array<number>(maskWords).fill(0);
-    const digestWords = new Array<number>(8).fill(0);
-    const predOut = new Array<number>(n).fill(0);
-    const sqErrOut = new Array<number>(n).fill(0);
-
     const initAccum =
       Array.isArray(body.sub_eps_accum_q15) &&
       body.sub_eps_accum_q15.length === n &&
@@ -217,7 +181,6 @@ export function createJepaShardRouter(
         : existing && existing.subEpsAccum.length === n
         ? existing.subEpsAccum
         : new Array<number>(n).fill(0);
-    const subEpsOut = [...initAccum];
 
     let totalDivergences = 0;
     let totalResyncs = 0;
@@ -227,59 +190,39 @@ export function createJepaShardRouter(
     let worstPredQ15 = 0;
     let worstTargetQ15 = 0;
 
-    for (let idx = 0; idx < n; idx++) {
-      const s = clampQ15Int(stateQ15[idx]);
-      const tgt = clampQ15Int(targetQ15[idx]);
-      const w = clampQ15Int(weightsQ15[idx % dim]);
-
-      const predRaw = mulQ15Int(s, w);
-      const nextPred = clampStepQ15Int(predRaw, tgt, clampAlphaQ15);
-      const residual = clampQ15Int(tgt - nextPred);
-      const absRes = residual < 0 ? -residual : residual;
-      const sqErr = clampQ15Int((residual * residual + 16384) >> 15, 0, 32767);
-      const margin = clampQ15Int(32767 - absRes);
-
-      const nextAccumRaw = subEpsOut[idx] + residual;
-      const subEpsTripped = nextAccumRaw < -cap || nextAccumRaw > cap;
-      const nextAccum = subEpsTripped ? 0 : clampQ15Int(nextAccumRaw, -cap, cap);
-
-      const isDivergent = absRes > epsQ15;
-      const needsResync = sqErr > maxSqErrQ15 || margin < minMarginQ15 || subEpsTripped;
-
-      predOut[idx] = nextPred;
-      sqErrOut[idx] = sqErr;
-      subEpsOut[idx] = nextAccum;
-      sqErrSum += sqErr;
-      if (margin < minMargin) minMargin = margin;
-      if (absRes > worstAbsErr) {
-        worstAbsErr = absRes;
-        worstPredQ15 = nextPred;
-        worstTargetQ15 = tgt;
-      }
-
-      const wordIdx = idx >> 5;
-      const bitMask = (1 << (idx & 31)) >>> 0;
-      if (isDivergent) {
-        divergeMask[wordIdx] = (divergeMask[wordIdx] | bitMask) >>> 0;
-        totalDivergences += 1;
-      }
-      if (needsResync) {
-        resyncMask[wordIdx] = (resyncMask[wordIdx] | bitMask) >>> 0;
-        totalResyncs += 1;
-      }
-
-      const packedState = mixU32Int(nextPred >>> 0, sqErr >>> 0);
-      const flags = (isDivergent ? 1 : 0) | (needsResync ? 2 : 0);
-      const laneDigest = mixU32Int(
-        (packedState ^ flags) >>> 0,
-        (((idx ^ (seedId >>> 0)) + 0x9e3779b9) >>> 0),
-      );
-      digestWords[idx & 7] = (digestWords[idx & 7] ^ laneDigest) >>> 0;
-    }
-
-    const digestHex = digestWords
-      .map((w) => (w >>> 0).toString(16).padStart(8, '0'))
-      .join('');
+    const loop = jepaBatchClosedLoopCpu(
+      stateQ15,
+      targetQ15,
+      weightsQ15,
+      {
+        epsQ15,
+        maxSqErrQ15,
+        minMarginQ15,
+        clampAlphaQ15,
+        subEpsDriftCapQ15,
+        seedId,
+      },
+      initAccum,
+      (lane) => {
+        sqErrSum += lane.sqErr;
+        if (lane.margin < minMargin) minMargin = lane.margin;
+        if (lane.absRes > worstAbsErr) {
+          worstAbsErr = lane.absRes;
+          worstPredQ15 = lane.nextPred;
+          worstTargetQ15 = lane.target;
+        }
+        if (lane.isDivergent) totalDivergences += 1;
+        if (lane.needsResync) totalResyncs += 1;
+      },
+    );
+    const {
+      predQ15: predOut,
+      sqErrQ15: sqErrOut,
+      subEpsAccumQ15: subEpsOut,
+      divergeMask,
+      resyncMask,
+      digestHex,
+    } = loop;
 
     const sealInput = [
       'wb_seal_v1',

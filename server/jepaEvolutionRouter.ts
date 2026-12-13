@@ -1,3 +1,4 @@
+import { requireFirebaseUser } from './firebaseAuth.ts';
 import express from 'express';
 import type { NextFunction, Request, Response, Router } from 'express';
 import crypto from 'crypto';
@@ -9,23 +10,9 @@ import type {
   JepaFixCategory,
 } from '../src/types/workbench.ts';
 
-const Q15_MIN = -32768;
-const Q15_MAX = 32767;
+import { mulQ15, Q15_MAX, quantizeQ15 } from '../src/engine/q15.ts';
 const RING_SIZE = 64;
 const MAX_SERVER_CHANGES = 40;
-
-function clampQ15(x: number, lo = Q15_MIN, hi = Q15_MAX): number {
-  const n = Math.round(x);
-  if (n < lo) return lo;
-  if (n > hi) return hi;
-  return n;
-}
-
-function mulQ15(a: number, b: number): number {
-  const ca = clampQ15(a);
-  const cb = clampQ15(b);
-  return clampQ15((ca * cb + 16384) >> 15);
-}
 
 interface InternalDomainState {
   domainId: BackendApiDomainId;
@@ -148,16 +135,16 @@ function verifyServerJepaQ15(weights: number[], features: number[]): {
   let lo = 0;
   let hi = 0;
   for (let i = 0; i < 4; i++) {
-    const w = clampQ15(weights[i] ?? 8192, -16384, 16384);
-    const x = clampQ15(features[i] ?? 0, 0, Q15_MAX);
+    const w = quantizeQ15(weights[i] ?? 8192, -16384, 16384);
+    const x = quantizeQ15(features[i] ?? 0, 0, Q15_MAX);
     const prod = mulQ15(w, x);
-    pred = clampQ15(pred + prod);
-    const xLo = clampQ15(x - 256, 0, Q15_MAX);
-    const xHi = clampQ15(x + 256, 0, Q15_MAX);
+    pred = quantizeQ15(pred + prod);
+    const xLo = quantizeQ15(x - 256, 0, Q15_MAX);
+    const xHi = quantizeQ15(x + 256, 0, Q15_MAX);
     const p1 = mulQ15(w, xLo);
     const p2 = mulQ15(w, xHi);
-    lo = clampQ15(lo + Math.min(p1, p2));
-    hi = clampQ15(hi + Math.max(p1, p2));
+    lo = quantizeQ15(lo + Math.min(p1, p2));
+    hi = quantizeQ15(hi + Math.max(p1, p2));
   }
   const ibpVerified = lo <= pred && pred <= hi && hi - lo <= 16384;
   // Deterministic Freivalds linear consistency check on 4-element Q15 inner product
@@ -165,8 +152,8 @@ function verifyServerJepaQ15(weights: number[], features: number[]): {
   let lhs = 0;
   let rhs = 0;
   for (let i = 0; i < 4; i++) {
-    const w = clampQ15(weights[i] ?? 8192, -16384, 16384);
-    const x = clampQ15(features[i] ?? 0, 0, Q15_MAX);
+    const w = quantizeQ15(weights[i] ?? 8192, -16384, 16384);
+    const x = quantizeQ15(features[i] ?? 0, 0, Q15_MAX);
     lhs += probe[i] * mulQ15(w, x);
     rhs += mulQ15(w * probe[i], x);
   }
@@ -261,10 +248,10 @@ class ServerJepaEvolutionEngine {
     const server5xxRatio = state.error5xxCount / total;
 
     const featuresQ15 = [
-      clampQ15((effectiveLatencyP95 / 1500) * Q15_MAX, 0, Q15_MAX),
-      clampQ15(errorRatio * Q15_MAX, 0, Q15_MAX),
-      clampQ15(rate429Ratio * Q15_MAX, 0, Q15_MAX),
-      clampQ15(server5xxRatio * Q15_MAX, 0, Q15_MAX),
+      quantizeQ15((effectiveLatencyP95 / 1500) * Q15_MAX, 0, Q15_MAX),
+      quantizeQ15(errorRatio * Q15_MAX, 0, Q15_MAX),
+      quantizeQ15(rate429Ratio * Q15_MAX, 0, Q15_MAX),
+      quantizeQ15(server5xxRatio * Q15_MAX, 0, Q15_MAX),
     ];
 
     const check = verifyServerJepaQ15(state.weightsQ15, featuresQ15);
@@ -294,10 +281,10 @@ class ServerJepaEvolutionEngine {
 
     // Update Q15 weights via bounded EMA gradient step
     for (let i = 0; i < 4; i++) {
-      const target = clampQ15(state.emaTargetQ15[i] + ((featuresQ15[i] - state.emaTargetQ15[i]) >> 3), -16384, 16384);
+      const target = quantizeQ15(state.emaTargetQ15[i] + ((featuresQ15[i] - state.emaTargetQ15[i]) >> 3), -16384, 16384);
       state.emaTargetQ15[i] = target;
-      const step = clampQ15((target - state.weightsQ15[i]) >> 2, -512, 512);
-      state.weightsQ15[i] = clampQ15(state.weightsQ15[i] + step, -16384, 16384);
+      const step = quantizeQ15((target - state.weightsQ15[i]) >> 2, -512, 512);
+      state.weightsQ15[i] = quantizeQ15(state.weightsQ15[i] + step, -16384, 16384);
     }
 
     let change: {
@@ -470,13 +457,8 @@ export function createJepaEvolutionSubsystem(
     res.json(engine.getSnapshot());
   });
 
-  router.post('/cycle', cycleLimiter, (req, res) => {
-    const rawSession = req.header('x-wb-session-id');
-    const sessionId = typeof rawSession === 'string' ? rawSession.trim() : '';
-    if (!sessionId || sessionId === 'anon' || sessionId.length < 8 || sessionId.length > 128) {
-      res.status(401).json({ error: 'Valid WorkBenchQ session header required.' });
-      return;
-    }
+  // Evaluating a cycle mutates shared server-wide policy state, so require a signed-in user.
+  router.post('/cycle', cycleLimiter, requireFirebaseUser(), (_req, res) => {
     // Client cannot pass custom policy overrides; server evaluates strictly from observed telemetry.
     const snapshot = engine.evaluateAll(true);
     res.setHeader('Cache-Control', 'no-store');

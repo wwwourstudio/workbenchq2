@@ -17,6 +17,7 @@ import type {
   SubscriptionTier,
   TokenPurchaseSettlementReceipt,
 } from '../src/types/workbench.ts';
+import { authenticateRequest, isVerifiedAccount, requireFirebaseUser } from './firebaseAuth.ts';
 import { getSessionScope } from './security.ts';
 
 export interface QpuProviderAllowlistEntry {
@@ -300,7 +301,7 @@ export function createQpuRouter(
     });
   });
 
-  router.post('/purchase-tokens', qpuRateLimiter, (req, res) => {
+  router.post('/purchase-tokens', qpuRateLimiter, requireFirebaseUser(), (req, res) => {
     const body = req.body as {
       packId?: unknown;
       tier?: unknown;
@@ -382,7 +383,7 @@ export function createQpuRouter(
     });
   });
 
-  router.post('/sell-tokens', qpuRateLimiter, (req, res) => {
+  router.post('/sell-tokens', qpuRateLimiter, requireFirebaseUser(), (req, res) => {
     const body = req.body as {
       systemId?: unknown;
       tier?: unknown;
@@ -589,6 +590,15 @@ export function createQpuRouter(
     const allowlistedSubmit = providerCfg.submitUrl;
 
     if (effectiveToken && allowlistedSubmit) {
+      // Live dispatch spends the operator's paid provider credentials: only verified,
+      // signed-in users may trigger it. Anonymous callers still get the calibrated dry run.
+      const caller = await authenticateRequest(req);
+      if (!caller || !isVerifiedAccount(caller)) {
+        res.status(401).json({
+          error: 'Sign in with a verified account to dispatch jobs to live QPU hardware.',
+        });
+        return;
+      }
       try {
         const authHeader =
           providerCfg.authScheme === 'bearer'

@@ -1,0 +1,163 @@
+import crypto from 'crypto';
+import express from 'express';
+import { QPU_SYSTEM_BY_ID } from '../src/engine/qpuCatalogAndPricing.ts';
+import { buildOrderBook, MAX_SHOTS_PER_ORDER, type MarketListing } from '../src/engine/qpuMarket.ts';
+
+/**
+ * Shared peer-to-peer order book for QPU shot allocations.
+ *
+ * Money is simulated (no payment provider). The server only keeps what a
+ * market needs: system id, shot count, ask price and an anonymous seller tag.
+ * Holdings and wallets stay on each user's device; when a buyer fills a
+ * listing the seller's device collects the sale from GET /mine and settles it
+ * locally. In-memory, so the book resets when the server restarts.
+ */
+export interface QpuMarketRouterOptions {
+  identify: (req: express.Request) => Promise<{ uid: string } | null>;
+  limiter?: express.RequestHandler;
+  now?: () => number;
+  maxOpenPerUser?: number;
+}
+
+interface StoredListing extends MarketListing {
+  ownerUid: string;
+}
+interface SaleEvent {
+  listingId: string;
+  shots: number;
+  buyerTag: string;
+  atMs: number;
+}
+
+export function anonTag(uid: string): string {
+  return `Holder #${crypto.createHash('sha256').update(`wbq-market:${uid}`).digest('hex').slice(0, 6)}`;
+}
+
+export function createQpuMarketRouter(opts: QpuMarketRouterOptions): express.Router {
+  const router = express.Router();
+  const now = opts.now ?? (() => Date.now());
+  const maxOpen = opts.maxOpenPerUser ?? 20;
+  const listings = new Map<string, StoredListing>();
+  const sales = new Map<string, SaleEvent[]>();
+  const limit: express.RequestHandler = opts.limiter ?? ((_req, _res, next) => next());
+
+  const publicView = (l: StoredListing, viewerUid: string | null): MarketListing => ({
+    id: l.id,
+    systemId: l.systemId,
+    seller: viewerUid && l.ownerUid === viewerUid ? 'you' : 'peer',
+    sellerTag: l.sellerTag,
+    shots: l.shots,
+    askPer1kCents: l.askPer1kCents,
+    createdAtMs: l.createdAtMs,
+  });
+
+  router.get('/book', limit, async (req, res) => {
+    const systemId = typeof req.query.systemId === 'string' ? req.query.systemId : '';
+    const sys = QPU_SYSTEM_BY_ID[systemId];
+    if (!sys) {
+      res.status(400).json({ error: 'Unknown QPU system.' });
+      return;
+    }
+    const viewer = await opts.identify(req).catch(() => null);
+    const asks = [...listings.values()]
+      .filter((l) => l.systemId === systemId)
+      .map((l) => publicView(l, viewer?.uid ?? null));
+    res.json({ ok: true, book: buildOrderBook(sys, asks, now()) });
+  });
+
+  router.post('/listings', limit, async (req, res) => {
+    const user = await opts.identify(req).catch(() => null);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to list shots for resale.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const sys = QPU_SYSTEM_BY_ID[typeof body.systemId === 'string' ? body.systemId : ''];
+    const shots = Math.floor(Number(body.shots));
+    const ask = Math.round(Number(body.askPer1kCents));
+    if (!sys || !Number.isFinite(shots) || shots < 1 || shots > MAX_SHOTS_PER_ORDER) {
+      res.status(400).json({ error: 'Invalid system or shot count.' });
+      return;
+    }
+    if (!Number.isFinite(ask) || ask < 1 || ask > 1_000_000) {
+      res.status(400).json({ error: 'Invalid ask price.' });
+      return;
+    }
+    const open = [...listings.values()].filter((l) => l.ownerUid === user.uid).length;
+    if (open >= maxOpen) {
+      res.status(429).json({ error: `You already have ${maxOpen} open listings.` });
+      return;
+    }
+    const rawId = typeof body.listingId === 'string' ? body.listingId : '';
+    const id = /^[a-z]+_[a-z0-9]{4,40}$/.test(rawId) && !listings.has(rawId) ? rawId : `ask_${crypto.randomUUID().slice(0, 12)}`;
+    const stored: StoredListing = {
+      id,
+      systemId: sys.id,
+      seller: 'peer',
+      sellerTag: anonTag(user.uid),
+      shots,
+      askPer1kCents: ask,
+      createdAtMs: now(),
+      ownerUid: user.uid,
+    };
+    listings.set(id, stored);
+    res.json({ ok: true, listing: publicView(stored, user.uid) });
+  });
+
+  router.delete('/listings/:id', limit, async (req, res) => {
+    const user = await opts.identify(req).catch(() => null);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const l = listings.get(req.params.id);
+    if (l && l.ownerUid !== user.uid) {
+      res.status(403).json({ error: 'Not your listing.' });
+      return;
+    }
+    listings.delete(req.params.id);
+    res.json({ ok: true });
+  });
+
+  router.post('/fill', limit, async (req, res) => {
+    const user = await opts.identify(req).catch(() => null);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in to buy resale shots.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const l = listings.get(typeof body.listingId === 'string' ? body.listingId : '');
+    if (!l) {
+      res.status(404).json({ error: 'That listing is gone. Refresh the book.' });
+      return;
+    }
+    if (l.ownerUid === user.uid) {
+      res.status(400).json({ error: 'That is your own listing.' });
+      return;
+    }
+    const want = Math.floor(Number(body.shots));
+    const shots = Math.min(l.shots, Number.isFinite(want) && want > 0 ? want : l.shots);
+    const snapshot = publicView(l, user.uid);
+    l.shots -= shots;
+    if (l.shots <= 0) listings.delete(l.id);
+    const queue = sales.get(l.ownerUid) ?? [];
+    queue.push({ listingId: l.id, shots, buyerTag: anonTag(user.uid), atMs: now() });
+    sales.set(l.ownerUid, queue.slice(-200));
+    res.json({ ok: true, listing: snapshot, shots });
+  });
+
+  /** Your open listings plus sales since your last call (delivered once). */
+  router.get('/mine', limit, async (req, res) => {
+    const user = await opts.identify(req).catch(() => null);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const mine = [...listings.values()].filter((l) => l.ownerUid === user.uid).map((l) => publicView(l, user.uid));
+    const delivered = sales.get(user.uid) ?? [];
+    sales.delete(user.uid);
+    res.json({ ok: true, listings: mine, sales: delivered });
+  });
+
+  return router;
+}

@@ -55,6 +55,7 @@ const FORBIDDEN_PATTERNS: Array<{ code: string; regex: RegExp; label: string; un
   { code: 'forbidden_eval', regex: /#\s*(eval|io|reduce)\b/, label: 'Forbidden compile-time `#eval`/`#reduce` command', unrepairable: true },
   { code: 'forbidden_meta_exec', regex: /\b(run_cmd|run_meta|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|initialize|builtin_initialize|extern)\b/, label: 'Forbidden Lean 4 metaprogramming or FFI directive', unrepairable: true },
   { code: 'forbidden_io_access', regex: /\b(IO\.Process|IO\.FS|IO\.getEnv|System\.FilePath)\b/, label: 'Forbidden Lean 4 host IO/process reference', unrepairable: true },
+  { code: 'forbidden_unsafe_io', regex: /\bunsafe[A-Za-z_]*|\bdbg[A-Za-z_]*|\bIO\b|\bBaseIO\b|\bEIO\b|\bProcess\b|\bFS\b|\bSystem\b|\bopen\s+(IO|System|Lean)\b|\bLean\.(Elab|Meta|Environment|Compiler)\b|#\s*(guard|check_failure|exit)\b|@\[\s*(init|export|extern|implemented_by|csimp)\b|\battribute\s*\[/, label: 'Forbidden Lean 4 IO, unsafe or compiler-evaluation construct', unrepairable: true },
 ];
 
 const MATHLIB_ONLY_PATTERNS: Array<{ code: string; regex: RegExp; label: string }> = [
@@ -77,8 +78,23 @@ const ENVELOPE_BOUNDS: Record<string, { min: number; max: number }> = {
 
 let cachedLakeAvailable: boolean | null = null;
 
+/**
+ * Native `lake env lean` execution runs user-supplied Lean source, and Lean elaboration can
+ * execute arbitrary IO (`#eval`, `run_cmd`, `unsafeBaseIO`, ...). A text denylist cannot make
+ * that safe, so native execution is disabled on the web server unless an operator explicitly
+ * opts in with WORKBENCH_ENABLE_NATIVE_LEAN=1 — and should only do so inside an isolated
+ * sandbox (no network, no secrets, separate service account).
+ */
+export function isNativeLeanExecutionEnabled(): boolean {
+  return process.env.WORKBENCH_ENABLE_NATIVE_LEAN?.trim() === '1';
+}
+
 export function detectLakeBinary(): boolean {
   if (cachedLakeAvailable !== null) return cachedLakeAvailable;
+  if (!isNativeLeanExecutionEnabled()) {
+    cachedLakeAvailable = false;
+    return cachedLakeAvailable;
+  }
   try {
     execFileSync('lake', ['--version'], { stdio: 'ignore', timeout: 2500 });
     cachedLakeAvailable = true;
@@ -86,6 +102,12 @@ export function detectLakeBinary(): boolean {
     cachedLakeAvailable = false;
   }
   return cachedLakeAvailable;
+}
+
+function isEscapedAt(src: string, idx: number): boolean {
+  let backslashes = 0;
+  for (let j = idx - 1; j >= 0 && src[j] === '\\'; j -= 1) backslashes += 1;
+  return backslashes % 2 === 1;
 }
 
 /**
@@ -119,7 +141,17 @@ export function stripLeanComments(src: string): { clean: string; unclosedBlockDe
     }
 
     if (blockDepth === 0) {
-      if (ch === '"' && (i === 0 || src[i - 1] !== '\\')) {
+      // Lean char literals ('"', '\\'', '\\\\') must not toggle string state, otherwise a
+      // crafted '"' desynchronises comment stripping and hides code from the denylist.
+      if (!inString && ch === "'" && !/[A-Za-z0-9_'!?₀-₉]/.test(i > 0 ? src[i - 1] : '')) {
+        const charLit = src.slice(i).match(/^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/);
+        if (charLit) {
+          out += charLit[0];
+          i += charLit[0].length;
+          continue;
+        }
+      }
+      if (ch === '"' && !isEscapedAt(src, i)) {
         inString = !inString;
       }
       out += ch;

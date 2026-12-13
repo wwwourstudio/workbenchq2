@@ -1,0 +1,24 @@
+{
+  "circuit": "ZeptoWindow",
+  "window": 64,
+  "protocol": "groth16",
+  "curve": "bn128",
+  "public_signals": [
+    "prevCommit",
+    "nextCommit",
+    "codesCommit",
+    "truthCommit",
+    "m",
+    "eps",
+    "seq"
+  ],
+  "n_public": 7,
+  "constraints": 15276,
+  "ceremony": "local single-party (development only)",
+  "sha256": {
+    "circuit": "dc7ff08baabe0658c0f4ebdfd5a201db5c80b9401aa9a6692b5dc148b21315f6",
+    "wasm": "f24def974010ba95bdf6a2c64bc3ac42174a190a85ec35cd7f81a74e6732f961",
+    "proving": "c89a1f14ae9034bc0fc8bc69c46c341dfbe19a21d4e1bc5d4881ffe89ff9b795",
+    "verifying": "d5b40984798fda37423ab71c521b7e0b4e71aab7fcf2a22bda3a6b0a0f93ddae"
+  }
+}
