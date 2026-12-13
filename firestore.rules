@@ -33,7 +33,7 @@ service cloud.firestore {
     }
 
     function isSafeEndpointUrl(url) {
-      return url is string && url.size() >= 8 && url.size() <= 256 && url.matches('^(https?|wgpu)://.*$');
+      return url is string && url.size() >= 8 && url.size() <= 256 && url.matches('^(https?|wss?|wgpu)://.*$');
     }
 
     function incoming() {
@@ -189,13 +189,13 @@ service cloud.firestore {
       && data.id is string && data.id == meshId && isValidId(data.id)
       && data.ownerId is string && isValidId(data.ownerId)
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-      && data.joinCode is string && data.joinCode.size() >= 8 && data.joinCode.size() <= 24 && data.joinCode.matches('^[a-zA-Z0-9\\-]+$')
+      && data.joinCode is string && data.joinCode.size() >= 4 && data.joinCode.size() <= 24 && data.joinCode.matches('^[a-zA-Z0-9\\-]+$')
       && data.activePresetId is string && data.activePresetId.size() >= 1 && data.activePresetId.size() <= 64
       && data.epsQ15 is int && data.epsQ15 >= 16 && data.epsQ15 <= 2048
       && data.maxDeltaQ15 is int && data.maxDeltaQ15 >= 256 && data.maxDeltaQ15 <= 32767
       && data.maxResyncTicks is int && data.maxResyncTicks >= 1 && data.maxResyncTicks <= 512
       && data.windowHash is string && data.windowHash.size() >= 8 && data.windowHash.size() <= 128
-      && (!('logicalParityMask' in data) || (data.logicalParityMask is int && data.logicalParityMask >= 0 && data.logicalParityMask <= 1023))
+      && (!('logicalParityMask' in data) || (data.logicalParityMask is int && data.logicalParityMask >= 0 && data.logicalParityMask <= 1073741823))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -211,7 +211,7 @@ service cloud.firestore {
       && data.meshId is string && data.meshId == meshId && isValidId(data.meshId)
       && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
       && data.role in ['owner', 'operator']
-      && data.joinCode is string && data.joinCode.size() >= 8 && data.joinCode.size() <= 24 && data.joinCode.matches('^[a-zA-Z0-9\\-]+$')
+      && data.joinCode is string && data.joinCode.size() >= 4 && data.joinCode.size() <= 24 && data.joinCode.matches('^[a-zA-Z0-9\\-]+$')
       && data.joinedAt is timestamp;
     }
 
@@ -243,7 +243,7 @@ service cloud.firestore {
       && data.modality in ['superconducting_50q', 'trapped_ion_32q', 'neutral_atom_64q']
       && data.transportMode in ['browser_webgpu', 'native_wgpu_daemon']
       && isSafeEndpointUrl(data.endpointUrl)
-      && data.qubitCapacity is int && data.qubitCapacity >= 1 && data.qubitCapacity <= 10000
+      && data.qubitCapacity is int && data.qubitCapacity >= 1 && data.qubitCapacity <= 100000
       && data.status in ['synced', 'calibrating', 'degraded', 'offline']
       && data.wgpuVerified is bool
       && (data.measuredGpuUs is number) && data.measuredGpuUs >= 0 && data.measuredGpuUs <= 1000000
@@ -276,7 +276,7 @@ service cloud.firestore {
       && data.targetNodeId is string && data.targetNodeId.size() >= 1 && data.targetNodeId.size() <= 128
       && data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 120
       && data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 320
-      && data.resultingParityMask is int && data.resultingParityMask >= 0 && data.resultingParityMask <= 1023
+      && data.resultingParityMask is int && data.resultingParityMask >= 0 && data.resultingParityMask <= 1073741823
       && data.createdAt is timestamp;
     }
 
@@ -521,17 +521,19 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'tokenBalance', 'paygTokenBalance', 'tokensUsed', 'dailyPromptCount', 'usageDate', 'updatedAt'
             ])
-            && (!('tokensUsed' in existing()) || incoming().tokensUsed >= existing().tokensUsed)
+            && (!('tokensUsed' in incoming()) || !('tokensUsed' in existing()) || incoming().tokensUsed >= existing().tokensUsed)
             && (
               incoming().usageDate > existing().usageDate
               || incoming().dailyPromptCount >= existing().dailyPromptCount
             )
             && (
-              ('tokenBalance' in existing() && incoming().tokenBalance <= existing().tokenBalance)
+              !('tokenBalance' in incoming())
+              || ('tokenBalance' in existing() && incoming().tokenBalance <= existing().tokenBalance)
               || (!('tokenBalance' in existing()) && incoming().tokenBalance <= 25000)
             )
             && (
-              ('paygTokenBalance' in existing() && incoming().paygTokenBalance <= existing().paygTokenBalance)
+              !('paygTokenBalance' in incoming())
+              || ('paygTokenBalance' in existing() && incoming().paygTokenBalance <= existing().paygTokenBalance)
               || (!('paygTokenBalance' in existing()) && incoming().paygTokenBalance == 0)
             )
           )
@@ -634,6 +636,7 @@ service cloud.firestore {
       allow create: if isValidId(meshId)
         && isVerified()
         && isValidQuantumMesh(incoming(), meshId)
+        && incoming().joinCode.size() >= 8
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -700,6 +703,7 @@ service cloud.firestore {
           && (
             isMeshMember(meshId)
             || get(/databases/$(database)/documents/meshes/$(meshId)).data.ownerId == request.auth.uid
+            || isAdmin()
           );
 
         allow update: if isValidId(meshId)

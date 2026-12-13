@@ -256,7 +256,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "joinCode": { "type": "string", "minLength": 8, "maxLength": 24, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "joinCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[a-zA-Z0-9\\-]+$" },
         "activePresetId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "epsQ15": { "type": "integer" },
         "maxDeltaQ15": { "type": "integer" },
@@ -280,7 +280,7 @@
         "meshId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "role": { "type": "string", "enum": ["owner", "operator"], "maxLength": 16 },
-        "joinCode": { "type": "string", "minLength": 8, "maxLength": 24, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "joinCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[a-zA-Z0-9\\-]+$" },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "meshId", "displayName", "role", "joinCode", "joinedAt"]
@@ -306,7 +306,7 @@
         "backendId": { "type": "string", "minLength": 1, "maxLength": 80 },
         "modality": { "type": "string", "enum": ["superconducting_50q", "trapped_ion_32q", "neutral_atom_64q"], "maxLength": 32 },
         "transportMode": { "type": "string", "enum": ["browser_webgpu", "native_wgpu_daemon"], "maxLength": 32 },
-        "endpointUrl": { "type": "string", "minLength": 8, "maxLength": 256, "pattern": "^(https?|wgpu)://.*$" },
+        "endpointUrl": { "type": "string", "minLength": 8, "maxLength": 256, "pattern": "^(https?|wss?|wgpu)://.*$" },
         "qubitCapacity": { "type": "integer" },
         "status": { "type": "string", "enum": ["synced", "calibrating", "degraded", "offline"], "maxLength": 24 },
         "wgpuVerified": { "type": "boolean" },
