@@ -12,6 +12,11 @@ import {
   DEFAULT_QIR_PASS_PIPELINE,
 } from '../src/engine/qirCompiler.ts';
 import { runQuantumCircuitSolver } from '../src/engine/quantumSolver.ts';
+import {
+  QUANTUM_MASTERY_DOMAIN_MAP,
+  buildCapabilityQasm,
+  matchQuantumMasteryCapabilities,
+} from '../src/engine/quantumMasteryCatalog.ts';
 
 export interface JepaResearchCitation {
   title: string;
@@ -182,7 +187,14 @@ function buildFullJepaReport(
   statementSha256: string;
 } {
   const theoremName = `research_${slug}_bound`;
+  const masteryMatches = matchQuantumMasteryCapabilities(prompt, 3);
+  const topMastery = masteryMatches[0]?.capability ?? null;
   const spec = selectBenchmarkSpec(prompt);
+  if (topMastery) {
+    spec.epsQ15 = topMastery.epsQ15;
+    spec.maxResyncTicks = topMastery.maxResyncTicks;
+    spec.qubits = topMastery.defaultQubits;
+  }
   const subEpsDriftCapQ15 = spec.epsQ15 * 4;
   const maxSqErrQ15 = Math.max(1024, spec.epsQ15 * 14);
   const minMarginQ15 = Math.max(256, spec.epsQ15 * 2);
@@ -239,8 +251,14 @@ function buildFullJepaReport(
   // 3. Query REAL local BM25 knowledge index
   const bm25Hits = searchLocalKnowledgeBm25(rootDir, prompt, [], 4);
 
-  // 4. Compile & simulate parameterized QASM benchmark
-  const benchmark = buildParameterizedQasm(spec.kind, spec.qubits);
+  // 4. Compile & simulate parameterized QASM benchmark (preferring matched Mastery capability)
+  const benchmark = topMastery
+    ? {
+        label: `#${String(topMastery.number).padStart(2, '0')} ${topMastery.title} (${topMastery.algorithm})`,
+        modality: topMastery.modality,
+        qasm: buildCapabilityQasm(topMastery, spec.qubits),
+      }
+    : buildParameterizedQasm(spec.kind, spec.qubits);
   const qir = compileOpenQasmToLlvmIr(
     benchmark.qasm,
     `research_${slug}`,
@@ -329,6 +347,20 @@ function buildFullJepaReport(
     },
   ];
 
+  const masterySectionLines: string[] = topMastery
+    ? [
+        '',
+        `## 1b. Matched Quantum Mastery Specification (#${String(topMastery.number).padStart(2, '0')} · ${topMastery.title})`,
+        `${topMastery.summary}`,
+        '',
+        `- **Domain & Horizon:** ${QUANTUM_MASTERY_DOMAIN_MAP[topMastery.domainId].label} (${topMastery.era === 'ftqc_2050' ? '25-Year Mature FTQC ~2050' : 'Near-Term & Hybrid Era'})`,
+        `- **Algorithm / Ansatz:** \`${topMastery.algorithm}\``,
+        `- **Hamiltonian / Formulation:** \`${topMastery.formulation}\``,
+        `- **Resource Scaling:** ${topMastery.resourceScaling}`,
+        `- **Target 4D Mesh Allocation:** ${topMastery.hardwareLabel} · ${topMastery.tileCount} tiles · \`${topMastery.regime}\` coupling · \`epsQ15=${topMastery.epsQ15}\``,
+      ]
+    : [];
+
   const reportMarkdown = [
     `# JEPA-Trained Autonomous Research Report`,
     `> **Engine:** Local Q15 JEPA World Model (Gen-${rollout.jepaGen}) + Pure Lean 4 Verifier (${agent === 'deep-research-max-preview-04-2026' ? 'Max Depth' : 'Interactive Fast'}) · **Zero External AI Calls**`,
@@ -337,6 +369,7 @@ function buildFullJepaReport(
     `This investigation synthesizes formal Lean 4 bounds, closed-loop Q15 JEPA dynamics, BM25 local theorem indexing, and live QIR hardware compilation metrics for: **${prompt.trim()}**.`,
     '',
     `Every quantitative claim below is verified by a machine-checked Lean 4 Tier-1 theorem (\`${leanRes.theoremName}\`, SHA-256 \`${leanRes.statementSha256.slice(0, 16)}\`) with zero \`sorry\` dependencies and a concrete \`NonVacuityAudit\` witness. Across a 32-tick closed-loop Q15 simulation, tightened envelope bounds reduced OOD MSE from **${rollout.oodBeforeQ15} → ${rollout.oodAfterQ15} Q15** with **${rollout.shotSuppressionPct}%** hardware shot suppression and **${rollout.freivaldsRounds}-round Freivalds ${rollout.freivaldsPassed ? 'PASS' : 'FAIL'}**.`,
+    ...masterySectionLines,
     '',
     `## 2. Comparative Technical & Verification Matrix`,
     `| Architecture / Dimension | Baseline Envelope | JEPA + Lean 4 Certified | Measured Delta |`,
@@ -391,15 +424,17 @@ export function createJepaResearchSession(input: {
   sessionOwnerKey?: string;
   rootDir?: string;
 }): JepaResearchSession {
-  const id = `jepa_res_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const id = `jepa_res_${Date.now().toString(36)}_${crypto.randomBytes(12).toString('hex')}`;
   const candidatePrior = input.previousInteractionId
     ? sessionStore.get(input.previousInteractionId)
     : undefined;
   const prior =
     candidatePrior &&
-    (!candidatePrior.sessionOwnerKey ||
-      !input.sessionOwnerKey ||
-      candidatePrior.sessionOwnerKey === input.sessionOwnerKey)
+    candidatePrior.sessionOwnerKey &&
+    candidatePrior.sessionOwnerKey !== 'anon' &&
+    input.sessionOwnerKey &&
+    input.sessionOwnerKey !== 'anon' &&
+    candidatePrior.sessionOwnerKey === input.sessionOwnerKey
       ? candidatePrior
       : undefined;
 
@@ -485,13 +520,15 @@ export function answerJepaResearchFollowup(input: {
   const candidatePrior = sessionStore.get(input.previousInteractionId);
   const prior =
     candidatePrior &&
-    (!candidatePrior.sessionOwnerKey ||
-      !input.sessionOwnerKey ||
-      candidatePrior.sessionOwnerKey === input.sessionOwnerKey)
+    candidatePrior.sessionOwnerKey &&
+    candidatePrior.sessionOwnerKey !== 'anon' &&
+    input.sessionOwnerKey &&
+    input.sessionOwnerKey !== 'anon' &&
+    candidatePrior.sessionOwnerKey === input.sessionOwnerKey
       ? candidatePrior
       : undefined;
 
-  const followupId = `jepa_fu_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+  const followupId = `jepa_fu_${Date.now().toString(36)}_${crypto.randomBytes(8).toString('hex')}`;
   const slug = slugifyTopic(input.question);
   const theorem = prior?.theoremName ?? `research_${slug}_bound`;
   const sha = prior?.statementSha256?.slice(0, 12) || 'tier1_verified';

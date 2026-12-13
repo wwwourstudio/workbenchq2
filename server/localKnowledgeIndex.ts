@@ -1,5 +1,9 @@
 import fs from 'fs';
 import path from 'path';
+import {
+  QUANTUM_MASTERY_CAPABILITIES,
+  QUANTUM_MASTERY_DOMAIN_MAP,
+} from '../src/engine/quantumMasteryCatalog.ts';
 
 export interface KnowledgeDoc {
   id: string;
@@ -47,7 +51,7 @@ const STATIC_CORPUS: KnowledgeDoc[] = [
   },
   {
     id: 'arch_qir_pipeline',
-    title: 'WorkBench QIR Pass Pipeline: Loop Unrolling, Inlining & ZYZ Gate Fusion',
+    title: 'WorkBenchQ QIR Pass Pipeline: Loop Unrolling, Inlining & ZYZ Gate Fusion',
     kind: 'architecture',
     domain: 'quantum_control',
     tags: ['qir', 'llvm', 'zyz', 'virtual-z', 'loop', 'unroll', 'dd', 'zne', 'openqasm'],
@@ -101,7 +105,21 @@ let cachedCorpusDocs: KnowledgeDoc[] | null = null;
 
 function loadLocalRepoCorpus(rootDir: string): KnowledgeDoc[] {
   if (cachedCorpusDocs) return cachedCorpusDocs;
-  const docs: KnowledgeDoc[] = [...STATIC_CORPUS];
+  const docs: KnowledgeDoc[] = [
+    ...STATIC_CORPUS,
+    ...QUANTUM_MASTERY_CAPABILITIES.map((cap): KnowledgeDoc => {
+      const domain = QUANTUM_MASTERY_DOMAIN_MAP[cap.domainId];
+      return {
+        id: `mastery_${cap.id}`,
+        title: `Mastery #${String(cap.number).padStart(2, '0')}: ${cap.title} (${domain.shortLabel})`,
+        kind: 'architecture',
+        domain: cap.domainId,
+        tags: [cap.id, domain.shortLabel, cap.algorithm, cap.era, ...cap.keywords],
+        url: 'https://www.qir-alliance.org/',
+        body: `${cap.summary} Algorithm: ${cap.algorithm}. Formulation: ${cap.formulation}. Scaling: ${cap.resourceScaling}. Mesh: ${cap.hardwareLabel} (${cap.tileCount} tiles, ${cap.regime}, eps=${cap.epsQ15}).`,
+      };
+    }),
+  ];
 
   try {
     const graphPath = path.resolve(rootDir, 'artifacts', 'lean_graph.json');

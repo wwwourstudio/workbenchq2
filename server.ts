@@ -1,13 +1,16 @@
 import 'dotenv/config';
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { runChatAxiomPipeline } from './server/chatAxiomPipeline.ts';
+import { createGitHubOAuthRouter } from './server/githubRouter.ts';
 import {
   runInteractiveAssumptionAttack,
   runJepaChatSynthesis,
 } from './server/jepaChatEngine.ts';
+import { createJepaEvolutionSubsystem } from './server/jepaEvolutionRouter.ts';
 import { createJepaShardRouter } from './server/jepaShardRouter.ts';
 import { createQpuRouter } from './server/qpuProxy.ts';
 import { createResearchRouter } from './server/researchRouter.ts';
@@ -68,12 +71,19 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(applySecurityHeaders);
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
 
   const chatRateLimiter = createRateLimiter(30, 60_000);
   const researchRateLimiter = createRateLimiter(20, 60_000);
   const qpuRateLimiter = createRateLimiter(30, 60_000);
+  const githubRateLimiter = createRateLimiter(60, 60_000);
   const jepaShardRateLimiter = createRateLimiter(180, 60_000);
+  const evolutionReadLimiter = createRateLimiter(60, 60_000);
+  const evolutionCycleLimiter = createRateLimiter(12, 60_000);
+
+  const jepaEvolution = createJepaEvolutionSubsystem(evolutionReadLimiter, evolutionCycleLimiter);
+  app.use(jepaEvolution.telemetryMiddleware);
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -83,6 +93,8 @@ async function startServer() {
     });
   });
 
+  app.use(createGitHubOAuthRouter(githubRateLimiter));
+  app.use('/api/evolution', jepaEvolution.router);
   app.use('/api/qpu', createQpuRouter(PORT, qpuRateLimiter));
   app.use(createJepaShardRouter(__dirname, jepaShardRateLimiter));
   app.use('/api', createResearchRouter(__dirname, researchRateLimiter));
@@ -95,6 +107,27 @@ async function startServer() {
       thinkingMode?: string;
       verifiedRuns?: IncomingVerifiedRunSummary[];
       linkedQpus?: IncomingLinkedQpuSummary[];
+      knowledgeContext?: Array<{
+        kind?: string;
+        id?: string;
+        title?: string;
+        domain?: string;
+        theoremName?: string;
+        statementSha256?: string;
+        summary?: string;
+        citationsCount?: number;
+      }>;
+      fileAttachments?: Array<{
+        id?: string;
+        name?: string;
+        source?: string;
+        repoFullName?: string;
+        path?: string;
+        language?: string;
+        sizeBytes?: number;
+        lineCount?: number;
+        content?: string;
+      }>;
       axiomAttack?: {
         attackMode?: boolean;
         priorTheoremName?: string;
@@ -154,6 +187,58 @@ async function startServer() {
         }))
       : [];
 
+    const safeKnowledgeContext = Array.isArray(body?.knowledgeContext)
+      ? body.knowledgeContext
+          .slice(0, 4)
+          .filter((k) => k && typeof k.title === 'string' && k.title.trim().length > 0)
+          .map((k) => ({
+            kind: (k.kind === 'report' ? 'report' : 'wiki') as 'wiki' | 'report',
+            id: String(k.id ?? 'item').slice(0, 128),
+            title: String(k.title ?? '').trim().slice(0, 220),
+            domain: typeof k.domain === 'string' ? k.domain.trim().slice(0, 64) : undefined,
+            theoremName:
+              typeof k.theoremName === 'string' ? k.theoremName.trim().slice(0, 120) : undefined,
+            statementSha256:
+              typeof k.statementSha256 === 'string'
+                ? k.statementSha256.trim().slice(0, 128)
+                : undefined,
+            summary: String(k.summary ?? '').trim().slice(0, 600),
+            citationsCount:
+              typeof k.citationsCount === 'number' && Number.isFinite(k.citationsCount)
+                ? Math.max(0, Math.min(500, Math.round(k.citationsCount)))
+                : undefined,
+          }))
+      : [];
+
+    const safeFileAttachments = Array.isArray(body?.fileAttachments)
+      ? body.fileAttachments
+          .slice(0, 6)
+          .filter(
+            (f) =>
+              f &&
+              typeof f.name === 'string' &&
+              f.name.trim().length > 0 &&
+              typeof f.content === 'string',
+          )
+          .map((f, idx) => {
+            const safeContent = String(f.content ?? '').slice(0, 80_000);
+            const lineCount = safeContent ? safeContent.split(/\r?\n/).length : 0;
+            return {
+              id: String(f.id ?? `file_${idx}`).slice(0, 80),
+              name: String(f.name ?? 'untitled').trim().slice(0, 140),
+              source: (f.source === 'github' ? 'github' : 'upload') as 'upload' | 'github',
+              repoFullName:
+                typeof f.repoFullName === 'string' ? f.repoFullName.trim().slice(0, 140) : undefined,
+              path: typeof f.path === 'string' ? f.path.trim().slice(0, 260) : undefined,
+              language:
+                typeof f.language === 'string' ? f.language.trim().slice(0, 32) : 'text',
+              sizeBytes: Math.max(0, Math.min(250_000, Number(f.sizeBytes) || safeContent.length)),
+              lineCount,
+              content: safeContent,
+            };
+          })
+      : [];
+
     const clientAbort = new AbortController();
     let clientClosed = false;
     const onClose = () => {
@@ -163,7 +248,6 @@ async function startServer() {
       }
     };
     res.on('close', onClose);
-    AbortSignal.any([clientAbort.signal, AbortSignal.timeout(75_000)]);
 
     const writeSse = (payload: Record<string, unknown>) => {
       if (!clientClosed && !res.writableEnded && !res.destroyed) {
@@ -212,6 +296,8 @@ async function startServer() {
         axiomReport,
         verifiedRuns: safeVerifiedRuns,
         linkedQpus: safeLinkedQpus,
+        knowledgeContext: safeKnowledgeContext,
+        fileAttachments: safeFileAttachments,
         emitSse: writeSse,
       });
 
@@ -226,12 +312,11 @@ async function startServer() {
         }
         return;
       }
-      const message =
-        err instanceof Error ? err.message : 'Local JEPA chat engine encountered an error.';
+      const safeMessage = 'Local JEPA chat engine encountered an internal error. Please retry.';
       if (!res.headersSent) {
-        res.status(500).json({ error: message });
+        res.status(500).json({ error: safeMessage });
       } else if (!res.writableEnded && !res.destroyed) {
-        res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+        res.write(`data: ${JSON.stringify({ error: safeMessage })}\n\n`);
         res.end();
       }
     } finally {
@@ -281,6 +366,10 @@ async function startServer() {
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err instanceof SyntaxError && 'body' in err) {
       res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    if (err && !res.headersSent) {
+      res.status(500).json({ error: 'Unexpected server error.' });
       return;
     }
     next(err);
@@ -362,11 +451,11 @@ export default {};
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`WorkBench server listening on http://0.0.0.0:${PORT}`);
+    console.log(`WorkBenchQ server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start WorkBench server:', err);
+  console.error('Failed to start WorkBenchQ server:', err);
   process.exit(1);
 });

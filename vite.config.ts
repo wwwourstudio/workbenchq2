@@ -35,6 +35,7 @@ export default defineConfig(() => {
       },
     },
     optimizeDeps: {
+      holdUntilCrawlEnd: true,
       include: [
         'react',
         'react-dom',
@@ -47,6 +48,8 @@ export default defineConfig(() => {
         'lucide-react',
         'd3',
         'three',
+        'three/examples/jsm/controls/OrbitControls.js',
+        'three/examples/jsm/environments/RoomEnvironment.js',
       ],
     },
     build: {

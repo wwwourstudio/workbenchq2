@@ -103,7 +103,12 @@ export function createResearchRouter(
     const session = getJepaResearchSession(interactionId);
     const ownerScope = getSessionScope(req);
     const sessionOwner = (session as { sessionOwnerKey?: string } | null)?.sessionOwnerKey;
-    if (!session || (sessionOwner && sessionOwner !== ownerScope)) {
+    if (
+      !session ||
+      ownerScope === 'anon' ||
+      !sessionOwner ||
+      sessionOwner !== ownerScope
+    ) {
       res.status(404).json({ error: 'JEPA research session not found.' });
       return;
     }
@@ -204,7 +209,7 @@ export function createResearchRouter(
     });
   });
 
-  router.get('/lean-graph', (_req, res) => {
+  router.get('/lean-graph', researchRateLimiter, (_req, res) => {
     try {
       const graphPath = path.resolve(rootDir, 'artifacts', 'lean_graph.json');
       if (!fs.existsSync(graphPath)) {
@@ -223,7 +228,7 @@ export function createResearchRouter(
     }
   });
 
-  router.post('/lean-compile-repair', (req, res) => {
+  router.post('/lean-compile-repair', researchRateLimiter, (req, res) => {
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Request body must be a JSON object.' });

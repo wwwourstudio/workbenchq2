@@ -43,15 +43,18 @@ const Q15_HALF = 16384n;
 const I32_MIN = -2147483648n;
 const I32_MAX = 2147483647n;
 
-const FORBIDDEN_PATTERNS: Array<{ code: string; regex: RegExp; label: string }> = [
+const FORBIDDEN_PATTERNS: Array<{ code: string; regex: RegExp; label: string; unrepairable?: boolean }> = [
   { code: 'forbidden_sorry', regex: /\bsorry\b/, label: 'Forbidden tactic `sorry` leaves proof incomplete' },
   { code: 'forbidden_sorryAx', regex: /\bsorryAx\b/, label: 'Forbidden axiom `sorryAx` detected' },
   { code: 'forbidden_omit', regex: /\bomit\b/, label: 'Forbidden `omit` directive detected' },
   { code: 'forbidden_native_decide', regex: /\bnative_decide\b/, label: 'Forbidden `native_decide` trusts compiler runtime' },
-  { code: 'forbidden_reduceBool', regex: /Lean\.ofReduceBool/, label: 'Forbidden `Lean.ofReduceBool` kernel bypass' },
-  { code: 'forbidden_trustCompiler', regex: /Lean\.trustCompiler/, label: 'Forbidden `Lean.trustCompiler` kernel bypass' },
-  { code: 'forbidden_unsafe', regex: /\bunsafe\b/, label: 'Forbidden `unsafe` declaration' },
-  { code: 'forbidden_implemented_by', regex: /\bimplemented_by\b/, label: 'Forbidden `@[implemented_by]` override' },
+  { code: 'forbidden_reduceBool', regex: /Lean\.ofReduceBool/, label: 'Forbidden `Lean.ofReduceBool` kernel bypass', unrepairable: true },
+  { code: 'forbidden_trustCompiler', regex: /Lean\.trustCompiler/, label: 'Forbidden `Lean.trustCompiler` kernel bypass', unrepairable: true },
+  { code: 'forbidden_unsafe', regex: /\bunsafe\b/, label: 'Forbidden `unsafe` declaration', unrepairable: true },
+  { code: 'forbidden_implemented_by', regex: /\bimplemented_by\b/, label: 'Forbidden `@[implemented_by]` override', unrepairable: true },
+  { code: 'forbidden_eval', regex: /#\s*(eval|io|reduce)\b/, label: 'Forbidden compile-time `#eval`/`#reduce` command', unrepairable: true },
+  { code: 'forbidden_meta_exec', regex: /\b(run_cmd|run_meta|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat|initialize|builtin_initialize|extern)\b/, label: 'Forbidden Lean 4 metaprogramming or FFI directive', unrepairable: true },
+  { code: 'forbidden_io_access', regex: /\b(IO\.Process|IO\.FS|IO\.getEnv|System\.FilePath)\b/, label: 'Forbidden Lean 4 host IO/process reference', unrepairable: true },
 ];
 
 const MATHLIB_ONLY_PATTERNS: Array<{ code: string; regex: RegExp; label: string }> = [
@@ -252,7 +255,11 @@ type ExprAst =
 
 class LeanParser {
   private pos = 0;
-  constructor(private readonly tokens: Token[]) {}
+  private readonly tokens: Token[];
+
+  constructor(tokens: Token[]) {
+    this.tokens = tokens;
+  }
 
   peek(offset = 0): Token | undefined {
     return this.tokens[this.pos + offset];
@@ -1664,6 +1671,9 @@ function checkSingleLeanUnit(
   for (const pat of FORBIDDEN_PATTERNS) {
     if (pat.regex.test(clean)) {
       diagnostics.push(`${unitLabel}: ${pat.label}`);
+      if (pat.unrepairable) {
+        repairable = false;
+      }
     }
   }
 
@@ -1722,7 +1732,7 @@ function runNativeLakeCheckIfAvailable(leanSource: string, witnessSource: string
 
   const tmpFile = path.join(
     os.tmpdir(),
-    `wb_wiki_check_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.lean`,
+    `wb_wiki_check_${Date.now()}_${crypto.randomBytes(12).toString('hex')}.lean`,
   );
 
   try {
@@ -1735,7 +1745,7 @@ function runNativeLakeCheckIfAvailable(leanSource: string, witnessSource: string
       witnessSource.replace(/^\s*import\s+.*$/gm, '').replace(/^\s*open\s+.*$/gm, ''),
       '',
     ].join('\n');
-    fs.writeFileSync(tmpFile, combined, 'utf8');
+    fs.writeFileSync(tmpFile, combined, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     execFileSync('lake', ['env', 'lean', tmpFile], {
       cwd: leanRoot,
       stdio: 'pipe',
