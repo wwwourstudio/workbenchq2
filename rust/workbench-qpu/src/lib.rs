@@ -195,6 +195,39 @@ pub const fn clamp_step_q15(pred: i32, target: i32, alpha_q15: i32) -> i32 {
     clamp_q15(pred.saturating_add(delta), Q15_MIN, Q15_MAX)
 }
 
+/// Code 0 = silent tick; 1..7 carry a residual level.
+pub const RESIDUAL3_SILENT: i32 = 0;
+
+/// Zeptoverse 3-bit residual code (Lean `encodeResidual3`).
+#[inline]
+pub const fn encode_residual3(delta_q15: i32, max_delta_q15: i32) -> i32 {
+    if delta_q15 == 0 {
+        return RESIDUAL3_SILENT;
+    }
+    let m = clamp_q15(max_delta_q15, 1, Q15_MAX) as i64;
+    let dc = clamp_q15(delta_q15, -(m as i32), m as i32) as i64;
+    let r = (6 * dc + m).div_euclid(2 * m);
+    clamp_q15((4 + r) as i32, 1, 7)
+}
+
+/// Inverse of `encode_residual3`; always within [-max_delta, max_delta].
+#[inline]
+pub const fn decode_residual3(code: i32, max_delta_q15: i32) -> i32 {
+    let k = clamp_q15(code, 0, 7);
+    if k == RESIDUAL3_SILENT {
+        return 0;
+    }
+    let m = clamp_q15(max_delta_q15, 1, Q15_MAX) as i64;
+    (((k as i64) - 4) * m).div_euclid(3) as i32
+}
+
+/// Receiver step: apply a 3-bit packet to the shared prediction.
+#[inline]
+pub const fn apply_residual3(pred_q15: i32, code: i32, max_delta_q15: i32) -> i32 {
+    let p = clamp_q15(pred_q15, Q15_MIN, Q15_MAX);
+    clamp_q15(p + decode_residual3(code, max_delta_q15), Q15_MIN, Q15_MAX)
+}
+
 #[inline]
 pub const fn mix_u32(a: u32, b: u32) -> u32 {
     let mut x = a ^ b.wrapping_mul(2654435761);

@@ -14,5 +14,6 @@ lean_lib Library where
     `Library.NonVacuityAudit,
     `Library.EmpiricalQuarantine,
     `Library.VerifiedCandidates,
-    `Library.ConsumerAudit
+    `Library.ConsumerAudit,
+    `Library.Conformance
   ]

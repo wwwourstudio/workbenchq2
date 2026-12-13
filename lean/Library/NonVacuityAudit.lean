@@ -23,15 +23,15 @@ def canonicalInterval : Q15Interval :=
 
 theorem canonicalEnvelope_is_valid : envelopeValid canonicalEnvelope := by
   unfold envelopeValid canonicalEnvelope Q15_MIN Q15_MAX
-  omega
+  decide
 
 theorem canonicalInterval_is_valid : canonicalInterval.valid := by
   unfold Q15Interval.valid canonicalInterval Q15_MIN Q15_MAX
-  omega
+  decide
 
 theorem canonicalPoint_in_interval : canonicalInterval.mem 64 := by
   unfold Q15Interval.mem canonicalInterval
-  omega
+  decide
 
 theorem witness_nonvacuous_envelope :
     ∃ e : ShardEnvelope, envelopeValid e :=
@@ -47,7 +47,7 @@ theorem witness_nonvacuous_spectral_guard :
       envelopeValid e ∧ spectralAndQuadraticSafe sqErr margin e := by
   refine ⟨canonicalEnvelope, 1024, 1024, canonicalEnvelope_is_valid, ?_⟩
   unfold spectralAndQuadraticSafe canonicalEnvelope
-  omega
+  decide
 
 theorem witness_nonvacuous_subeps_guard :
     ∃ (accum residual cap : Int),

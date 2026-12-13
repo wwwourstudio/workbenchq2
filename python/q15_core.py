@@ -43,6 +43,33 @@ def clamp_step_q15(pred: int, target: int, alpha_q15: int) -> int:
     return clamp_q15(pred + delta)
 
 
+RESIDUAL3_SILENT = 0
+
+
+def encode_residual3(delta_q15: int, max_delta_q15: int) -> int:
+    """Zeptoverse 3-bit residual code (Lean `encodeResidual3`); 0 = silent, 1..7 = levels."""
+    d = int(delta_q15)
+    if d == 0:
+        return RESIDUAL3_SILENT
+    m = clamp_q15(max_delta_q15, 1, Q15_MAX)
+    dc = clamp_q15(d, -m, m)
+    r = (6 * dc + m) // (2 * m)
+    return clamp_q15(4 + r, 1, 7)
+
+
+def decode_residual3(code: int, max_delta_q15: int) -> int:
+    """Inverse of `encode_residual3`; always within [-max_delta, max_delta]."""
+    k = clamp_q15(code, 0, 7)
+    if k == RESIDUAL3_SILENT:
+        return 0
+    m = clamp_q15(max_delta_q15, 1, Q15_MAX)
+    return ((k - 4) * m) // 3
+
+
+def apply_residual3(pred_q15: int, code: int, max_delta_q15: int) -> int:
+    return clamp_q15(clamp_q15(pred_q15) + decode_residual3(code, max_delta_q15))
+
+
 def sigmoid_q15(x: int) -> int:
     if x <= Q15_MIN:
         return 0

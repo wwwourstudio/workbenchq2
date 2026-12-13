@@ -14,7 +14,18 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true
+        || isPasskeyAccount()
+      );
+    }
+
+    // Passkey-only accounts: uid minted by server/passkeyRouter.ts, signed in with a custom token
+    // that only the server (firebase-admin) can issue.
+    function isPasskeyAccount() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider == 'custom'
+        && request.auth.uid.matches('^pk_[A-Za-z0-9_-]{20}$');
     }
 
     function isAdmin() {
@@ -547,22 +558,11 @@ service cloud.firestore {
       allow get: if isValidId(threadId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
       allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
 
-      allow create: if isValidId(threadId)
-        && isVerified()
-        && isValidChatThread(incoming(), threadId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      // Raw work stays on the user's device (src/services/localWorkStore.ts). Read and delete remain so
+      // owners can move old copies home from Account settings; nothing new is written here.
+      allow create: if false;
 
-      allow update: if isValidId(threadId)
-        && isVerified()
-        && (existing().ownerId == request.auth.uid || isAdmin())
-        && isValidChatThread(incoming(), threadId)
-        && incoming().id == existing().id
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelId', 'messageCount', 'updatedAt']);
+      allow update: if false;
 
       allow delete: if isValidId(threadId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
 
@@ -580,13 +580,9 @@ service cloud.firestore {
           && isVerified()
           && (existing().ownerId == request.auth.uid || isAdmin());
 
-        allow create: if isValidId(threadId)
-          && isValidId(messageId)
-          && isVerified()
-          && isValidChatMessage(incoming(), threadId, messageId)
-          && incoming().ownerId == request.auth.uid
-          && incoming().createdAt == request.time
-          && get(/databases/$(database)/documents/threads/$(threadId)).data.ownerId == request.auth.uid;
+        // Raw work stays on the user's device (src/services/localWorkStore.ts). Read and delete remain so
+        // owners can move old copies home from Account settings; nothing new is written here.
+        allow create: if false;
 
         allow update: if false;
 
@@ -605,25 +601,11 @@ service cloud.firestore {
       allow get: if isValidId(workspaceId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
       allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
 
-      allow create: if isValidId(workspaceId)
-        && isVerified()
-        && isValidQuantumWorkspace(incoming(), workspaceId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      // Raw work stays on the user's device (src/services/localWorkStore.ts). Read and delete remain so
+      // owners can move old copies home from Account settings; nothing new is written here.
+      allow create: if false;
 
-      allow update: if isValidId(workspaceId)
-        && isVerified()
-        && (existing().ownerId == request.auth.uid || isAdmin())
-        && isValidQuantumWorkspace(incoming(), workspaceId)
-        && incoming().id == existing().id
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'presetId', 'qasmSource', 'epsQ15', 'maxDeltaQ15',
-          'maxResyncTicks', 'batchWindowTicks', 'weightsQ15', 'updatedAt'
-        ]);
+      allow update: if false;
 
       allow delete: if isValidId(workspaceId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }
@@ -778,24 +760,11 @@ service cloud.firestore {
       allow get: if isValidId(reportId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
       allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
 
-      allow create: if isValidId(reportId)
-        && isVerified()
-        && isValidResearchReport(incoming(), reportId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      // Raw work stays on the user's device (src/services/localWorkStore.ts). Read and delete remain so
+      // owners can move old copies home from Account settings; nothing new is written here.
+      allow create: if false;
 
-      allow update: if isValidId(reportId)
-        && isVerified()
-        && (existing().ownerId == request.auth.uid || isAdmin())
-        && isValidResearchReport(incoming(), reportId)
-        && incoming().id == existing().id
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'reportMarkdown', 'citations', 'updatedAt'
-        ]);
+      allow update: if false;
 
       allow delete: if isValidId(reportId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }
@@ -805,11 +774,9 @@ service cloud.firestore {
       allow get: if isValidId(runId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
       allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
 
-      allow create: if isValidId(runId)
-        && isVerified()
-        && isValidVerifiedQuantumRun(incoming(), runId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time;
+      // Raw work stays on the user's device (src/services/localWorkStore.ts). Read and delete remain so
+      // owners can move old copies home from Account settings; nothing new is written here.
+      allow create: if false;
 
       allow update: if false;
 
@@ -821,25 +788,11 @@ service cloud.firestore {
       allow get: if isValidId(paperId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
       allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
 
-      allow create: if isValidId(paperId)
-        && isVerified()
-        && isValidWikiPaper(incoming(), paperId)
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      // Raw work stays on the user's device (src/services/localWorkStore.ts). Read and delete remain so
+      // owners can move old copies home from Account settings; nothing new is written here.
+      allow create: if false;
 
-      allow update: if isValidId(paperId)
-        && isVerified()
-        && (existing().ownerId == request.auth.uid || isAdmin())
-        && isValidWikiPaper(incoming(), paperId)
-        && incoming().id == existing().id
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'citationsCount', 'qaPairs', 'jepaTaught', 'jepaGeneration',
-          'jepaOodBeforeQ15', 'jepaOodAfterQ15', 'freivaldsPassed', 'updatedAt'
-        ]);
+      allow update: if false;
 
       allow delete: if isValidId(paperId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }

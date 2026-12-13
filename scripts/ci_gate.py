@@ -29,6 +29,7 @@ from end_to_end_cli import (
 )
 from export_lean_graph import export_lean_graph
 from promote_candidate_lemmas import run_lean4checker_if_available
+from q15_conformance import write_conformance
 from q15_core import (
     Q15_MAX,
     Q15_MIN,
@@ -46,6 +47,10 @@ def sha256_file(path: Path) -> str:
 def main() -> int:
     artifacts_dir = ROOT / "artifacts"
     artifacts_dir.mkdir(parents=True, exist_ok=True)
+
+    # --- STAGE 0: Cross-runtime Q15 conformance vectors (+ generated Lean kernel checks) ---
+    # Written first so Stage 1 scans and hashes the generated `lean/Library/Conformance.lean`.
+    write_conformance(ROOT)
 
     # --- STAGE 1: Lean 4 Formal Core & Graph Export ---
     lean_graph_path = artifacts_dir / "lean_graph.json"
@@ -198,6 +203,8 @@ def main() -> int:
         "lean/Library/EmpiricalQuarantine.lean",
         "lean/Library/VerifiedCandidates.lean",
         "lean/Library/ConsumerAudit.lean",
+        "lean/Library/Conformance.lean",
+        "artifacts/q15_conformance_v1.txt",
         "rust/workbench-qpu/shaders/jepa_batch_closed_loop.wgsl",
         "rust/workbench-qpu/shaders/jepa_batch_closed_loop_portable.wgsl",
         "artifacts/lean_graph.json",

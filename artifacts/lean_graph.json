@@ -19,6 +19,11 @@
   "edges": [
     {
       "relation": "imports",
+      "source": "Library.Conformance",
+      "target": "Library.Core.Q15Bounds"
+    },
+    {
+      "relation": "imports",
       "source": "Library.ConsumerAudit",
       "target": "Library.Core.Q15Bounds"
     },
@@ -286,6 +291,11 @@
       "relation": "depends_on",
       "source": "Library.Core.Q15Bounds.clampQ15_idempotent",
       "target": "Library.Core.Q15Bounds.clampQ15"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampQ15_idempotent",
+      "target": "Library.Core.Q15Bounds.clampQ15_bounded"
     },
     {
       "relation": "depends_on",
@@ -589,6 +599,196 @@
     },
     {
       "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampQ15_of_mem",
+      "target": "Library.Core.Q15Bounds.Q15_MIN"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampQ15_of_mem",
+      "target": "Library.Core.Q15Bounds.Q15_MAX"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampQ15_of_mem",
+      "target": "Library.Core.Q15Bounds.clampQ15"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampQ15_sign",
+      "target": "Library.Core.Q15Bounds.Q15_MIN"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampQ15_sign",
+      "target": "Library.Core.Q15Bounds.Q15_MAX"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampQ15_sign",
+      "target": "Library.Core.Q15Bounds.clampQ15"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.Q15_MIN"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.Q15_MAX"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.Q15_SCALE"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.Q15_HALF"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.clampQ15"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.mulQ15"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.clampStepQ15"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.clampQ15_bounded"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.clampQ15_of_mem"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "target": "Library.Core.Q15Bounds.clampQ15_sign"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.clampTo_bounded",
+      "target": "Library.Core.Q15Bounds.clampTo"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.encodeResidual3",
+      "target": "Library.Core.Q15Bounds.Q15_MAX"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.encodeResidual3",
+      "target": "Library.Core.Q15Bounds.clampTo"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.decodeResidual3",
+      "target": "Library.Core.Q15Bounds.Q15_MAX"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.decodeResidual3",
+      "target": "Library.Core.Q15Bounds.clampTo"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.applyResidual3",
+      "target": "Library.Core.Q15Bounds.clampQ15"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.applyResidual3",
+      "target": "Library.Core.Q15Bounds.decodeResidual3"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.encodeResidual3_range",
+      "target": "Library.Core.Q15Bounds.Q15_MAX"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.encodeResidual3_range",
+      "target": "Library.Core.Q15Bounds.clampTo"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.encodeResidual3_range",
+      "target": "Library.Core.Q15Bounds.clampTo_bounded"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.encodeResidual3_range",
+      "target": "Library.Core.Q15Bounds.encodeResidual3"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.encodeResidual3_silent",
+      "target": "Library.Core.Q15Bounds.encodeResidual3"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.decodeResidual3_silent",
+      "target": "Library.Core.Q15Bounds.clampTo"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.decodeResidual3_silent",
+      "target": "Library.Core.Q15Bounds.decodeResidual3"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.decodeResidual3_bounded",
+      "target": "Library.Core.Q15Bounds.Q15_MAX"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.decodeResidual3_bounded",
+      "target": "Library.Core.Q15Bounds.clampTo"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.decodeResidual3_bounded",
+      "target": "Library.Core.Q15Bounds.clampTo_bounded"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.decodeResidual3_bounded",
+      "target": "Library.Core.Q15Bounds.decodeResidual3"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.applyResidual3_bounded",
+      "target": "Library.Core.Q15Bounds.Q15_MIN"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.applyResidual3_bounded",
+      "target": "Library.Core.Q15Bounds.Q15_MAX"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.applyResidual3_bounded",
+      "target": "Library.Core.Q15Bounds.clampQ15_bounded"
+    },
+    {
+      "relation": "depends_on",
+      "source": "Library.Core.Q15Bounds.applyResidual3_bounded",
+      "target": "Library.Core.Q15Bounds.applyResidual3"
+    },
+    {
+      "relation": "depends_on",
       "source": "Library.EmpiricalQuarantine.isNumericalScanTagged",
       "target": "Library.EmpiricalQuarantine.EmpiricalScanHypothesis"
     },
@@ -867,6 +1067,23 @@
   "forbidden_tokens_clean": true,
   "forbidden_violations": {},
   "nodes": [
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "ns:Library.Conformance",
+      "kind": "namespace",
+      "module": "Library.Conformance",
+      "name": "Library.Conformance",
+      "non_vacuity_witness": false,
+      "statement_sha256": "d65f2782c481c5cdc97a777db0090d21ab6aa8dfc795bba947b5695dd015f752"
+    },
     {
       "axiom_tier": "tier1",
       "axioms": [
@@ -1291,7 +1508,7 @@
       "module": "Library.Core.Q15Bounds",
       "name": "clampQ15_bounded",
       "non_vacuity_witness": false,
-      "statement_sha256": "ab757f4f0d0ad0caae734a2b66e67abd6fd62b167a8ce477c2ea73a25bc455aa"
+      "statement_sha256": "bb1ad2a90ec7ff396a39189c79c00c17aa1a60e1d9e4f6a9ba0fd3edff17c1f4"
     },
     {
       "axiom_tier": "tier1",
@@ -1308,7 +1525,7 @@
       "module": "Library.Core.Q15Bounds",
       "name": "clampQ15_idempotent",
       "non_vacuity_witness": false,
-      "statement_sha256": "df87bb5f7f586f30be1cd347dbf4cc3c3b25fea7babf3f21047c41dac5d63cf5"
+      "statement_sha256": "d422f4a8d0c90ee2931c6f3f347cdff01b1878f6ca6cb51cb8ed86c2b4372e8e"
     },
     {
       "axiom_tier": "tier1",
@@ -1325,7 +1542,7 @@
       "module": "Library.Core.Q15Bounds",
       "name": "clampQ15_monotone",
       "non_vacuity_witness": false,
-      "statement_sha256": "9b4c9acee083522060f4aac455672572afd20f9ec46243df5d0159845b52a6fa"
+      "statement_sha256": "35c73672d606f92d0fd8d81cbb5acca978e4461a708bf9eba528620ed31dd0a5"
     },
     {
       "axiom_tier": "tier1",
@@ -1513,7 +1730,7 @@
       "module": "Library.Core.Q15Bounds",
       "name": "ibpReluQ15_sound",
       "non_vacuity_witness": false,
-      "statement_sha256": "8b3fe5a752dcfb9d62e5d768ddcd089465f3ee59e5f11ab5cbf8f162159e0b87"
+      "statement_sha256": "bf6b3d0be0114ecb6f106c06df31c3df14bf15ff694b32c821274bc2645a5e59"
     },
     {
       "axiom_tier": "tier1",
@@ -1530,7 +1747,7 @@
       "module": "Library.Core.Q15Bounds",
       "name": "subEpsStep_bounded",
       "non_vacuity_witness": false,
-      "statement_sha256": "9fe0b411a3d1eadcfaf050e96b43b1252e4cf8c3921683a7352ac31b90337875"
+      "statement_sha256": "58b6779497e3f2b223a30f8fc278137e7d87fb9ffd61290f9fbefca140715802"
     },
     {
       "axiom_tier": "tier1",
@@ -1565,6 +1782,227 @@
       "name": "clampedDriftAccum_bounded",
       "non_vacuity_witness": false,
       "statement_sha256": "5c3f0a81d96bcf298b8cf23f8a38b4f15777a733e5cc046e1e1d78e06dd06931"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "q15_saturation_box"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.clampQ15_of_mem",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "clampQ15_of_mem",
+      "non_vacuity_witness": false,
+      "statement_sha256": "d41eebcf0f789fbffa926c37cfe39fa14bd022de7a0ffa0a06be4e6dde28e080"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "q15_saturation_box"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.clampQ15_sign",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "clampQ15_sign",
+      "non_vacuity_witness": false,
+      "statement_sha256": "58d62e3a3190b46b7c64e3fb146cb02df53af68b571f859d60697a8301fb4fab"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "clamped_transition_step"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.clampStepQ15_between",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "clampStepQ15_between",
+      "non_vacuity_witness": false,
+      "statement_sha256": "154ce0329ff3158cdc6f0df84e6439253dc5da244e1a0dbae900202825045887"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.clampTo",
+      "kind": "def",
+      "module": "Library.Core.Q15Bounds",
+      "name": "clampTo",
+      "non_vacuity_witness": false,
+      "statement_sha256": "34ff3a50e076cfb94761f58a3e9d18e4ca1956fc3a8d5587806f006578366c30"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.clampTo_bounded",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "clampTo_bounded",
+      "non_vacuity_witness": false,
+      "statement_sha256": "844f3782dee7290e43907bd60e9ca2c160f848f773cbc53b5d91b239ba345998"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.encodeResidual3",
+      "kind": "def",
+      "module": "Library.Core.Q15Bounds",
+      "name": "encodeResidual3",
+      "non_vacuity_witness": false,
+      "statement_sha256": "a69c8842f784515ad6d773a0f8aa261f5b3aca9804364936769fd101dfcce2ab"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.decodeResidual3",
+      "kind": "def",
+      "module": "Library.Core.Q15Bounds",
+      "name": "decodeResidual3",
+      "non_vacuity_witness": false,
+      "statement_sha256": "4d4a2b649bce03f0d240e35ea799b0e56df9c9266767057a34cfa35635996d47"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.applyResidual3",
+      "kind": "def",
+      "module": "Library.Core.Q15Bounds",
+      "name": "applyResidual3",
+      "non_vacuity_witness": false,
+      "statement_sha256": "0e267a43854bcd840f352b5a72e37b13bc5e480b5b51adc0b7e1a1dfef787d6b"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.encodeResidual3_range",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "encodeResidual3_range",
+      "non_vacuity_witness": false,
+      "statement_sha256": "99f27a9a45809eb0becf7730d72c8730dec91a10eef9544e8d8936237d44cf81"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.encodeResidual3_silent",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "encodeResidual3_silent",
+      "non_vacuity_witness": false,
+      "statement_sha256": "ca1093066dbb8ba029743d2785bed5cb6e62d58cba2f3483b310e537822a3f5f"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.decodeResidual3_silent",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "decodeResidual3_silent",
+      "non_vacuity_witness": false,
+      "statement_sha256": "5249d7a08b0de34507137c5b4b03d5a8ca1e89d9a8eb41243cfd36fb88c994c4"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.decodeResidual3_bounded",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "decodeResidual3_bounded",
+      "non_vacuity_witness": false,
+      "statement_sha256": "80f60554ca0d3d52ddc4637c8a6051e2eb99f91bd74ae2553e5dd6c24d3f3c1c"
+    },
+    {
+      "axiom_tier": "tier1",
+      "axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "coverage_tags": [
+        "general_core"
+      ],
+      "epistemic_mode": "formally_proved",
+      "id": "Library.Core.Q15Bounds.applyResidual3_bounded",
+      "kind": "theorem",
+      "module": "Library.Core.Q15Bounds",
+      "name": "applyResidual3_bounded",
+      "non_vacuity_witness": false,
+      "statement_sha256": "683227ef29df69583697f175931d46442e4c0c2f6aaade6cb106864cc01c5426"
     },
     {
       "axiom_tier": "quarantined",
@@ -1672,7 +2110,7 @@
       "module": "Library.NonVacuityAudit",
       "name": "canonicalInterval",
       "non_vacuity_witness": true,
-      "statement_sha256": "2d70563f4234692acc09db07c0f9c633dba5809f30763c73402b3d5305a2b595"
+      "statement_sha256": "360eb2e29308b75cb901009b75efcc847f4fc97b26d5104b8ac44b59c126a60c"
     },
     {
       "axiom_tier": "tier1",
@@ -1690,7 +2128,7 @@
       "module": "Library.NonVacuityAudit",
       "name": "canonicalEnvelope_is_valid",
       "non_vacuity_witness": true,
-      "statement_sha256": "576955913f23759547cceead8439377b2d3aaa9be59faef2698d1cb352f0e8bb"
+      "statement_sha256": "bf0964c047c3cdee8ab3f3f11fa52fdffe08d17d15b584d5b3779f2e842b6116"
     },
     {
       "axiom_tier": "tier1",
@@ -1707,7 +2145,7 @@
       "module": "Library.NonVacuityAudit",
       "name": "canonicalInterval_is_valid",
       "non_vacuity_witness": true,
-      "statement_sha256": "ed7abfad3d7411f3815a874770613613f987d2b33db11168e3d469d2435c90f7"
+      "statement_sha256": "c4271a8c7f7ec4ca2c5587776db155b55ae387988facf0d275043280511a0f32"
     },
     {
       "axiom_tier": "tier1",
@@ -1724,7 +2162,7 @@
       "module": "Library.NonVacuityAudit",
       "name": "canonicalPoint_in_interval",
       "non_vacuity_witness": true,
-      "statement_sha256": "c882bdff3f265e23b2cd605c510f796b7c2cc6ea8106911741f2c8badea66b87"
+      "statement_sha256": "306096682870af80fd6ad8c637a47a8bb31bd40f7d79ee19e5cac6ac43e46c68"
     },
     {
       "axiom_tier": "tier1",
@@ -1778,7 +2216,7 @@
       "module": "Library.NonVacuityAudit",
       "name": "witness_nonvacuous_spectral_guard",
       "non_vacuity_witness": true,
-      "statement_sha256": "c7c8007a52fed5adf5940bac28ab914f2f8ab8be91974afcb55abe77c2a6e5ff"
+      "statement_sha256": "628c4a2045f271cba5382786ee00b23593c2a5df61e31f51007e6a1dd3e4f8d4"
     },
     {
       "axiom_tier": "tier1",
@@ -1893,33 +2331,42 @@
     "Library.ConsumerAudit.consumer_closed_loop_transition_safe": "d65b9ea99a5de2e39bdecee777c331588952ee730eddb5b17095bf5fb2a88479",
     "Library.ConsumerAudit.consumer_subeps_guard_safe": "d88f8175ab079de057b45ddcde3a555b2c9b9e1a566a9f063cbc1b0c5084323d",
     "Library.Core.Q15Bounds.addQ15_bounded": "fe166dd6da3f2fce9b8182a61e33e8ae2e680a26751ac2a3234c9df7b605986f",
-    "Library.Core.Q15Bounds.clampQ15_bounded": "ab757f4f0d0ad0caae734a2b66e67abd6fd62b167a8ce477c2ea73a25bc455aa",
-    "Library.Core.Q15Bounds.clampQ15_idempotent": "df87bb5f7f586f30be1cd347dbf4cc3c3b25fea7babf3f21047c41dac5d63cf5",
-    "Library.Core.Q15Bounds.clampQ15_monotone": "9b4c9acee083522060f4aac455672572afd20f9ec46243df5d0159845b52a6fa",
+    "Library.Core.Q15Bounds.applyResidual3_bounded": "683227ef29df69583697f175931d46442e4c0c2f6aaade6cb106864cc01c5426",
+    "Library.Core.Q15Bounds.clampQ15_bounded": "bb1ad2a90ec7ff396a39189c79c00c17aa1a60e1d9e4f6a9ba0fd3edff17c1f4",
+    "Library.Core.Q15Bounds.clampQ15_idempotent": "d422f4a8d0c90ee2931c6f3f347cdff01b1878f6ca6cb51cb8ed86c2b4372e8e",
+    "Library.Core.Q15Bounds.clampQ15_monotone": "35c73672d606f92d0fd8d81cbb5acca978e4461a708bf9eba528620ed31dd0a5",
+    "Library.Core.Q15Bounds.clampQ15_of_mem": "d41eebcf0f789fbffa926c37cfe39fa14bd022de7a0ffa0a06be4e6dde28e080",
+    "Library.Core.Q15Bounds.clampQ15_sign": "58d62e3a3190b46b7c64e3fb146cb02df53af68b571f859d60697a8301fb4fab",
+    "Library.Core.Q15Bounds.clampStepQ15_between": "154ce0329ff3158cdc6f0df84e6439253dc5da244e1a0dbae900202825045887",
     "Library.Core.Q15Bounds.clampStepQ15_bounded": "a5a4e8859822a2e2680f4cd6cc5a857bf2ebf2b41c663dd122c41c3028d9741f",
     "Library.Core.Q15Bounds.clampStepQ15_fixed_point": "032ccc37edbfebbde8f888fd3cc5d90ff24d8353b1fcc2294344ec3bd78dc823",
+    "Library.Core.Q15Bounds.clampTo_bounded": "844f3782dee7290e43907bd60e9ca2c160f848f773cbc53b5d91b239ba345998",
     "Library.Core.Q15Bounds.clampedDriftAccum_bounded": "5c3f0a81d96bcf298b8cf23f8a38b4f15777a733e5cc046e1e1d78e06dd06931",
+    "Library.Core.Q15Bounds.decodeResidual3_bounded": "80f60554ca0d3d52ddc4637c8a6051e2eb99f91bd74ae2553e5dd6c24d3f3c1c",
+    "Library.Core.Q15Bounds.decodeResidual3_silent": "5249d7a08b0de34507137c5b4b03d5a8ca1e89d9a8eb41243cfd36fb88c994c4",
+    "Library.Core.Q15Bounds.encodeResidual3_range": "99f27a9a45809eb0becf7730d72c8730dec91a10eef9544e8d8936237d44cf81",
+    "Library.Core.Q15Bounds.encodeResidual3_silent": "ca1093066dbb8ba029743d2785bed5cb6e62d58cba2f3483b310e537822a3f5f",
     "Library.Core.Q15Bounds.ibpMulQ15_sound": "12b8cc694908f84829f1c5b4ce01e635dd45b888260b7611dfb1ab389f652fd0",
-    "Library.Core.Q15Bounds.ibpReluQ15_sound": "8b3fe5a752dcfb9d62e5d768ddcd089465f3ee59e5f11ab5cbf8f162159e0b87",
+    "Library.Core.Q15Bounds.ibpReluQ15_sound": "bf6b3d0be0114ecb6f106c06df31c3df14bf15ff694b32c821274bc2645a5e59",
     "Library.Core.Q15Bounds.mulQ15_antitone_nonpos": "4bf5077b5a4699c1afc12f9ba9b9145520e1a3d06fe0cc2f7bd925a04bc71120",
     "Library.Core.Q15Bounds.mulQ15_bounded": "70d85001e92252baebf34472969a7ee1b1ba47ee7ce44ac83b9db0010cce958e",
     "Library.Core.Q15Bounds.mulQ15_monotone_nonneg": "eef1d1204d64e92ae68913e84324f456a27cbd3a9fb284614bc6d3e8bfa53cd1",
     "Library.Core.Q15Bounds.mulQ15_no_i32_overflow": "0577aa29d35285ca45da3733bc4acfd13538b1f0e11d918f6805a0abeb00c88d",
     "Library.Core.Q15Bounds.quadratic_error_nonneg": "e65bf7cabaab2ad05c914d6d832a7f912b9bdbc325be8ddc1e205632821306b2",
-    "Library.Core.Q15Bounds.subEpsStep_bounded": "9fe0b411a3d1eadcfaf050e96b43b1252e4cf8c3921683a7352ac31b90337875",
+    "Library.Core.Q15Bounds.subEpsStep_bounded": "58b6779497e3f2b223a30f8fc278137e7d87fb9ffd61290f9fbefca140715802",
     "Library.EmpiricalQuarantine.quarantine_preserves_numerical_tag": "22fe9852baba195d5095b71757044110848e85de69be437c1d709a0a7421c882",
-    "Library.NonVacuityAudit.canonicalEnvelope_is_valid": "576955913f23759547cceead8439377b2d3aaa9be59faef2698d1cb352f0e8bb",
-    "Library.NonVacuityAudit.canonicalInterval_is_valid": "ed7abfad3d7411f3815a874770613613f987d2b33db11168e3d469d2435c90f7",
-    "Library.NonVacuityAudit.canonicalPoint_in_interval": "c882bdff3f265e23b2cd605c510f796b7c2cc6ea8106911741f2c8badea66b87",
+    "Library.NonVacuityAudit.canonicalEnvelope_is_valid": "bf0964c047c3cdee8ab3f3f11fa52fdffe08d17d15b584d5b3779f2e842b6116",
+    "Library.NonVacuityAudit.canonicalInterval_is_valid": "c4271a8c7f7ec4ca2c5587776db155b55ae387988facf0d275043280511a0f32",
+    "Library.NonVacuityAudit.canonicalPoint_in_interval": "306096682870af80fd6ad8c637a47a8bb31bd40f7d79ee19e5cac6ac43e46c68",
     "Library.NonVacuityAudit.witness_nonvacuous_envelope": "e964502fbdc565a4790d49779ae77b7fd90a83b5d628ce26fc8f0b90b824d879",
     "Library.NonVacuityAudit.witness_nonvacuous_ibp": "4fa1ae5c62f7f1f94f29dee34084e57428ae36489a408eedaf8b83257829d605",
     "Library.NonVacuityAudit.witness_nonvacuous_ibp_mul": "8a7ecbb00b88b558ca2ac448bfa099aaa3f34b6eb4b91bcda1cbfdbe041927b8",
-    "Library.NonVacuityAudit.witness_nonvacuous_spectral_guard": "c7c8007a52fed5adf5940bac28ab914f2f8ab8be91974afcb55abe77c2a6e5ff",
+    "Library.NonVacuityAudit.witness_nonvacuous_spectral_guard": "628c4a2045f271cba5382786ee00b23593c2a5df61e31f51007e6a1dd3e4f8d4",
     "Library.NonVacuityAudit.witness_nonvacuous_subeps_guard": "b54da3594cf711dd7142b651996a5214b7cd03c1eba981c492ae1a3c0c06ef70",
     "Library.VerifiedCandidates.boundary_eps_extremes_valid": "4e7f45f58d400e0efc497973ee56f4265788fc715db7441323ad31d3e2868f4a",
     "Library.VerifiedCandidates.ibp_box_zero_radius_tight": "bcc42e83d690bee1c9f1cc130396fb1b5b761250e5c0d3c354950644c18f4e2b",
     "Library.VerifiedCandidates.q15_corner_extremes_bounded": "cbd1e3ca494869b764f4002a83fdad5c48d98c1ec84e79262d4b92cae8cda5d1"
   },
-  "theorem_count": 29,
-  "tier1_count": 28
+  "theorem_count": 38,
+  "tier1_count": 37
 }

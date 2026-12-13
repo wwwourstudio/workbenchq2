@@ -35,7 +35,10 @@ fn shard_accepts_monotonic_nonce_and_rejects_replay_with_409() {
     let stale = state.handle_jepa_shard(&sample_request(0)).unwrap_err();
     assert_eq!(stale.status_code, 409);
 
-    let res2 = state.handle_jepa_shard(&sample_request(2)).expect("nonce 2 should succeed");
+    // Window 2 must chain from window 1's sealed hash (SealedWindowHeader chain).
+    let mut next = sample_request(2);
+    next.prev_window_hash = res1.sealed_window_hash.clone();
+    let res2 = state.handle_jepa_shard(&next).expect("nonce 2 should succeed");
     assert_eq!(res2.status_code, 200);
     assert_ne!(res1.sealed_window_hash, res2.sealed_window_hash);
 }

@@ -38,6 +38,6 @@ theorem boundary_eps_extremes_valid :
       { epsQ15 := Q15_MAX, maxSqErrQ15 := 4096, minMarginQ15 := 0,
         clampAlphaQ15 := 4096, subEpsDriftCapQ15 := 256, maxResyncTicks := 16 } := by
   unfold envelopeValid Q15_MIN Q15_MAX
-  constructor <;> omega
+  constructor <;> decide
 
 end Library.VerifiedCandidates
