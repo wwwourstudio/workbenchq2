@@ -453,7 +453,8 @@ export function sampleUniversalDomainBatch(
   customTrajectory: Array<{ stateQ15: number[]; targetQ15: number[] }> = [],
   batchSize = 64,
 ): { stateQ15: number[]; targetQ15: number[] } {
-  if (domainId === 'custom_import' && customTrajectory.length > 0) {
+  // Imported data, or real Lean files distilled from github.com/openai/math, replace the synthetic batch.
+  if ((domainId === 'custom_import' || domainId === 'openai_math_lean') && customTrajectory.length > 0) {
     const entry = customTrajectory[round % customTrajectory.length];
     const stateQ15 = new Array<number>(batchSize);
     const targetQ15 = new Array<number>(batchSize);

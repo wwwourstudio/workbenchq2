@@ -458,7 +458,8 @@ export function runQuantumCircuitSolver(
     gateCount: ops.length,
     depth,
     shots,
-    expectationZ: expZ,
+    // Round away float noise (e.g. -6.9e-17) and negative zero; the solver reports 4 dp everywhere else.
+    expectationZ: Number(expZ.toFixed(4)) + 0,
     expectationQ15,
     topBitstrings: ranked,
     qubitStates,

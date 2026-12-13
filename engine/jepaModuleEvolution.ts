@@ -1,3 +1,4 @@
+import { buildApiHeaders } from '../lib/authHeaders';
 import type {
   BackendEvolutionSnapshot,
   FrozenWorkspaceBackupMap,
@@ -1907,10 +1908,7 @@ class JepaModuleEvolutionController {
       const prevCount = this.backendTelemetry?.recentChanges.length ?? 0;
       const res = await fetch('/api/evolution/cycle', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-wb-session-id': getWorkbenchSessionId(),
-        },
+        headers: await buildApiHeaders(),
         body: JSON.stringify({}),
       });
       if (!res.ok) {

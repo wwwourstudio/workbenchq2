@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { appendLocalFileFindings } from '../services/localFileIndex.ts';
 import {
   ChatKnowledgeAttachment,
   ChatResearchCardRef,
@@ -1024,6 +1025,12 @@ class KnowledgeResearchController {
               return;
             }
 
+            // The user's own files are searched here, in the browser, and never sent.
+            const withFiles = await appendLocalFileFindings(normalized.reportMarkdown, originalPrompt);
+            if (withFiles !== normalized.reportMarkdown) {
+              normalized.reportMarkdown = withFiles;
+              this.emit({ session: normalized });
+            }
             const reportId = `rep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
             const derivedTitle = deriveReportTitle(normalized.reportMarkdown, originalPrompt);
             const reportPayload: Omit<SavedResearchReport, 'ownerId' | 'updatedAtMs'> = {

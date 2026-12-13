@@ -1,5 +1,6 @@
 import { CouplingRegime, GateEnvelope, QuantumSolverResult, TileFrame4D } from '../types/workbench';
 import { clampQ15 } from './hybridEngine';
+import { surpriseTargetIds } from './surpriseSpacetime';
 
 export const JEPA_LATENT_DIM = 8;
 
@@ -14,8 +15,17 @@ export const JEPA_AXIS_LABELS = [
   'CliffordMix',
 ] as const;
 
+/**
+ * How target patches are chosen:
+ * - blocks: rotating 4-tile id blocks (the original scheme)
+ * - spacetime: tubes of space held hidden across several time slabs (video-JEPA style)
+ * - surprise: curriculum, the most surprising tiles become targets
+ */
+export type JepaMaskMode = 'blocks' | 'spacetime' | 'surprise';
+
 export interface JepaConfig {
   maskRatio: 0.25 | 0.5 | 0.75;
+  maskMode?: JepaMaskMode;
   emaMomentum: 0.99 | 0.996 | 0.999;
   rolloutHorizon: number;
   collapseFloorQ15: number;
@@ -63,6 +73,7 @@ export const DEFAULT_JEPA_CONFIG: JepaConfig = {
   emaMomentum: 0.996,
   rolloutHorizon: 6,
   collapseFloorQ15: 320,
+  maskMode: 'spacetime',
 };
 
 const INITIAL_ONLINE_WEIGHTS = [16384, 14800, 17920, 13400, 15200, 16900, 14100, 15800];
@@ -145,18 +156,14 @@ function encodeLatentPatchFeature(
   weightsQ15: number[],
   actionConditionZ: number[],
   includeMaskedTargets: boolean,
-  maskMod: number,
-  maskThreshold: number,
-  tickPhase: number,
+  isTarget: (t: TileFrame4D) => boolean,
 ): { latent: number[]; count: number } {
   const accum = new Float64Array(JEPA_LATENT_DIM);
   let count = 0;
 
   for (let i = 0; i < tiles.length; i++) {
     const t = tiles[i];
-    // Spatial-temporal block mask partition (4-tile blocks)
-    const blockIdx = ((t.tileId >> 2) + (tickPhase & 3)) % maskMod;
-    const isTargetPatch = blockIdx < maskThreshold;
+    const isTargetPatch = isTarget(t);
     if (isTargetPatch !== includeMaskedTargets) continue;
 
     count += 1;
@@ -203,6 +210,18 @@ export function stepJepaWorldModel(
   const maskMod = 4;
   const maskThreshold = config.maskRatio === 0.25 ? 1 : config.maskRatio === 0.75 ? 3 : 2;
   const phase = Math.floor(tick / 4);
+  const mode: JepaMaskMode = config.maskMode ?? 'blocks';
+  const surpriseTargets = mode === 'surprise' ? surpriseTargetIds(tiles, maskThreshold / maskMod) : null;
+  // Spacetime tubes keep the same 2x2x1 region hidden for 16 ticks (two time slabs).
+  const tubePhase = Math.floor(tick / 16);
+  const isTarget = (t: TileFrame4D): boolean => {
+    if (surpriseTargets) return surpriseTargets.has(t.tileId);
+    if (mode === 'spacetime') {
+      const region = (t.coord[0] >> 1) + (t.coord[1] >> 1) * 3 + t.coord[2] * 5 + tubePhase;
+      return region % maskMod < maskThreshold;
+    }
+    return ((t.tileId >> 2) + (phase & 3)) % maskMod < maskThreshold;
+  };
 
   const actionZ = [
     Math.round(params.solverResult.expectationQ15 * 0.18),
@@ -221,9 +240,7 @@ export function stepJepaWorldModel(
     prev.onlineEncoderWeightsQ15,
     actionZ,
     false,
-    maskMod,
-    maskThreshold,
-    phase,
+    isTarget,
   );
 
   // 2. Encode masked target tiles (M_y) via EMA Target Encoder E_theta_bar (stop-gradient)
@@ -232,9 +249,7 @@ export function stepJepaWorldModel(
     prev.targetEncoderWeightsQ15,
     actionZ,
     true,
-    maskMod,
-    maskThreshold,
-    phase,
+    isTarget,
   );
 
   // 3. Predict target latent s_y_hat = P_phi(s_x, z)
@@ -331,11 +346,11 @@ export function stepJepaWorldModel(
   let contextPatchCount = 0;
   const patchAnomalyCutoff = envelope.epsQ15 * 1.4;
   for (let p = 0; p < 32; p++) {
-    const blockIdx = (p + (phase & 3)) % maskMod;
-    const isTarget = blockIdx < maskThreshold;
-    if (isTarget) {
+    // Each of the 32 visual patches samples one tile and shows that tile's real mask state.
+    const sampleTile = tiles[Math.floor((p * tiles.length) / 32) % Math.max(1, tiles.length)];
+    const patchIsTarget = sampleTile ? isTarget(sampleTile) : (p + (phase & 3)) % maskMod < maskThreshold;
+    if (patchIsTarget) {
       targetPatchCount += 1;
-      const sampleTile = tiles[(p * 4) % Math.max(1, tiles.length)];
       const patchErr = sampleTile ? Math.abs(sampleTile.actualQ15 - sampleTile.predQ15) : 0;
       patchMaskBitmap[p] = patchErr > patchAnomalyCutoff || shiftPerturb > 0 ? 2 : 1;
     } else {

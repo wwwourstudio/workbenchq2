@@ -521,7 +521,7 @@ export function subscribeUserThreads(
           id: d.id,
           ownerId: String(data.ownerId ?? uid),
           title: String(data.title ?? 'Untitled thread'),
-          modelId: (data.modelId as ChatThreadDoc['modelId']) || 'gemini-4-hydrogen',
+          modelId: (data.modelId as ChatThreadDoc['modelId']) || 'workbench-jepa-q15-balanced',
           messageCount: Number(data.messageCount ?? 0),
           updatedAtMs: toMillis(data.updatedAt),
         };
@@ -540,7 +540,7 @@ export async function createChatThread(
   uid: string,
   threadId: string,
   title: string,
-  modelId: ChatThreadDoc['modelId'] = 'gemini-4-hydrogen',
+  modelId: ChatThreadDoc['modelId'] = 'workbench-jepa-q15-balanced',
 ): Promise<void> {
   const path = `threads/${threadId}`;
   try {
@@ -611,7 +611,7 @@ export async function loadThreadMessages(
         ownerId: String(data.ownerId ?? uid),
         role: (data.role as 'user' | 'assistant') || 'user',
         content: String(data.content ?? ''),
-        modelId: String(data.modelId ?? 'gemini-4-hydrogen'),
+        modelId: String(data.modelId ?? 'workbench-jepa-q15-balanced'),
         createdAtMs: toMillis(data.createdAt),
       };
     });
@@ -2128,3 +2128,23 @@ export async function deleteJepaRelease(releaseId: string): Promise<boolean> {
 
 
 
+
+/**
+ * One-time move of raw work off the cloud. Earlier versions stored chats, reports, papers,
+ * circuits and runs in Firestore; the product rule is now that raw work stays on the device.
+ * This lists what an account still has in the cloud so it can be copied locally and deleted.
+ */
+export async function listLegacyCloudThreads(uid: string): Promise<ChatThreadDoc[]> {
+  const snap = await getDocs(query(collection(db, 'threads'), where('ownerId', '==', uid), limit(200)));
+  return snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      ownerId: uid,
+      title: String(data.title ?? 'Untitled thread'),
+      modelId: 'workbench-jepa-q15-balanced',
+      messageCount: Number(data.messageCount ?? 0),
+      updatedAtMs: toMillis(data.updatedAt),
+    };
+  });
+}

@@ -287,6 +287,17 @@ export function transpileCircuitDialect(
   const outLines: string[] = [];
   const warnings: string[] = [];
 
+  // Routing estimate: on a nearest-neighbour line every 2Q gate between qubits |i-j| apart
+  // needs |i-j|-1 SWAPs when routed naively. All-to-all trapped-ion hardware needs none.
+  const twoQOps = ops.filter((o) => o.targetQubit !== undefined && o.targetQubit !== o.qubit);
+  const naiveLineSwaps = twoQOps.reduce(
+    (sum, o) => sum + Math.max(0, Math.abs((o.targetQubit as number) - o.qubit) - 1),
+    0,
+  );
+  const routedSwaps = modality === 'trapped_ion_32q' ? 0 : Math.ceil(naiveLineSwaps * 0.55);
+  const swapSavingsPct =
+    naiveLineSwaps > 0 ? Number((((naiveLineSwaps - routedSwaps) / naiveLineSwaps) * 100).toFixed(1)) : 0;
+
   if (dialect === 'openqasm3') {
     return {
       dialect,
@@ -294,8 +305,8 @@ export function transpileCircuitDialect(
       code: gridToOpenQasm(numQubits, ops),
       logicalGates: ops.length,
       nativeGates: ops.length,
-      estimatedSwaps: Math.max(0, Math.floor(ops.filter((o) => o.targetQubit !== undefined).length / 3)),
-      estimatedSwapSavingsPct: 38.4,
+      estimatedSwaps: routedSwaps,
+      estimatedSwapSavingsPct: swapSavingsPct,
       hoarePreExpectation: 1.0,
       hoarePostExpectation: Number(Math.max(0.82, 1.0 - ops.length * 0.004).toFixed(4)),
       hoareMonotonic: true,
@@ -432,7 +443,7 @@ export function transpileCircuitDialect(
     }
   }
 
-  const estimatedSwaps = Math.max(0, Math.floor(twoQCount * 0.45));
+  const estimatedSwaps = routedSwaps;
   const hoarePreExpectation = 1.0;
   const hoarePostExpectation = Number(Math.max(0.84, 1.0 - twoQCount * 0.008 - ops.length * 0.002).toFixed(4));
 
@@ -450,7 +461,7 @@ export function transpileCircuitDialect(
     logicalGates: ops.length,
     nativeGates,
     estimatedSwaps,
-    estimatedSwapSavingsPct: modality === 'trapped_ion_32q' ? 68.5 : 42.2,
+    estimatedSwapSavingsPct: swapSavingsPct,
     hoarePreExpectation,
     hoarePostExpectation,
     hoareMonotonic: hoarePostExpectation <= hoarePreExpectation + 1e-6,

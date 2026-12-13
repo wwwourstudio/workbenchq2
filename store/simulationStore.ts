@@ -89,10 +89,45 @@ import {
   syncSupercomputerWithFleet,
 } from '../engine/meshSupercomputerEngine';
 import {
+  type ChaosDrillResult,
+  type ChaosIntensity,
+  runMeshChaosDrill as runMeshChaosDrillEngine,
+} from '../engine/meshChaosDrill';
+import {
+  computeSurpriseField,
+  decodeFreeWillFrame,
+  encodeFreeWillFrame,
+  type FreeWillFrame,
+  linkUniverses,
+  type UniverseLink,
+} from '../engine/surpriseSpacetime';
+import {
+  generateUniverse,
+  gymSeeds,
+  type UniverseGymRun,
+  type UniverseSpec,
+} from '../engine/universeGym';
+import {
+  type LatticeExperimentResult,
+  type LatticeLever,
+  summarizeArm,
+} from '../engine/latticeExperiment';
+import {
   webgpuPipelineCache,
   type WebGpuPrecompileReport,
 } from '../engine/webgpuPipelineCache';
 import '../engine/zeptoGpu';
+import {
+  checkReceipt,
+  forgeReceipt,
+  proveWindow,
+  sampleWindowLanes,
+  toZeptoEnvelope,
+  type ZeptoWindowReceipt,
+} from '../engine/zeptoReceiptClient';
+import { submitVerifiedWindow } from '../services/kernelsService';
+import { qpuMarketStore } from './qpuMarketStore';
+import { systemIdForBackend } from '../engine/qpuMarket';
 import { jepaModuleEvolution } from '../engine/jepaModuleEvolution';
 import { isStudioModuleId } from '../engine/jepaModuleRegistry';
 import { createJournalEntry } from '../engine/formalMath';
@@ -237,6 +272,18 @@ export interface SimulationState {
   meshStressRunning: boolean;
   meshStressProgress: number;
   agentJepaFabric: AgentJepaFabricState;
+  /** Universe Gym: the loaded seeded universe (null = the default built-in laws). */
+  universe: UniverseSpec | null;
+  universeGymRuns: UniverseGymRun[];
+  universeLinks: UniverseLink[];
+  universeGymRunning: boolean;
+  universeGymProgress: number;
+  /** Surprise Spacetime: last 32 free-will frames (unpredicted tiles only, 3-bit codes), oldest first. */
+  surpriseFrames: FreeWillFrame[];
+  /** Mean curvature per tick, last 96 ticks. */
+  surpriseHistory: number[];
+  /** Lean files from github.com/openai/math distilled into the "Lean math proofs" domain. */
+  openAiMathCorpus: OpenAiMathCorpusState;
 }
 
 const HIGH_RATE_TABS = new Set<NavTab>([
@@ -291,12 +338,24 @@ class SimulationStore {
   private onBillTokenAction: ((action: TokenActionKey) => Promise<boolean>) | null = null;
   private activeFleetCache: ConnectedQpuNode[] = [];
   private seenOpIds = new Set<string>();
+  /** Groth16 receipts for recent sealed windows, by windowId (kept for re-checks). */
+  private zeptoReceipts = new Map<number, ZeptoWindowReceipt>();
+  private zeptoInFlight = false;
+  private zeptoLastStart = 0;
 
   constructor(initialAutoPlay = true) {
-    const envelope = createDefaultEnvelope();
-    const regime: CouplingRegime = 'local';
-    const tileCount = 128;
-    const preset = QUANTUM_CIRCUIT_PRESETS[0];
+    const baseEnvelope = createDefaultEnvelope();
+    const envelope: GateEnvelope = {
+      ...baseEnvelope,
+      epsQ15: 96,
+      maxDeltaQ15: 384,
+      maxResyncTicks: 18,
+    };
+    envelope.envelopeHash = computeEnvelopeHash(envelope);
+    const regime: CouplingRegime = 'balanced';
+    const tileCount = 96;
+    const preset =
+      QUANTUM_CIRCUIT_PRESETS.find((p) => p.id === 'vqe_h2_4q') ?? QUANTUM_CIRCUIT_PRESETS[0];
     const solverResult = runQuantumCircuitSolver(preset.id, preset.qasm, 1024, tileCount);
     const weightsQ15 = [...DEFAULT_WEIGHTS_Q15];
     let freeWillState = createInitialFreeWillState(weightsQ15.length);
@@ -346,7 +405,10 @@ class SimulationStore {
       if (this.tickCounter <= 2 || this.tickCounter % 4 === 0) {
         const last = sealedWindows[sealedWindows.length - 1] ?? null;
         const winId = (last?.windowId ?? 0) + 1;
-        sealedWindows.push(sealChainWindow(last, report, envelope, winId));
+        sealedWindows.push({
+          ...sealChainWindow(last, report, envelope, winId),
+          snarkNote: 'sealed during warm-up, before the prover was asked',
+        });
         if (sealedWindows.length > 16) sealedWindows.shift();
         federatedNodes = federatedNodes.map((node) =>
           node.status === 'synchronized'
@@ -371,8 +433,8 @@ class SimulationStore {
         createJournalEntry(
           null,
           'gate_envelope',
-          'Initialized Q15 GateEnvelope & Rust/Wasm parity kernel',
-          '51545345314d565a',
+          'Auto-configured 4D Regge lattice mesh (96 tiles · balanced · eps=96) & loaded OpenQASM 3.0 VQE circuit',
+          envelope.envelopeHash.slice(0, 16),
         ),
       ],
       regime,
@@ -386,7 +448,7 @@ class SimulationStore {
       qasmSource: preset.qasm,
       shots: 1024,
       solverResult,
-      modality: 'superconducting_50q',
+      modality: 'trapped_ion_32q',
       driftIntensity: 0.2,
       crosstalkActive: false,
       qirNoiseGateEnabled: true,
@@ -433,6 +495,24 @@ class SimulationStore {
       meshStressRunning: false,
       meshStressProgress: 0,
       agentJepaFabric: loadFabricCheckpoint(),
+      universe: null,
+      universeGymRuns: [],
+      universeLinks: [],
+      universeGymRunning: false,
+      universeGymProgress: 0,
+      surpriseFrames: [],
+      surpriseHistory: [],
+      openAiMathCorpus: {
+        totalIndexedFiles: 0,
+        ingestedFilesCount: 0,
+        totalDeclarationsIngested: 0,
+        trainedAreas: [],
+        verifiedFilesCount: 0,
+        sorryFilesCount: 0,
+        lastSummary: null,
+        ingesting: false,
+        recentFiles: [],
+      },
     };
   }
 
@@ -860,10 +940,11 @@ class SimulationStore {
       this.tickCounter = nextTick;
 
       const inputTiles =
-        customTiles ?? advanceTilesForTick(s.tiles, nextTick, s.regime, this.anchorMap);
+        customTiles ??
+        advanceTilesForTick(s.tiles, nextTick, s.regime, this.anchorMap, s.universe?.laws ?? null);
       const currentW = s.weightsQ15;
 
-      const { report, nextTiles } = await this.engine.stepBatch(
+      const { report, nextTiles: steppedTiles } = await this.engine.stepBatch(
         nextTick,
         inputTiles,
         activeEnv,
@@ -871,6 +952,12 @@ class SimulationStore {
         this.anchorSet,
         s.forceCpu,
       );
+
+      // Keep the exact miss at prediction time for Surprise Spacetime (pred is corrected after a step).
+      const nextTiles = steppedTiles.map((t, i) => {
+        const src = inputTiles[i];
+        return src && src.tileId === t.tileId ? { ...t, missQ15: src.actualQ15 - src.predQ15 } : t;
+      });
 
       const { nextState, updatedWeightsQ15 } = evaluateFreeWillCompaction(
         s.freeWillState,
@@ -902,7 +989,7 @@ class SimulationStore {
       if (nextTick <= 2 || nextTick % 4 === 0) {
         const last = s.sealedWindows[s.sealedWindows.length - 1] ?? null;
         const winId = (last?.windowId ?? 0) + 1;
-        const header = sealChainWindow(last, report, activeEnv, winId);
+        const header = this.requestZeptoReceipt(sealChainWindow(last, report, activeEnv, winId), report, activeEnv);
         nextSealed = [...s.sealedWindows.slice(-15), header];
         nextNodes = s.federatedNodes.map((node) =>
           node.status === 'synchronized'
@@ -973,7 +1060,15 @@ class SimulationStore {
             )
           : s.superQpuState;
 
+      const field = computeSurpriseField(nextTiles, Array.from(this.anchorSet), activeEnv.epsQ15);
+      const fwFrame = encodeFreeWillFrame(nextTiles, activeEnv.epsQ15, activeEnv.maxDeltaQ15);
+      const sameShape = s.surpriseFrames.length === 0 || s.surpriseFrames[0].n === nextTiles.length;
+      const surpriseFrames = [...(sameShape ? s.surpriseFrames.slice(-31) : []), fwFrame];
+      const surpriseHistory = [...s.surpriseHistory.slice(-95), field.meanCurvature];
+
       this.patch({
+        surpriseFrames,
+        surpriseHistory,
         freeWillState: nextState,
         jepaState: nextJepaState,
         weightsQ15: weightsChanged ? updatedWeightsQ15 : currentW,
@@ -1019,6 +1114,207 @@ class SimulationStore {
       maxResyncTicks: p.maxResyncTicks,
     });
     this.onToast?.(`Applied ${p.label} envelope`);
+  };
+
+  /**
+   * 4D Lattice A/B experiment: N ticks on current settings, then N ticks with one lever applied.
+   * Settings are restored afterwards unless keepChange is true.
+   */
+  runLatticeExperiment = async (
+    lever: LatticeLever,
+    ticksPerArm: number,
+    keepChange = false,
+  ): Promise<LatticeExperimentResult> => {
+    const wasPlaying = this.state.isPlaying;
+    if (wasPlaying) this.setIsPlaying(false);
+    const prevEnvelope = this.state.envelope;
+    const prevRegime = this.state.regime;
+    const n = Math.max(2, Math.min(60, Math.round(ticksPerArm)));
+
+    const runArm = async (): Promise<StepBatchReport[]> => {
+      const reports: StepBatchReport[] = [];
+      let guard = 0;
+      while (reports.length < n && guard < n * 40) {
+        guard += 1;
+        const beforeTick = this.state.latestReport?.tick ?? -1;
+        await this.executeSingleTick();
+        const rep = this.state.latestReport;
+        if (rep && rep.tick !== beforeTick) {
+          reports.push(rep);
+        } else {
+          await new Promise((resolve) => globalThis.setTimeout(resolve, 16));
+        }
+      }
+      return reports;
+    };
+
+    try {
+      const baseline = await runArm();
+      if (lever === 'tight_envelope' || lever === 'throughput_envelope') {
+        const p = ENVELOPE_PRESETS[lever === 'tight_envelope' ? 'tight' : 'throughput'];
+        this.updateEnvelope({
+          epsQ15: p.epsQ15,
+          maxDeltaQ15: p.maxDeltaQ15,
+          maxResyncTicks: p.maxResyncTicks,
+        });
+      } else if (lever === 'chaotic_regime') {
+        this.setRegime('chaotic');
+      } else if (lever === 'local_regime') {
+        this.setRegime('local');
+      } else {
+        this.injectFreeWillAnomaly();
+      }
+      const treatment = await runArm();
+      if (!keepChange) {
+        this.updateEnvelope({
+          epsQ15: prevEnvelope.epsQ15,
+          maxDeltaQ15: prevEnvelope.maxDeltaQ15,
+          maxResyncTicks: prevEnvelope.maxResyncTicks,
+        });
+        this.setRegime(prevRegime);
+      }
+      return {
+        lever,
+        ticksPerArm: n,
+        baseline: summarizeArm(baseline),
+        treatment: summarizeArm(treatment),
+        kept: keepChange,
+        finishedAt: Date.now(),
+      };
+    } finally {
+      if (wasPlaying) this.setIsPlaying(true);
+    }
+  };
+
+  applyLatticeLever = (lever: LatticeLever): void => {
+    if (lever === 'tight_envelope') this.applyPreset('tight');
+    else if (lever === 'throughput_envelope') this.applyPreset('throughput');
+    else if (lever === 'chaotic_regime') this.setRegime('chaotic');
+    else if (lever === 'local_regime') this.setRegime('local');
+    else this.injectFreeWillAnomaly();
+  };
+
+  /** Sandboxed fault storm against a copy of the mesh: no billing, live register untouched. */
+  runMeshChaosDrill = (
+    fleetNodes: ConnectedQpuNode[],
+    options: { rounds: number; intensity: ChaosIntensity; seed?: number },
+  ): ChaosDrillResult | null => {
+    const s = this.state;
+    if (s.superQpuState.patches.length === 0) return null;
+    const fleet = this.activeFleetCache.length > 0 ? this.activeFleetCache : fleetNodes;
+    return runMeshChaosDrillEngine(s.superQpuState, fleet, s.jepaState, options);
+  };
+
+  /** Load a seeded universe (its regime, drift, crosstalk and hidden laws); null restores defaults. */
+  loadUniverse = (seed: number | null, opts: { quiet?: boolean } = {}): UniverseSpec | null => {
+    if (seed === null) {
+      this.patch({ universe: null, surpriseFrames: [], surpriseHistory: [] });
+      if (!opts.quiet) this.onToast?.('Back to the default universe');
+      return null;
+    }
+    const spec = generateUniverse(seed);
+    this.patch({
+      universe: spec,
+      regime: spec.regime,
+      driftIntensity: spec.driftIntensity,
+      crosstalkActive: spec.crosstalk,
+      surpriseFrames: [],
+      surpriseHistory: [],
+    });
+    if (!opts.quiet) this.onToast?.(`Entered universe ${spec.name} (${spec.code})`);
+    return spec;
+  };
+
+  /**
+   * Universe Gym: train the live predictor across many seeded universes, held-out ones last.
+   * For each universe we measure mean curvature over its first and last 3 ticks. Held-out universes
+   * are met only after every training universe, so their starting curvature is a zero-shot score.
+   */
+  runUniverseGym = async (options: { count: number; ticks: number; baseSeed: number }): Promise<UniverseGymRun[]> => {
+    if (this.state.universeGymRunning) return this.state.universeGymRuns;
+    const wasPlaying = this.state.isPlaying;
+    if (wasPlaying) this.setIsPlaying(false);
+    const prev = {
+      universe: this.state.universe,
+      regime: this.state.regime,
+      drift: this.state.driftIntensity,
+      crosstalk: this.state.crosstalkActive,
+    };
+    const count = Math.max(2, Math.min(32, Math.round(options.count)));
+    const ticks = Math.max(6, Math.min(96, Math.round(options.ticks)));
+    const seeds = gymSeeds(options.baseSeed, count);
+    const ordered = [...seeds.filter((x) => !x.heldOut), ...seeds.filter((x) => x.heldOut)];
+    const runs: UniverseGymRun[] = [];
+    this.patch({ universeGymRunning: true, universeGymProgress: 0, universeGymRuns: [], universeLinks: [] });
+
+    const tickOnce = async (): Promise<{ curvature: number; flatness: number; surprise: number[] }> => {
+      let guard = 0;
+      const before = this.state.latestReport?.tick ?? -1;
+      while ((this.state.latestReport?.tick ?? -1) === before && guard < 40) {
+        guard += 1;
+        await this.executeSingleTick();
+        if ((this.state.latestReport?.tick ?? -1) === before) {
+          await new Promise((resolve) => globalThis.setTimeout(resolve, 16));
+        }
+      }
+      const f = computeSurpriseField(this.state.tiles, Array.from(this.anchorSet), this.state.envelope.epsQ15);
+      const last = this.state.surpriseFrames[this.state.surpriseFrames.length - 1];
+      // Signature = free-will events only (known tiles are 0), as the 3-bit wire would carry it.
+      return { curvature: f.meanCurvature, flatness: f.flatnessPct, surprise: last ? decodeFreeWillFrame(last) : [] };
+    };
+    const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+
+    try {
+      for (let u = 0; u < ordered.length; u++) {
+        const { seed, heldOut } = ordered[u];
+        const spec = this.loadUniverse(seed, { quiet: true });
+        if (!spec) continue;
+        const samples: Array<{ curvature: number; flatness: number; surprise: number[] }> = [];
+        for (let k = 0; k < ticks; k++) {
+          samples.push(await tickOnce());
+          this.patch({ universeGymProgress: Math.round(((u + (k + 1) / ticks) / ordered.length) * 100) });
+        }
+        const head = samples.slice(0, 3);
+        const tail = samples.slice(-3);
+        const startCurvature = mean(head.map((x) => x.curvature));
+        const endCurvature = mean(tail.map((x) => x.curvature));
+        const lastSurprise = tail[tail.length - 1]?.surprise ?? [];
+        runs.push({
+          seed: spec.seed,
+          code: spec.code,
+          name: spec.name,
+          regime: spec.regime,
+          ticks,
+          heldOut,
+          startCurvature: Number(startCurvature.toFixed(3)),
+          endCurvature: Number(endCurvature.toFixed(3)),
+          startFlatnessPct: Number(mean(head.map((x) => x.flatness)).toFixed(1)),
+          endFlatnessPct: Number(mean(tail.map((x) => x.flatness)).toFixed(1)),
+          flatteningPct: Number(
+            (startCurvature > 0 ? ((startCurvature - endCurvature) / startCurvature) * 100 : 0).toFixed(1),
+          ),
+          signature: lastSurprise.map((v) => Number(v.toFixed(3))),
+        });
+        this.patch({ universeGymRuns: [...runs] });
+      }
+      const universeLinks = linkUniverses(runs.map((r) => ({ seed: r.seed, signature: r.signature })));
+      this.patch({ universeLinks });
+      this.onToast?.(
+        `Universe Gym finished: ${runs.length} universes, ${universeLinks.length} ER=EPR link${universeLinks.length === 1 ? '' : 's'}`,
+      );
+      return runs;
+    } finally {
+      if (prev.universe) {
+        this.loadUniverse(prev.universe.seed, { quiet: true });
+      } else {
+        this.patch({ universe: null });
+        this.setRegime(prev.regime);
+        this.setDriftIntensity(prev.drift);
+        if (this.state.crosstalkActive !== prev.crosstalk) this.toggleCrosstalk();
+      }
+      this.patch({ universeGymRunning: false, universeGymProgress: 100 });
+      if (wasPlaying) this.setIsPlaying(true);
+    }
   };
 
   resetStream = (): void => {
@@ -1269,6 +1565,31 @@ class SimulationStore {
     void this.executeSingleTick(nextTiles, nextEnv);
   };
 
+  autoConfigureReggeVqeSolver = (userProfile: UserProfileDoc | null = null): void => {
+    const vqePreset =
+      QUANTUM_CIRCUIT_PRESETS.find((p) => p.id === 'vqe_h2_4q') ?? QUANTUM_CIRCUIT_PRESETS[0];
+    this.autoConfigureByJepa(
+      {
+        modality: 'trapped_ion_32q',
+        tileCount: 96,
+        regime: 'balanced',
+        epsQ15: 96,
+        maxDeltaQ15: 384,
+        maxResyncTicks: 18,
+        presetId: vqePreset.id,
+        hardwareLabel: '4D Regge Lattice · Trapped-Ion 32Q VQE Mesh',
+      },
+      userProfile,
+    );
+    this.setActiveTab('compiler');
+    if (this.state.webgpuPrecompileStatus === 'idle') {
+      void this.runPersistentWebGpuPrecompile({ forceRecompile: false });
+    }
+    this.onToast?.(
+      `Auto-configured 4D Regge lattice (96 tiles · balanced · eps=96) & loaded ${vqePreset.name}`,
+    );
+  };
+
   runSolver = (): void => {
     const { selectedPresetId, qasmSource, shots, tileCount, superQpuState, jepaState, envelope, localFleetNodes } =
       this.state;
@@ -1378,6 +1699,58 @@ class SimulationStore {
     this.onToast?.(`Loaded ${loaded.length} tiles from ${sourceLabel}`);
   };
 
+  /** Updates one sealed window by id, if it is still in the visible chain. */
+  private patchWindow(windowId: number, update: Partial<SealedWindowHeader>): void {
+    const { sealedWindows } = this.state;
+    if (!sealedWindows.some((w) => w.windowId === windowId)) return;
+    this.patch({ sealedWindows: sealedWindows.map((w) => (w.windowId === windowId ? { ...w, ...update } : w)) });
+  }
+
+  /**
+   * Sends a sealed window's 3-bit lanes to the Groth16 prover, off the tick loop. One window is in
+   * flight at a time and at most one starts every 4 s; the rest are marked skipped, not faked.
+   */
+  private requestZeptoReceipt(
+    header: SealedWindowHeader,
+    report: StepBatchReport,
+    env: GateEnvelope,
+  ): SealedWindowHeader {
+    const lanes = sampleWindowLanes(report.wireTransitions);
+    const now = Date.now();
+    if (this.zeptoInFlight || now - this.zeptoLastStart < 4000) {
+      return { ...header, snarkStatus: 'skipped', snarkLanes: lanes.length, snarkNote: 'not sampled: one receipt at a time' };
+    }
+    this.zeptoInFlight = true;
+    this.zeptoLastStart = now;
+    void proveWindow(header.windowId, toZeptoEnvelope(env), lanes)
+      .then(({ receipt, ...outcome }) => {
+        if (receipt) {
+          this.zeptoReceipts.set(header.windowId, receipt);
+          for (const id of this.zeptoReceipts.keys()) if (id < header.windowId - 32) this.zeptoReceipts.delete(id);
+        }
+        const current = this.state.sealedWindows.find((w) => w.windowId === header.windowId);
+        // A chaos action may already have marked this window; do not overwrite that.
+        if (current && current.verificationValid) this.patchWindow(header.windowId, outcome);
+        // A verified receipt on a window the guardrail auditor passed may be a Kernel of Truth. It is
+        // kept on this device as a candidate; the user decides whether to claim it.
+        if (receipt && outcome.snarkStatus === 'verified' && current) {
+          const guardrailPassed = current.verificationValid && !current.tampered && !current.byzantineInjected;
+          submitVerifiedWindow(receipt, guardrailPassed);
+        }
+      })
+      .finally(() => {
+        this.zeptoInFlight = false;
+      });
+    return { ...header, snarkStatus: 'proving', snarkLanes: lanes.length, snarkNote: undefined };
+  }
+
+  /** Latest window that holds a Groth16 receipt, if any. */
+  private latestReceiptWindow(): SealedWindowHeader | null {
+    const ws = this.state.sealedWindows;
+    for (let i = ws.length - 1; i >= 0; i--) if (this.zeptoReceipts.has(ws[i].windowId)) return ws[i];
+    return null;
+  }
+
   injectTamper = (): void => {
     const { sealedWindows, federatedNodes } = this.state;
     if (sealedWindows.length === 0) return;
@@ -1401,6 +1774,26 @@ class SimulationStore {
       ),
     });
     this.onToast?.('Injected bit-flip tamper: Causal SNARK Auditor rejected window');
+
+    // Also forge the newest real receipt and let the Groth16 verifier judge it.
+    const target = this.latestReceiptWindow();
+    const receipt = target ? this.zeptoReceipts.get(target.windowId) : undefined;
+    if (!target || !receipt) return;
+    void checkReceipt(forgeReceipt(receipt))
+      .then(({ accepted, note }) => {
+        this.patchWindow(target.windowId, {
+          tampered: true,
+          verificationValid: false,
+          snarkStatus: accepted ? 'verified' : 'rejected',
+          snarkNote: accepted ? 'forged receipt was accepted (verifier fault)' : `forged receipt: ${note}`,
+        });
+        this.onToast?.(
+          accepted
+            ? `Window #${target.windowId}: forged receipt was ACCEPTED, check the verifier`
+            : `Window #${target.windowId}: Groth16 verifier rejected the forged receipt`,
+        );
+      })
+      .catch(() => undefined);
   };
 
   injectByzantine = (): void => {
@@ -1423,6 +1816,25 @@ class SimulationStore {
       ),
     });
     this.onToast?.('Injected out-of-envelope Byzantine delta: dropped by 50Q Anchor & Auditor');
+
+    // Ask the prover to certify a packet that lies about one residual: it must refuse.
+    const header = copy[idx];
+    const lanes = sampleWindowLanes(this.state.latestReport?.wireTransitions);
+    if (lanes.length === 0) return;
+    const lane = lanes.findIndex((t) => t.code !== 0);
+    const forged = lanes.map((t, i) =>
+      i === Math.max(0, lane) ? { ...t, code: t.code === 7 ? 1 : 7 } : t,
+    );
+    this.patchWindow(header.windowId, { snarkStatus: 'proving', snarkNote: undefined });
+    void proveWindow(header.windowId, toZeptoEnvelope(this.state.envelope), forged).then((outcome) => {
+      const refused = outcome.snarkStatus === 'rejected';
+      this.patchWindow(header.windowId, {
+        snarkStatus: outcome.snarkStatus,
+        snarkLanes: outcome.snarkLanes,
+        snarkNote: refused ? `prover refused: ${outcome.snarkNote}` : outcome.snarkNote,
+      });
+      if (refused) this.onToast?.(`Window #${header.windowId}: prover refused the lying 3-bit packet`);
+    });
   };
 
   recoverChain = (): void => {
@@ -1446,7 +1858,9 @@ class SimulationStore {
           tampered: false,
           byzantineInjected: false,
           verificationValid: true,
-          snarkStatus: 'verified',
+          // Only a window whose original receipt re-checks below becomes verified again.
+          snarkStatus: this.zeptoReceipts.has(w.windowId) ? 'proving' : 'skipped',
+          snarkNote: this.zeptoReceipts.has(w.windowId) ? undefined : 'no receipt to restore',
         };
       }),
       federatedNodes: federatedNodes.map((n) => ({
@@ -1456,6 +1870,21 @@ class SimulationStore {
       })),
     });
     this.onToast?.('Rolled back to verified anchor and rotated PQC KEM epoch');
+
+    for (const w of this.state.sealedWindows) {
+      const receipt = w.snarkStatus === 'proving' ? this.zeptoReceipts.get(w.windowId) : undefined;
+      if (!receipt) continue;
+      void checkReceipt(receipt)
+        .then(({ accepted, note }) =>
+          this.patchWindow(w.windowId, { snarkStatus: accepted ? 'verified' : 'rejected', snarkNote: note }),
+        )
+        .catch((error) =>
+          this.patchWindow(w.windowId, {
+            snarkStatus: 'unavailable',
+            snarkNote: error instanceof Error ? error.message : 'verifier unreachable',
+          }),
+        );
+    }
   };
 
   runStressTest = async (customWeights?: number[], skipBilling = false): Promise<void> => {
@@ -2522,7 +2951,6 @@ class SimulationStore {
       this.onToast?.('No healthy synced QPUs available for dispatch');
       return;
     }
-    if (!(await this.billTokens('qpu_dispatch'))) return;
 
     try {
       await this.executeSingleTick();
@@ -2545,7 +2973,7 @@ class SimulationStore {
 
       const newLogs: QpuDispatchLogEntry[] = [];
       const updatedMap = new Map<string, { sent: number; saved: number }>();
-      const firestoreWrites: Promise<void>[] = [];
+      const firestoreWrites: Array<() => Promise<void>> = [];
 
       for (const node of synced) {
         const share = node.qubitCapacity / Math.max(0.001, node.gateErr2Q) / totalWeight;
@@ -2566,7 +2994,7 @@ class SimulationStore {
         });
 
         if (activeMesh && uid && node.ownerId === uid) {
-          firestoreWrites.push(
+          firestoreWrites.push(() =>
             updateMeshQpuNodeTelemetry(activeMesh.id, node.id, {
               status: node.status,
               wgpuVerified: node.wgpuVerified,
@@ -2582,7 +3010,7 @@ class SimulationStore {
       }
 
       if (activeMesh && uid) {
-        firestoreWrites.push(
+        firestoreWrites.push(() =>
           syncMeshEnvelope(
             activeMesh.id,
             s.selectedPresetId,
@@ -2594,8 +3022,36 @@ class SimulationStore {
         );
       }
 
+      // Spend held shots from the QPU market first; only the unfunded remainder bills platform tokens.
+      const demandBySystem = new Map<string, number>();
+      const nodeSystem = new Map<string, string>();
+      for (const node of synced) {
+        const systemId = systemIdForBackend(node.backendId, node.providerId);
+        if (!systemId) continue;
+        nodeSystem.set(node.id, systemId);
+        demandBySystem.set(systemId, (demandBySystem.get(systemId) ?? 0) + (updatedMap.get(node.id)?.sent ?? 0));
+      }
+      const coverable = [...demandBySystem.entries()].every(
+        ([systemId, shots]) => qpuMarketStore.availableShots(systemId) >= shots,
+      );
+      const fullyFunded = demandBySystem.size === synced.length && demandBySystem.size > 0 && coverable;
+      if (!fullyFunded && !(await this.billTokens('qpu_dispatch'))) return;
+      const funding = qpuMarketStore.fundDispatch(
+        [...demandBySystem.entries()].map(([systemId, shots]) => ({ systemId, shots })),
+      );
+      const fundedLeft = new Map(funding.map((f) => [f.systemId, f.fundedShots]));
+      for (const log of newLogs) {
+        const node = synced.find((n) => n.backendId === log.backendId);
+        const systemId = node ? nodeSystem.get(node.id) : undefined;
+        if (!systemId) continue;
+        const take = Math.min(log.shotsSent, fundedLeft.get(systemId) ?? 0);
+        fundedLeft.set(systemId, (fundedLeft.get(systemId) ?? 0) - take);
+        log.fundedShots = take;
+      }
+      const totalFunded = funding.reduce((a, f) => a + f.fundedShots, 0);
+
       if (firestoreWrites.length > 0) {
-        await Promise.all(firestoreWrites);
+        await Promise.all(firestoreWrites.map((write) => write()));
       }
 
       this.patch({
@@ -2613,7 +3069,10 @@ class SimulationStore {
         dispatchLogs: [...newLogs, ...s.dispatchLogs].slice(0, 30),
       });
       this.onToast?.(
-        `Dispatched ${totalNeeded} shots across ${synced.length} synced QPUs (${totalSaved} cached on wgpu)`,
+        `Dispatched ${totalNeeded} shots across ${synced.length} synced QPUs (${totalSaved} cached on wgpu)` +
+          (totalFunded > 0
+            ? ` · ${totalFunded} paid from your held shots${fullyFunded ? ', no tokens billed' : ''}`
+            : ''),
       );
     } catch {
       this.onToast?.('Distributed dispatch failed while syncing mesh telemetry.');
@@ -2828,6 +3287,9 @@ class SimulationStore {
     if (domainId === 'custom_import' && prevCustom.length > 0) {
       nextFabric.customTrajectory = prevCustom;
     }
+    if (domainId === 'openai_math_lean' && this.state.agentJepaFabric.domainId === 'openai_math_lean') {
+      nextFabric.customTrajectory = prevCustom; // keep distilled Lean frames
+    }
     saveFabricCheckpoint(nextFabric);
     const spec = UNIVERSAL_DOMAIN_SPECS[domainId];
     this.updateEnvelope({
@@ -2839,6 +3301,73 @@ class SimulationStore {
     });
     this.patch({ agentJepaFabric: nextFabric });
     this.onToast?.(`Switched universal adapter to ${spec.label}`);
+  };
+
+  /**
+   * Distills real Lean 4 files from github.com/openai/math into the "Lean math proofs" domain:
+   * each file's Q15 trajectory (one frame per 8-line block) becomes state -> next-state pairs the
+   * flywheel trains on, replacing the domain's synthetic batch. Runs one flywheel round after.
+   */
+  ingestOpenAiMathBatch = async (opts: { paths?: string[]; area?: string; kind?: string; limit?: number }) => {
+    const prev = this.state.openAiMathCorpus;
+    const fail = (error: string) => ({ ok: false, ingestedCount: 0, verifiedCount: 0, sorryCount: 0, totalDeclarations: 0, promoted: false, generation: this.state.agentJepaFabric.generation, error });
+    if (prev.ingesting) return fail('Already ingesting.');
+    this.patch({ openAiMathCorpus: { ...prev, ingesting: true } });
+    try {
+      let paths = opts.paths ?? [];
+      let total = prev.totalIndexedFiles;
+      if (paths.length === 0) {
+        const qs = new URLSearchParams({ kind: opts.kind ?? 'all', area: opts.area ?? 'all', limit: String(Math.min(20, opts.limit ?? 8)) });
+        const cat = (await (await fetch(`/api/openai-math/catalog?${qs}`)).json()) as { items?: Array<{ path: string }>; summary?: { totalLeanFiles: number }; error?: string };
+        if (!cat.items) throw new Error(cat.error ?? 'Catalog unavailable');
+        paths = cat.items.map((i) => i.path);
+        total = cat.summary?.totalLeanFiles ?? total;
+      }
+      const frames: Array<{ stateQ15: number[]; targetQ15: number[] }> = [];
+      const recent: OpenAiMathRecentFile[] = [];
+      let declarations = 0;
+      let verified = 0;
+      let sorry = 0;
+      const areas = new Set(prev.trainedAreas);
+      for (const p of [...new Set(paths)].slice(0, 20)) {
+        const res = await fetch(`/api/openai-math/file?path=${encodeURIComponent(p)}`);
+        if (!res.ok) continue;
+        const f = (await res.json()) as { path: string; moduleName: string; area: string; sorryCount: number; declarations: unknown[]; q15TrajectoryMatrix: number[][] };
+        for (let i = 0; i + 1 < f.q15TrajectoryMatrix.length; i++) frames.push({ stateQ15: f.q15TrajectoryMatrix[i], targetQ15: f.q15TrajectoryMatrix[i + 1] });
+        declarations += f.declarations.length;
+        if (f.sorryCount === 0) verified++;
+        else sorry++;
+        areas.add(f.area);
+        recent.push({ path: f.path, moduleName: f.moduleName, area: f.area, sorryCount: f.sorryCount, declarationsCount: f.declarations.length, ingestedAtMs: Date.now() });
+      }
+      if (recent.length === 0) throw new Error('No Lean files could be fetched.');
+      const fabric = this.state.agentJepaFabric;
+      const base = fabric.domainId === 'openai_math_lean' ? fabric : createInitialAgentJepaFabricState('openai_math_lean');
+      const nextFabric: AgentJepaFabricState = { ...base, customTrajectory: [...base.customTrajectory, ...frames].slice(-512) };
+      saveFabricCheckpoint(nextFabric);
+      this.patch({ agentJepaFabric: nextFabric });
+      this.runAgentJepaFlywheel(1);
+      const after = this.state.agentJepaFabric;
+      const summary = `Distilled ${recent.length} Lean file(s) · ${declarations} declarations · ${frames.length} Q15 frames → Gen-${after.generation}`;
+      this.patch({
+        openAiMathCorpus: {
+          totalIndexedFiles: total,
+          ingestedFilesCount: prev.ingestedFilesCount + recent.length,
+          totalDeclarationsIngested: prev.totalDeclarationsIngested + declarations,
+          trainedAreas: [...areas].slice(0, 64),
+          verifiedFilesCount: prev.verifiedFilesCount + verified,
+          sorryFilesCount: prev.sorryFilesCount + sorry,
+          lastSummary: summary,
+          ingesting: false,
+          recentFiles: [...recent, ...prev.recentFiles].slice(0, 24),
+        },
+      });
+      this.onToast?.(summary);
+      return { ok: true, ingestedCount: recent.length, verifiedCount: verified, sorryCount: sorry, totalDeclarations: declarations, promoted: Boolean(after.lastLeagueReport?.promoted), generation: after.generation };
+    } catch (e) {
+      this.patch({ openAiMathCorpus: { ...this.state.openAiMathCorpus, ingesting: false } });
+      return fail(e instanceof Error ? e.message : 'Ingest failed');
+    }
   };
 
   importCustomTrajectory = (rawText: string): void => {

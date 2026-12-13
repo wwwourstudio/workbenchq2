@@ -1147,7 +1147,7 @@ const RAW_CAPABILITIES: RawCapSeed[] = [
     epsQ15: 80,
     qasmArchetype: 'grover_amp_est',
     defaultQubits: 5,
-    keywords: ['stochastic volatility', 'heston', 'sabr', 'var', 'cvar', 'tail risk', 'volatility surface'],
+    keywords: ['stochastic volatility', 'heston', 'sabr', 'var', 'cvar', 'tail risk', 'value at risk', 'volatility surface'],
   },
   {
     number: 56,
@@ -2259,6 +2259,17 @@ const STOP_WORDS = new Set([
   'help',
 ]);
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** True when `needle` occurs in `haystack` as whole words (not inside a longer word). */
+function containsWord(haystack: string, needle: string): boolean {
+  if (!needle) return false;
+  const flat = (t: string) => t.replace(/[-_/]+/g, ' ');
+  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(flat(needle))}(?=$|[^a-z0-9])`).test(flat(haystack));
+}
+
 function tokenizeQuery(text: string): string[] {
   return text
     .toLowerCase()
@@ -2299,27 +2310,39 @@ export function matchQuantumMasteryCapabilities(
     const domainLower = (QUANTUM_MASTERY_DOMAIN_MAP[cap.domainId]?.label ?? '').toLowerCase();
 
     let score = 0;
+    // Strong evidence: the title or a curated keyword appears as a phrase in the question.
+    let strong = false;
 
-    if (trimmed.includes(titleLower)) {
+    if (containsWord(trimmed, titleLower)) {
       score += 45;
+      strong = true;
     }
 
     for (const kw of cap.keywords) {
       const kwLower = kw.toLowerCase();
-      if (trimmed.includes(kwLower)) {
+      if (containsWord(trimmed, kwLower)) {
         score += kwLower.includes(' ') ? 16 : 11;
+        strong = true;
       }
     }
 
+    // Weak evidence: single words shared with the description. Whole words only, so
+    // "value" no longer matches "Value-at-Risk" on its own and "once" doesn't match "concentrated".
+    const headlineHits = new Set<string>();
     for (const tok of tokens) {
-      if (titleLower.includes(tok)) score += 6;
-      else if (algoLower.includes(tok)) score += 5;
-      else if (summaryLower.includes(tok)) score += 3;
-      else if (formLower.includes(tok)) score += 2.5;
-      else if (domainLower.includes(tok)) score += 1.5;
+      if (containsWord(titleLower, tok)) {
+        score += 6;
+        headlineHits.add(tok);
+      } else if (containsWord(algoLower, tok)) {
+        score += 5;
+        headlineHits.add(tok);
+      } else if (containsWord(summaryLower, tok)) score += 3;
+      else if (containsWord(formLower, tok)) score += 2.5;
+      else if (containsWord(domainLower, tok)) score += 1.5;
     }
 
-    if (score >= 8) {
+    // Without a keyword or title hit, at least two distinct headline words must agree.
+    if (score >= 8 && (strong || headlineHits.size >= 2)) {
       scored.push({ capability: cap, score: Number(score.toFixed(1)) });
     }
   }

@@ -262,10 +262,10 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Open Weights Models',
     primaryStack: 'JAX · Flax · PyTorch · C++',
     verificationStandard: 'Safety eval harnesses, quantization parity checks & tokenizer determinism',
-    workbenchMapping: 'Compatible target for quantized INT4/DP4a WGSL matmul kernels alongside Gemini server API',
+    workbenchMapping: 'Compatible target for quantized INT4/DP4a WGSL matmul kernels; WorkBenchQ uses no cloud model',
     auditStatus: 'advisory',
     auditFinding:
-      'WorkBenchQ routes live inference via server-side Gemini SDK; local Gemma WebGPU weights would require GGUF/Safetensors loader.',
+      'WorkBenchQ runs no cloud model. The optional local chat model runs on the user\'s GPU through WebGPU (Workbench Local LLM); open-weight Gemma builds are a candidate for it.',
   },
   {
     repo: 'google-deepmind/acme',
