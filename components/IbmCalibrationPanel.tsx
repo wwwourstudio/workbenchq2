@@ -300,7 +300,7 @@ const RotaryCompensationDial: React.FC<RotaryDialProps> = ({
         onKeyDown={handleKeyDown}
         onWheel={handleWheel}
         onDoubleClick={() => onChange(defaultValue)}
-        className={`mt-1.5 select-none rounded-full p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-[#FF5516] ${
+        className={`mt-1.5 select-none rounded-full p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-accent ${
           dragging ? 'cursor-grabbing' : 'cursor-ns-resize'
         }`}
       >
@@ -500,7 +500,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
   const yTicks = [0, 0.5, 1].map((f) => yMin + f * (yMax - yMin));
   const metricUnit = metric === 'coherence' ? 'µs' : '%';
   const metricDecimals = metric === 'gate2q' ? 2 : metric === 'readout' ? 2 : 0;
-  const primaryColor = metric === 'coherence' ? '#22D3EE' : '#FF5516';
+  const primaryColor = metric === 'coherence' ? '#B8BDC5' : '#B68D76';
 
   const isModified =
     compensation.qubitBank !== DEFAULT_IBM_THERMAL_COMPENSATION.qubitBank ||
@@ -557,7 +557,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
                   onClick={() => setMetric(tab.id)}
                   className={`rounded px-2 py-1 font-mono text-[10px] whitespace-nowrap transition-colors ${
                     metric === tab.id
-                      ? 'bg-[#FF5516] text-white'
+                      ? 'bg-control text-white'
                       : 'text-[#9CA3AF] hover:text-white'
                   }`}
                 >
@@ -675,7 +675,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
             {metric === 'coherence' && t2Vals.length > 0 && (
               <polyline
                 fill="none"
-                stroke="#38BDF8"
+                stroke="#ABAFB7"
                 strokeOpacity="0.45"
                 strokeWidth="1.3"
                 strokeDasharray="2 3"
@@ -776,7 +776,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
                     onClick={() => onChangeCompensation({ qubitBank: bankKey })}
                     className={`rounded px-2 py-1 font-mono text-[10px] whitespace-nowrap transition-colors ${
                       compensation.qubitBank === bankKey
-                        ? 'bg-[#FF5516] text-white'
+                        ? 'bg-control text-white'
                         : 'text-[#8E8E98] hover:text-white'
                     }`}
                   >
@@ -790,7 +790,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
               <button
                 type="button"
                 onClick={onResetCompensation}
-                className="flex items-center gap-1 rounded border border-white/[0.1] bg-[#14141A] px-2 py-1 font-mono text-[10px] text-[#D4D4DC] hover:border-[#FF5516] hover:text-white"
+                className="flex items-center gap-1 rounded border border-white/[0.1] bg-[#14141A] px-2 py-1 font-mono text-[10px] text-[#D4D4DC] hover:border-accent hover:text-white"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset</span>
@@ -811,7 +811,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
             step={0.5}
             decimals={1}
             unit="mK"
-            accentColor="#22D3EE"
+            accentColor="#B8BDC5"
             onChange={(cryoTempMk) => onChangeCompensation({ cryoTempMk })}
           />
           <RotaryCompensationDial
@@ -824,7 +824,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
             step={4}
             decimals={0}
             unit="kHz"
-            accentColor="#FF5516"
+            accentColor="#B68D76"
             onChange={(zzNullingKhz) => onChangeCompensation({ zzNullingKhz })}
           />
           <RotaryCompensationDial
@@ -837,7 +837,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
             step={2}
             decimals={0}
             unit="%"
-            accentColor="#34D399"
+            accentColor="#9ABFAA"
             onChange={(echoDragGainPct) => onChangeCompensation({ echoDragGainPct })}
           />
         </div>

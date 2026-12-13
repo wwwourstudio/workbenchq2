@@ -605,7 +605,7 @@ export const WebGpuTelemetryGraph: React.FC<WebGpuTelemetryGraphProps> = ({
                   {title}
                 </h3>
                 {activeTick !== null && (
-                  <span className="font-mono text-[10.5px] tabular-nums text-[#FF8C5A]">
+                  <span className="font-mono text-[10.5px] tabular-nums text-emphasis">
                     t{activeTick}
                   </span>
                 )}
@@ -637,7 +637,7 @@ export const WebGpuTelemetryGraph: React.FC<WebGpuTelemetryGraphProps> = ({
                 onClick={() => setSmoothingMode(opt.id)}
                 className={`rounded px-2 py-0.5 font-mono text-[10.5px] transition-colors whitespace-nowrap shrink-0 ${
                   smoothingMode === opt.id
-                    ? 'bg-[#FF5516] font-semibold text-white'
+                    ? 'bg-control font-semibold text-white'
                     : 'text-[#8C919F] hover:text-white'
                 }`}
               >
@@ -658,7 +658,7 @@ export const WebGpuTelemetryGraph: React.FC<WebGpuTelemetryGraphProps> = ({
                   value={Math.round(smoothingStrength * 100)}
                   onChange={(e) => setSmoothingStrength(Number(e.target.value) / 100)}
                   aria-label="Frame smoothing strength"
-                  className="h-1 w-14 cursor-pointer accent-[#22D3EE]"
+                  className="h-1 w-14 cursor-pointer accent-[#B8BDC5]"
                 />
                 <span className="w-7 text-cyan-300">{Math.round(smoothingStrength * 100)}%</span>
               </label>
@@ -927,8 +927,8 @@ export const WebGpuTelemetryGraph: React.FC<WebGpuTelemetryGraphProps> = ({
                   y={padT}
                   width={Math.abs(brushRange.endRatio - brushRange.startRatio) * plotW}
                   height={plotH}
-                  fill="rgba(34, 211, 238, 0.14)"
-                  stroke="#22D3EE"
+                  fill="rgba(184, 189, 197, 0.14)"
+                  stroke="#B8BDC5"
                   strokeWidth="1"
                 />
               )}
@@ -1028,8 +1028,8 @@ export const WebGpuTelemetryGraph: React.FC<WebGpuTelemetryGraphProps> = ({
                   y={1}
                   width={Math.max(12, (effectiveZoomWin.end - effectiveZoomWin.start) * svgW)}
                   height={24}
-                  fill="rgba(34, 211, 238, 0.14)"
-                  stroke="#22D3EE"
+                  fill="rgba(184, 189, 197, 0.14)"
+                  stroke="#B8BDC5"
                   strokeWidth="1.2"
                 />
               </svg>

@@ -39,7 +39,25 @@ import {
   TileStatus,
 } from '../types/workbench';
 import { CameraPreset, ConstellationCanvas } from './ConstellationCanvas';
+import { LatticeExperimentPanel } from './LatticeExperimentPanel';
+import type { LatticeExperimentResult, LatticeLever } from '../engine/latticeExperiment';
 import { TelemetrySeriesConfig, WebGpuTelemetryGraph } from './WebGpuTelemetryGraph';
+import { SurpriseSpacetimePanel } from './universe/SurpriseSpacetimePanel';
+import { UniverseGymPanel } from './universe/UniverseGymPanel';
+import type { UniverseGymRun, UniverseSpec } from '../engine/universeGym';
+import type { FreeWillFrame, UniverseLink } from '../engine/surpriseSpacetime';
+
+export interface UniverseModelProps {
+  universe: UniverseSpec | null;
+  gymRuns: UniverseGymRun[];
+  universeLinks: UniverseLink[];
+  gymRunning: boolean;
+  gymProgress: number;
+  surpriseFrames: FreeWillFrame[];
+  surpriseHistory: number[];
+  onLoadUniverse: (seed: number | null) => void;
+  onRunGym: (opts: { count: number; ticks: number; baseSeed: number }) => void;
+}
 
 interface ViewportViewProps {
   tiles: TileFrame4D[];
@@ -73,15 +91,18 @@ interface ViewportViewProps {
   modality: ModalityKind;
   onChangeModality: (modality: ModalityKind) => void;
   onInjectAnomaly: () => void;
+  onRunExperiment?: (lever: LatticeLever, ticksPerArm: number) => Promise<LatticeExperimentResult>;
+  onApplyLever?: (lever: LatticeLever) => void;
   wgpuAdapterName: string | null;
   webgpuPrecompileStatus?: 'idle' | 'compiling' | 'ready' | 'cpu_fallback';
   webgpuPrecompileReport?: WebGpuPrecompileReport | null;
   onPrecompileWebGpu?: (forceRecompile?: boolean) => Promise<unknown> | void;
   onConnectWebGpuNodeToMesh?: () => Promise<unknown> | void;
   connectingWebGpuNode?: boolean;
+  universeModel?: UniverseModelProps;
 }
 
-type DockTab = 'envelope' | 'inspector' | 'physics';
+type DockTab = 'envelope' | 'inspector' | 'physics' | 'gym';
 type TelemetryMode = 'savings' | 'latency' | 'bandwidth';
 
 const FILTER_OPTIONS: Array<{ id: 'all' | TileStatus; label: string }> = [
@@ -133,12 +154,15 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
   modality,
   onChangeModality,
   onInjectAnomaly,
+  onRunExperiment,
+  onApplyLever,
   wgpuAdapterName,
   webgpuPrecompileStatus = 'idle',
   webgpuPrecompileReport = null,
   onPrecompileWebGpu,
   onConnectWebGpuNodeToMesh,
   connectingWebGpuNode = false,
+  universeModel,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | TileStatus>('all');
   const [slabSliceT, setSlabSliceT] = useState<number | null>(null);
@@ -205,15 +229,16 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
     [circuitDepth, gateCount, driftIntensity],
   );
 
-  const reggeSnapshot = useMemo(
+  const anchorTileIds = useMemo(
     () =>
-      computeReggeCurvature(
-        tiles,
-        latestReport?.anchoredTileIds ??
-          tiles.filter((t) => t.status === 'anchored' || t.anchorSourceQubit !== null).map((t) => t.tileId),
-        estimatedCycleNs,
-      ),
-    [tiles, latestReport?.anchoredTileIds, estimatedCycleNs],
+      latestReport?.anchoredTileIds ??
+      tiles.filter((t) => t.status === 'anchored' || t.anchorSourceQubit !== null).map((t) => t.tileId),
+    [tiles, latestReport?.anchoredTileIds],
+  );
+
+  const reggeSnapshot = useMemo(
+    () => computeReggeCurvature(tiles, anchorTileIds, estimatedCycleNs, envelope.epsQ15),
+    [tiles, anchorTileIds, estimatedCycleNs, envelope.epsQ15],
   );
 
   const erEprCheck = useMemo(
@@ -238,7 +263,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         {
           id: 'savings',
           label: 'QPU Savings',
-          color: '#10B981',
+          color: '#83A793',
           unit: '%',
           values: telemetryWindow.map((h) => h.savingsPct),
           areaFill: true,
@@ -247,7 +272,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         {
           id: 'divergent',
           label: 'Divergent Tiles',
-          color: '#FF5516',
+          color: '#B68D76',
           unit: '%',
           values: telemetryWindow.map((h) =>
             h.totalTiles > 0
@@ -264,7 +289,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         {
           id: 'total_ms',
           label: 'Active Dispatch',
-          color: '#22D3EE',
+          color: '#B8BDC5',
           unit: ' ms',
           values: telemetryWindow.map((h) => Number((h.executionUs / 1000).toFixed(3))),
           areaFill: true,
@@ -273,7 +298,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         {
           id: 'gpu_ms',
           label: 'GPU Pass',
-          color: '#FF5516',
+          color: '#B68D76',
           unit: ' ms',
           values: telemetryWindow.map((h) => Number((h.gpuLatencyUs / 1000).toFixed(3))),
           decimals: 2,
@@ -281,7 +306,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         {
           id: 'cpu_ms',
           label: 'CPU Parity',
-          color: '#A78BFA',
+          color: '#9DA1A9',
           unit: ' ms',
           values: telemetryWindow.map((h) => Number((h.cpuLatencyUs / 1000).toFixed(3))),
           dashed: true,
@@ -305,7 +330,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
       {
         id: 'compacted_kb',
         label: 'Compacted Readback',
-        color: '#34D399',
+        color: '#9ABFAA',
         unit: ' KB',
         values: telemetryWindow.map((h) => Number((h.readbackBytes / 1024).toFixed(2))),
         areaFill: true,
@@ -477,7 +502,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 onClick={onTogglePlay}
                 className={`inline-flex h-[30px] items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   isPlaying
-                    ? 'bg-[#FF5516] text-white hover:bg-[#FF6A33]'
+                    ? 'bg-control text-white hover:bg-accent'
                     : 'bg-white/[0.1] text-white hover:bg-white/[0.16]'
                 }`}
                 title="Play or pause 4D lattice ticks (Space)"
@@ -595,10 +620,10 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
             <button
               type="button"
               onClick={onInjectAnomaly}
-              className="inline-flex h-[32px] items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#111319] px-2.5 text-xs font-medium text-[#D6DAE6] whitespace-nowrap shrink-0 transition-colors hover:border-[#FF5516]/50 hover:text-[#FF9A70]"
+              className="inline-flex h-[32px] items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#111319] px-2.5 text-xs font-medium text-[#D6DAE6] whitespace-nowrap shrink-0 transition-colors hover:border-accent/50 hover:text-accent"
               title="Inject a Q15 phase-drift anomaly into the lattice"
             >
-              <Zap className="h-3.5 w-3.5 text-[#FF7A45]" />
+              <Zap className="h-3.5 w-3.5 text-emphasis" />
               <span>Spike</span>
             </button>
 
@@ -607,7 +632,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               onClick={() => setTheaterMode((v) => !v)}
               className={`inline-flex h-[32px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 theaterMode
-                  ? 'border-[#FF5516]/50 bg-[#FF5516]/15 text-[#FF9A70]'
+                  ? 'border-line-strong bg-tint text-emphasis'
                   : 'border-white/[0.09] bg-[#111319] text-[#D6DAE6] hover:border-white/25 hover:text-white'
               }`}
               title="Toggle full-width stage focus (T)"
@@ -665,7 +690,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 />
               </div>
               <span className="truncate font-mono text-[11px] tabular-nums text-[#858B9D]">
-                {readbackSavedPct > 0 ? `−${readbackSavedPct}% bus` : 'prefix compact'}
+                {readbackSavedPct > 0 ? `${readbackSavedPct}% less readback` : 'prefix compact'}
               </span>
             </div>
           </button>
@@ -677,7 +702,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               setStatusFilter((prev) => (prev === 'divergent' ? 'all' : 'divergent'))
             }
             className={`group px-4 py-3 text-left transition-colors hover:bg-white/[0.02] ${
-              statusFilter === 'divergent' ? 'bg-[#FF5516]/[0.06]' : ''
+              statusFilter === 'divergent' ? 'bg-tint' : ''
             }`}
             title="Filter stage to divergent tiles"
           >
@@ -687,7 +712,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
             <div className="mt-1 flex items-baseline gap-1 font-mono tabular-nums">
               <span
                 className={`text-[20px] leading-none font-semibold ${
-                  statusCounts.divergent > 0 ? 'text-[#FF8C5A]' : 'text-white'
+                  statusCounts.divergent > 0 ? 'text-emphasis' : 'text-white'
                 }`}
               >
                 {statusCounts.divergent}
@@ -697,7 +722,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
             <div className="mt-1.5 flex items-center gap-2">
               <div className="h-1 w-14 overflow-hidden rounded-full bg-white/[0.08]">
                 <div
-                  className="h-full bg-[#FF5516] transition-all duration-300"
+                  className="h-full bg-accent-muted transition-all duration-300"
                   style={{ width: `${divergentPct}%` }}
                 />
               </div>
@@ -712,21 +737,19 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
             type="button"
             onClick={() => setDockTab('physics')}
             className="group border-l border-white/[0.06] px-4 py-3 text-left transition-colors hover:bg-white/[0.02] lg:border-l-0"
-            title="Inspect Regge curvature and ER=EPR mesh integrity"
+            title="Open Surprise Spacetime: curvature is where the world model's predictions miss"
           >
             <div className="text-[11px] font-medium text-[#858B9D] group-hover:text-[#B4BAC8]">
-              Regge & ER=EPR
+              Surprise spacetime
             </div>
             <div className="mt-1 flex items-baseline gap-1 font-mono tabular-nums">
               <span className="text-[20px] leading-none font-semibold text-white">
-                {erEprCheck.integrityPct.toFixed(1)}
+                {(reggeSnapshot.flatnessPct ?? 0).toFixed(0)}
               </span>
-              <span className="text-[11px] text-[#7E8494]">%</span>
+              <span className="text-[11px] text-[#7E8494]">% flat</span>
             </div>
             <div className="mt-1.5 font-mono text-[11px] tabular-nums text-[#858B9D]">
-              R_p {reggeSnapshot.meanRicciScalar >= 0 ? '+' : ''}
-              {reggeSnapshot.meanRicciScalar.toFixed(3)} ·{' '}
-              {erEprCheck.integrityPct >= 95 ? 'Nominal' : 'Drift'}
+              curvature {reggeSnapshot.meanRicciScalar.toFixed(2)} · ER=EPR {erEprCheck.integrityPct.toFixed(0)}%
             </div>
           </button>
         </div>
@@ -869,7 +892,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 const isActive = statusFilter === opt.id;
                 const countTone =
                   opt.id === 'divergent' && count > 0
-                    ? 'text-[#FF8C5A]'
+                    ? 'text-emphasis'
                     : opt.id === 'resync' && count > 0
                       ? 'text-cyan-300'
                       : opt.id === 'anchored' && count > 0
@@ -925,7 +948,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       onClick={() => setSlabSliceT(tVal)}
                       className={`rounded px-1.5 py-0.5 transition-colors tabular-nums ${
                         effectiveSlabT === tVal
-                          ? 'bg-[#FF5516] text-white'
+                          ? 'bg-control text-white'
                           : 'text-[#8C919F] hover:text-white'
                       }`}
                     >
@@ -950,7 +973,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                     value={Math.round(slabExplode * 100)}
                     onChange={(e) => setSlabExplode(Number(e.target.value) / 100)}
                     aria-label="4D temporal slab vertical separation"
-                    className="h-1 w-14 cursor-pointer accent-[#22D3EE]"
+                    className="h-1 w-14 cursor-pointer accent-[#B8BDC5]"
                   />
                   <span className="w-7 text-right text-cyan-300">
                     {Math.round(slabExplode * 100)}%
@@ -967,7 +990,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   onChange={(e) => setTileSearchInput(e.target.value)}
                   placeholder="Jump #id"
                   aria-label="Jump to tile ID"
-                  className="h-[30px] w-[86px] rounded-md border border-white/[0.08] bg-[#0B0D12] pl-6 pr-2 font-mono text-[11px] text-white placeholder:text-[#6E7485] focus:border-[#FF5516]/60 focus:outline-none"
+                  className="h-[30px] w-[86px] rounded-md border border-white/[0.08] bg-[#0B0D12] pl-6 pr-2 font-mono text-[11px] text-white placeholder:text-[#6E7485] focus:border-accent/60 focus:outline-none"
                 />
               </form>
             </div>
@@ -1011,10 +1034,10 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   className="h-2 w-24 rounded-sm"
                   style={{
                     background:
-                      'linear-gradient(90deg, rgb(46,204,230) 0%, rgb(180,150,115) 55%, rgb(255,90,46) 100%)',
+                      'linear-gradient(90deg, rgb(179,183,191) 0%, rgb(187,146,123) 55%, rgb(184,143,120) 100%)',
                   }}
                 />
-                <span className="text-[#FF8C5A]">High Deficit</span>
+                <span className="text-emphasis">High Deficit</span>
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px] text-[#9AA0B0]">
@@ -1022,8 +1045,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   <span className="h-1.5 w-1.5 rounded-full bg-[#D4D4DC]" aria-hidden="true" />
                   Nominal
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-[#FF8C5A]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#FF5516]" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-emphasis">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent-muted" aria-hidden="true" />
                   Divergent
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-amber-300">
@@ -1052,7 +1075,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       onClick={() => issueCameraCommand(preset)}
                       className={`min-h-[30px] rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                         activeCameraPreset === preset
-                          ? 'bg-[#FF5516] font-medium text-white'
+                          ? 'bg-control font-medium text-white'
                           : 'text-[#9AA0B0] hover:bg-white/[0.06] hover:text-white'
                       }`}
                     >
@@ -1127,7 +1150,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 title="Toggle Theater Mode (T)"
                 className={`hidden lg:inline-flex min-h-[30px] items-center gap-1 rounded border px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                   theaterMode
-                    ? 'border-[#FF5516]/60 bg-[#FF5516] text-white'
+                    ? 'border-line-strong bg-control text-white'
                     : 'border-white/[0.08] bg-transparent text-[#9AA0B0] hover:border-white/20 hover:text-white'
                 }`}
               >
@@ -1153,7 +1176,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
           <div
             role="tablist"
             aria-label="Inspector tabs"
-            className="grid grid-cols-3 border-b border-white/[0.07] bg-[#13161E]"
+            className={`grid ${universeModel ? 'grid-cols-4' : 'grid-cols-3'} border-b border-white/[0.07] bg-[#13161E]`}
           >
             <button
               type="button"
@@ -1162,7 +1185,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               onClick={() => setDockTab('inspector')}
               className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-2 font-mono text-[11px] font-medium transition-colors whitespace-nowrap ${
                 dockTab === 'inspector'
-                  ? 'border-[#FF5516] bg-[#13151B] text-white'
+                  ? 'border-line-strong bg-[#13151B] text-white'
                   : 'border-transparent text-[#8C919F] hover:text-white'
               }`}
             >
@@ -1176,7 +1199,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               onClick={() => setDockTab('envelope')}
               className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-2 font-mono text-[11px] font-medium transition-colors whitespace-nowrap ${
                 dockTab === 'envelope'
-                  ? 'border-[#FF5516] bg-[#13151B] text-white'
+                  ? 'border-line-strong bg-[#13151B] text-white'
                   : 'border-transparent text-[#8C919F] hover:text-white'
               }`}
             >
@@ -1190,13 +1213,29 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               onClick={() => setDockTab('physics')}
               className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-2 font-mono text-[11px] font-medium transition-colors whitespace-nowrap ${
                 dockTab === 'physics'
-                  ? 'border-[#FF5516] bg-[#13151B] text-white'
+                  ? 'border-line-strong bg-[#13151B] text-white'
                   : 'border-transparent text-[#8C919F] hover:text-white'
               }`}
             >
               <Activity className="h-3.5 w-3.5" />
-              Physics
+              Spacetime
             </button>
+            {universeModel && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={dockTab === 'gym'}
+                onClick={() => setDockTab('gym')}
+                className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-2 font-mono text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  dockTab === 'gym'
+                    ? 'border-line-strong bg-[#13151B] text-white'
+                    : 'border-transparent text-[#8C919F] hover:text-white'
+                }`}
+              >
+                <Orbit className="h-3.5 w-3.5" />
+                Gym
+              </button>
+            )}
           </div>
 
           {/* Tab Panel Content */}
@@ -1215,7 +1254,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         <span
                           className={`text-[11px] font-normal capitalize ${
                             selectedTile.status === 'divergent'
-                              ? 'text-[#FF8C5A]'
+                              ? 'text-emphasis'
                               : selectedTile.status === 'anchored'
                               ? 'text-emerald-400'
                               : selectedTile.status === 'resync'
@@ -1234,7 +1273,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                     <button
                       type="button"
                       onClick={selectWorstTile}
-                      className="min-h-[30px] rounded-md border border-white/[0.1] bg-[#0B0D12] px-2 py-1 font-mono text-[10.5px] text-[#C8CCD8] hover:border-[#FF5516]/50 hover:text-white whitespace-nowrap shrink-0"
+                      className="min-h-[30px] rounded-md border border-white/[0.1] bg-[#0B0D12] px-2 py-1 font-mono text-[10.5px] text-[#C8CCD8] hover:border-accent/50 hover:text-white whitespace-nowrap shrink-0"
                     >
                       Worst
                     </button>
@@ -1257,7 +1296,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         <span
                           className={
                             boundRatioPct >= 100
-                              ? 'font-semibold text-[#FF8C5A]'
+                              ? 'font-semibold text-emphasis'
                               : boundRatioPct >= 75
                               ? 'text-amber-300'
                               : 'text-emerald-400'
@@ -1270,7 +1309,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         <div
                           className={`h-full transition-all duration-150 ${
                             boundRatioPct >= 100
-                              ? 'bg-[#FF5516]'
+                              ? 'bg-accent-muted'
                               : boundRatioPct >= 75
                               ? 'bg-amber-400'
                               : 'bg-emerald-400'
@@ -1304,7 +1343,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         <dt className="text-[10px] text-[#7E8494]">|Residual| Q15</dt>
                         <dd
                           className={
-                            selectedResidual > envelope.epsQ15 ? 'font-semibold text-[#FF8C5A]' : 'text-white'
+                            selectedResidual > envelope.epsQ15 ? 'font-semibold text-emphasis' : 'text-white'
                           }
                         >
                           {selectedResidual} Q15
@@ -1332,7 +1371,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#7E8494]">
-                      <Flame className="h-3 w-3 text-[#FF5516]" />
+                      <Flame className="h-3 w-3 text-emphasis" />
                       Top Divergent Watchlist
                     </span>
                     <span className="font-mono text-[10px] text-[#6E7485]">Click to focus</span>
@@ -1348,7 +1387,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                           onClick={() => handleSelectAndFocus(tile.tileId, true)}
                           className={`flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left font-mono text-[11px] tabular-nums transition-colors ${
                             isSel
-                              ? 'bg-[#FF5516]/15 text-white'
+                              ? 'bg-tint text-white'
                               : 'text-[#C8CCD8] hover:bg-white/[0.04] hover:text-white'
                           }`}
                         >
@@ -1357,7 +1396,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                             <span
                               className={`text-[10px] font-medium uppercase ${
                                 tile.status === 'divergent'
-                                  ? 'text-[#FF8C5A]'
+                                  ? 'text-emphasis'
                                   : tile.status === 'resync'
                                   ? 'text-amber-300'
                                   : tile.status === 'rolled_back'
@@ -1380,7 +1419,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                           <div className="flex items-center gap-2 shrink-0">
                             <span
                               className={
-                                residual > envelope.epsQ15 ? 'text-[#FF8C5A]' : 'text-[#9AA0B0]'
+                                residual > envelope.epsQ15 ? 'text-emphasis' : 'text-[#9AA0B0]'
                               }
                             >
                               {residual} Q15
@@ -1410,7 +1449,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         onClick={() => onChangeModality(m.id)}
                         className={`min-h-[34px] rounded-md border px-2 font-mono text-[11px] transition-colors whitespace-nowrap ${
                           modality === m.id
-                            ? 'border-[#FF5516] bg-[#FF5516] font-semibold text-white'
+                            ? 'border-line-strong bg-control font-semibold text-white'
                             : 'border-white/[0.08] bg-[#0B0D12] text-[#C8CCD8] hover:border-white/20 hover:text-white'
                         }`}
                       >
@@ -1434,7 +1473,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                     <button
                       type="button"
                       onClick={onInjectAnomaly}
-                      className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md border border-[#FF5516]/40 bg-[#FF5516]/12 px-2 font-mono text-[11px] font-medium text-[#FF8C5A] transition-colors hover:bg-[#FF5516]/20 hover:text-white whitespace-nowrap"
+                      className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md border border-line-strong bg-tint px-2 font-mono text-[11px] font-medium text-emphasis transition-colors hover:bg-accent/20 hover:text-white whitespace-nowrap"
                     >
                       <Zap className="h-3.5 w-3.5" />
                       Spike Anomaly
@@ -1461,7 +1500,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         onClick={() => onApplyPreset(preset.id)}
                         className={`min-h-[34px] rounded-md border px-2 font-mono text-[11px] whitespace-nowrap transition-colors ${
                           activePresetKey === preset.id
-                            ? 'border-[#FF5516] bg-[#FF5516] font-semibold text-white'
+                            ? 'border-line-strong bg-control font-semibold text-white'
                             : 'border-white/[0.08] bg-[#0B0D12] text-[#C8CCD8] hover:border-white/20 hover:text-white'
                         }`}
                       >
@@ -1486,7 +1525,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       value={envelope.epsQ15}
                       onChange={(e) => onUpdateEnvelope({ epsQ15: Number(e.target.value) })}
                       aria-label="Deviation bound eps_q15"
-                      className="w-full cursor-pointer accent-[#FF5516]"
+                      className="w-full cursor-pointer accent-accent-muted"
                     />
                   </div>
 
@@ -1503,7 +1542,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       value={envelope.maxDeltaQ15}
                       onChange={(e) => onUpdateEnvelope({ maxDeltaQ15: Number(e.target.value) })}
                       aria-label="Step velocity max_delta_q15"
-                      className="w-full cursor-pointer accent-[#FF5516]"
+                      className="w-full cursor-pointer accent-accent-muted"
                     />
                   </div>
 
@@ -1520,7 +1559,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       value={envelope.maxResyncTicks}
                       onChange={(e) => onUpdateEnvelope({ maxResyncTicks: Number(e.target.value) })}
                       aria-label="Resync horizon max_resync_ticks"
-                      className="w-full cursor-pointer accent-[#FF5516]"
+                      className="w-full cursor-pointer accent-accent-muted"
                     />
                   </div>
 
@@ -1543,7 +1582,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       value={Math.round(driftIntensity * 100)}
                       onChange={(e) => onChangeDriftIntensity(Number(e.target.value) / 100)}
                       aria-label="Hardware drift intensity"
-                      className="w-full cursor-pointer accent-[#22D3EE]"
+                      className="w-full cursor-pointer accent-[#B8BDC5]"
                     />
                   </div>
                 </div>
@@ -1564,7 +1603,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         onClick={() => onChangeTileCount(cnt)}
                         className={`min-h-[34px] rounded-md border font-mono text-[11px] tabular-nums transition-colors ${
                           tileCount === cnt
-                            ? 'border-[#FF5516] bg-[#FF5516] font-semibold text-white'
+                            ? 'border-line-strong bg-control font-semibold text-white'
                             : 'border-white/[0.08] bg-[#0B0D12] text-[#9AA0B0] hover:border-white/20 hover:text-white'
                         }`}
                       >
@@ -1587,7 +1626,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         onClick={() => onChangeRegime(r)}
                         className={`min-h-[34px] rounded-md border font-mono text-[11px] capitalize transition-colors ${
                           regime === r
-                            ? 'border-[#FF5516] bg-[#FF5516] font-semibold text-white'
+                            ? 'border-line-strong bg-control font-semibold text-white'
                             : 'border-white/[0.08] bg-[#0B0D12] text-[#9AA0B0] hover:border-white/20 hover:text-white'
                         }`}
                       >
@@ -1600,110 +1639,33 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
             )}
 
             {dockTab === 'physics' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="font-mono text-[10px] uppercase tracking-wider text-[#7E8494]">
-                      Discrete Quantum Geometry
-                    </div>
-                    <div className="mt-0.5 font-display text-sm font-semibold text-white">
-                      Regge Gravity & ER=EPR Monitor
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setRicciOverlay((v) => !v)}
-                    className={`min-h-[30px] rounded-md border px-2.5 font-mono text-[10.5px] transition-colors whitespace-nowrap shrink-0 ${
-                      ricciOverlay
-                        ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                        : 'border-white/[0.1] bg-[#0B0D12] text-[#C8CCD8] hover:text-white'
-                    }`}
-                  >
-                    {ricciOverlay ? 'Heatmap ON' : 'Show Heatmap'}
-                  </button>
-                </div>
+              <SurpriseSpacetimePanel
+                tiles={tiles}
+                anchorTileIds={anchorTileIds}
+                envelope={envelope}
+                regge={reggeSnapshot}
+                erEprCheck={erEprCheck}
+                estimatedCycleNs={estimatedCycleNs}
+                surpriseFrames={universeModel?.surpriseFrames ?? []}
+                surpriseHistory={universeModel?.surpriseHistory ?? []}
+                overlayOn={ricciOverlay}
+                onToggleOverlay={() => setRicciOverlay((v) => !v)}
+                onSelectTile={(id) => {
+                  onSelectTile(id);
+                }}
+              />
+            )}
 
-                <dl className="divide-y divide-white/[0.06] border-y border-white/[0.06] font-mono text-[11.5px] tabular-nums">
-                  <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-[#8C919F]">Regge Action S_R</dt>
-                    <dd className="font-semibold text-white">
-                      {reggeSnapshot.totalAction.toFixed(3)}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-[#8C919F]">Mean Ricci Scalar R_p</dt>
-                    <dd
-                      className={
-                        Math.abs(reggeSnapshot.meanRicciScalar) > 0.35
-                          ? 'font-semibold text-amber-300'
-                          : 'text-white'
-                      }
-                    >
-                      {reggeSnapshot.meanRicciScalar >= 0 ? '+' : ''}
-                      {reggeSnapshot.meanRicciScalar.toFixed(3)}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-[#8C919F]">Max Curved Strut</dt>
-                    <dd className="text-white">
-                      {reggeSnapshot.maxCurvatureCurvedLink.toFixed(3)}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-[#8C919F]">ER=EPR Integrity (64 pairs)</dt>
-                    <dd
-                      className={`font-semibold ${
-                        erEprCheck.integrityPct >= 95 ? 'text-emerald-400' : 'text-amber-300'
-                      }`}
-                    >
-                      {erEprCheck.integrityPct.toFixed(1)}% (
-                      {erEprCheck.sampledPairs - erEprCheck.failedPairs}/{erEprCheck.sampledPairs})
-                    </dd>
-                  </div>
-                </dl>
-
-                {/* Zeno Step Horizon Meter */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                    <span className="text-[#9AA0B0]">Quantum Zeno Cycle Horizon</span>
-                    <span
-                      className={
-                        reggeSnapshot.zenoAdmissible ? 'text-emerald-300' : 'text-rose-400'
-                      }
-                    >
-                      {estimatedCycleNs} / {reggeSnapshot.zenoHorizonBoundNs * 2} ns
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
-                    <div
-                      className={`h-full transition-all ${
-                        reggeSnapshot.zenoAdmissible ? 'bg-cyan-400' : 'bg-rose-500'
-                      }`}
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(
-                            (estimatedCycleNs / Math.max(1, reggeSnapshot.zenoHorizonBoundNs * 2)) *
-                              100,
-                          ),
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                  <div className="font-mono text-[10.5px] text-[#7E8494]">
-                    {reggeSnapshot.zenoAdmissible
-                      ? 'Admissible: QEC feedback cycle stays strictly inside the 2·t₀ Zeno coherence ceiling.'
-                      : 'Warning: Cycle latency approaches Zeno ceiling — tighten drift or circuit depth.'}
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-white/[0.06] bg-[#0D0F14] p-3 font-mono text-[10.5px] leading-relaxed text-[#8C919F]">
-                  <span className="text-white">Wormhole Struts:</span>{' '}
-                  {crosstalkActive
-                    ? 'Elevated ZZ crosstalk active — orange ER=EPR edges show stressed syndrome transport paths.'
-                    : 'Nominal lattice topology — toggle Crosstalk or Spike Anomaly in the top bar to stress curvature.'}
-                </div>
-              </div>
+            {dockTab === 'gym' && universeModel && (
+              <UniverseGymPanel
+                universe={universeModel.universe}
+                runs={universeModel.gymRuns}
+                links={universeModel.universeLinks}
+                running={universeModel.gymRunning}
+                progress={universeModel.gymProgress}
+                onLoadUniverse={universeModel.onLoadUniverse}
+                onRunGym={universeModel.onRunGym}
+              />
             )}
           </div>
         </aside>
@@ -1743,7 +1705,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   onClick={() => setTelemetryMode('savings')}
                   className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                     telemetryMode === 'savings'
-                      ? 'bg-[#FF5516] font-semibold text-white'
+                      ? 'bg-control font-semibold text-white'
                       : 'text-[#8C919F] hover:text-white'
                   }`}
                 >
@@ -1754,7 +1716,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   onClick={() => setTelemetryMode('latency')}
                   className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                     telemetryMode === 'latency'
-                      ? 'bg-[#FF5516] font-semibold text-white'
+                      ? 'bg-control font-semibold text-white'
                       : 'text-[#8C919F] hover:text-white'
                   }`}
                 >
@@ -1765,7 +1727,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   onClick={() => setTelemetryMode('bandwidth')}
                   className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                     telemetryMode === 'bandwidth'
-                      ? 'bg-[#FF5516] font-semibold text-white'
+                      ? 'bg-control font-semibold text-white'
                       : 'text-[#8C919F] hover:text-white'
                   }`}
                 >
@@ -1785,7 +1747,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
             <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="flex items-center gap-1.5 font-display text-sm font-semibold text-white">
-                  <Sparkles className="h-3.5 w-3.5 text-[#FF5516]" />
+                  <Sparkles className="h-3.5 w-3.5 text-emphasis" />
                   Speculative Syndrome Futures
                 </h3>
                 <p className="mt-0.5 font-mono text-[10.5px] text-[#8C919F]">
@@ -1887,6 +1849,10 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
           </div>
         </section>
       </div>
+
+      {onRunExperiment && onApplyLever && (
+        <LatticeExperimentPanel onRunExperiment={onRunExperiment} onApplyLever={onApplyLever} />
+      )}
 
       {/* Subtle Desktop Keyboard Shortcuts Footer */}
       <div className="hidden items-center justify-between border-t border-white/[0.05] pt-2 font-mono text-[10px] text-[#6E7485] lg:flex">

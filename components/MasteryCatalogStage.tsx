@@ -98,7 +98,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 shrink-0 text-[#FF5516]" />
+              <Sparkles className="h-4 w-4 shrink-0 text-emphasis" />
               <h1 className="font-display text-lg font-semibold tracking-tight text-white sm:text-xl">
                 Quantum Mastery Atlas
               </h1>
@@ -138,7 +138,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
                 }}
                 className={`rounded-md px-2.5 py-1.5 font-medium whitespace-nowrap transition-colors ${
                   eraFilter === item.id
-                    ? 'bg-[#FF5516] text-white'
+                    ? 'bg-control text-white'
                     : 'text-[#9BA1B0] hover:text-white'
                 }`}
               >
@@ -158,7 +158,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search all 100 capabilities — VQE, nitrogenase, amyloid-beta, cuprate, anyons, Max-Cut, QAE, Shor, ZNE, QCD…"
               aria-label="Search 100 quantum capabilities"
-              className="w-full rounded-lg border border-white/[0.09] bg-[#0D0F14] py-2 pl-9 pr-8 text-xs text-white placeholder-[#767B8A] focus:border-[#FF5516]/60 focus:outline-none"
+              className="w-full rounded-lg border border-white/[0.09] bg-[#0D0F14] py-2 pl-9 pr-8 text-xs text-white placeholder-[#767B8A] focus:border-accent/60 focus:outline-none"
             />
             {searchQuery && (
               <button
@@ -179,7 +179,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
               onClick={() => setDomainFilter('all')}
               className={`rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                 domainFilter === 'all'
-                  ? 'border-[#FF5516]/60 bg-[#FF5516]/15 text-white'
+                  ? 'border-line-strong bg-tint text-white'
                   : 'border-white/[0.08] bg-[#0D0F14] text-[#9BA1B0] hover:border-white/[0.16] hover:text-white'
               }`}
             >
@@ -195,7 +195,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
                   onClick={() => setDomainFilter(active ? 'all' : domain.id)}
                   className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                     active
-                      ? 'border-[#FF5516]/60 bg-[#FF5516]/15 text-white'
+                      ? 'border-line-strong bg-tint text-white'
                       : 'border-white/[0.08] bg-[#0D0F14] text-[#9BA1B0] hover:border-white/[0.16] hover:text-white'
                   }`}
                 >
@@ -238,7 +238,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
                   setEraFilter('all');
                   setDomainFilter('all');
                 }}
-                className="mt-3 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs font-medium text-white hover:border-[#FF5516]/60"
+                className="mt-3 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-1.5 text-xs font-medium text-white hover:border-accent/60"
               >
                 Reset filters
               </button>
@@ -262,7 +262,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
                     <div className="flex items-start gap-2.5">
                       <span
                         className={`mt-0.5 font-mono text-[11px] font-semibold tabular-nums ${
-                          isSelected ? 'text-[#FF8C5A]' : 'text-[#6F7585]'
+                          isSelected ? 'text-emphasis' : 'text-[#6F7585]'
                         }`}
                       >
                         {String(cap.number).padStart(2, '0')}
@@ -301,7 +301,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3.5">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#9BA1B0]">
-                <span className="text-[#FF8C5A] font-semibold tabular-nums">
+                <span className="text-emphasis font-semibold tabular-nums">
                   CAPABILITY #{String(activeCap.number).padStart(2, '0')}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -326,7 +326,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
             <button
               type="button"
               onClick={() => onLaunchCapability(activeCap, 'research')}
-              className="flex h-9 items-center gap-1.5 rounded-lg bg-[#FF5516] px-3.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#FF6A33]"
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-control px-3.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-accent"
             >
               <Compass className="h-3.5 w-3.5" />
               <span>Run Deep Research</span>
@@ -334,9 +334,9 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
             <button
               type="button"
               onClick={() => onLaunchCapability(activeCap, 'solver')}
-              className="flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#1C202B] px-3.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:border-[#FF5516]/60 hover:bg-[#222736]"
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#1C202B] px-3.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:border-accent/60 hover:bg-[#222736]"
             >
-              <Cpu className="h-3.5 w-3.5 text-[#FF8C5A]" />
+              <Cpu className="h-3.5 w-3.5 text-emphasis" />
               <span>Open in Quantum Solver</span>
             </button>
             <button

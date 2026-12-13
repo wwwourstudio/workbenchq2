@@ -703,7 +703,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Compass className="h-4 w-4 shrink-0 text-[#FF5516]" />
+            <Compass className="h-4 w-4 shrink-0 text-emphasis" />
             <h1 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">
               Deep Research
             </h1>
@@ -720,11 +720,11 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
               onClick={() => setLibraryOpen((v) => !v)}
               className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
                 libraryOpen
-                  ? 'border-[#FF5516]/50 bg-[#FF5516]/12 text-white'
+                  ? 'border-line-strong bg-tint text-white'
                   : 'border-white/[0.1] bg-[#14161D] text-[#C8CDD9] hover:border-white/25 hover:text-white'
               }`}
             >
-              <FolderOpen className="h-3.5 w-3.5 text-[#FF5516]" />
+              <FolderOpen className="h-3.5 w-3.5 text-emphasis" />
               <span>Library ({safeSavedReports.length})</span>
             </button>
           )}
@@ -734,7 +734,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
             onClick={() => setSettingsOpen((v) => !v)}
             className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
               settingsOpen
-                ? 'border-[#FF5516]/50 bg-[#FF5516]/12 text-white'
+                ? 'border-line-strong bg-tint text-white'
                 : 'border-white/[0.1] bg-[#14161D] text-[#C8CDD9] hover:border-white/25 hover:text-white'
             }`}
           >
@@ -748,7 +748,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
               onClick={handleResetSession}
               className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/[0.1] bg-[#14161D] px-3 text-xs font-medium text-[#C8CDD9] hover:border-white/25 hover:text-white"
             >
-              <Plus className="h-3.5 w-3.5 text-[#FF5516]" />
+              <Plus className="h-3.5 w-3.5 text-emphasis" />
               <span>New</span>
             </button>
           )}
@@ -768,7 +768,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                   onClick={() => setAgentModel('deep-research-preview-04-2026')}
                   className={`min-h-[34px] rounded-md px-2.5 font-medium transition-colors ${
                     agentModel === 'deep-research-preview-04-2026'
-                      ? 'bg-[#FF5516] text-white'
+                      ? 'bg-control text-white'
                       : 'text-[#8E94A6] hover:text-white'
                   }`}
                 >
@@ -780,7 +780,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                   onClick={() => setAgentModel('deep-research-max-preview-04-2026')}
                   className={`min-h-[34px] rounded-md px-2.5 font-medium transition-colors ${
                     agentModel === 'deep-research-max-preview-04-2026'
-                      ? 'bg-[#FF5516] text-white'
+                      ? 'bg-control text-white'
                       : 'text-[#8E94A6] hover:text-white'
                   }`}
                 >
@@ -797,7 +797,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                 onClick={() => setCollaborativePlanning((c) => !c)}
                 className={`flex min-h-[42px] w-full items-center justify-between rounded-lg border px-3 text-xs font-medium transition-colors ${
                   collaborativePlanning
-                    ? 'border-[#FF5516]/45 bg-[#FF5516]/10 text-white'
+                    ? 'border-line-strong bg-tint text-white'
                     : 'border-white/[0.08] bg-[#0B0D12] text-[#9EA4B5] hover:text-white'
                 }`}
               >
@@ -849,7 +849,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                 value={templateId}
                 disabled={isRunning}
                 onChange={(e) => setTemplateId(e.target.value)}
-                className="min-h-[34px] w-full rounded-md border border-white/[0.1] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                className="min-h-[34px] w-full rounded-md border border-white/[0.1] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white focus:border-accent focus:outline-none"
               >
                 {REPORT_TEMPLATES.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -885,7 +885,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                   }}
                   className="min-w-0 flex-1 text-left"
                 >
-                  <div className="truncate text-[13px] font-medium text-white hover:text-[#FF8C5A]">
+                  <div className="truncate text-[13px] font-medium text-white hover:text-accent">
                     {rep?.title || 'Untitled Research Report'}
                   </div>
                   <div className="mt-0.5 font-mono text-[10.5px] text-[#7D8394] tabular-nums">
@@ -954,7 +954,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
               type="button"
               disabled={!question.trim() || isRunning}
               onClick={() => void handleLaunchResearch()}
-              className="flex min-h-[36px] items-center gap-2 rounded-lg bg-[#FF5516] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#FF6A33] disabled:bg-white/[0.08] disabled:text-[#6B6B76]"
+              className="flex min-h-[36px] items-center gap-2 rounded-lg bg-control px-4 text-xs font-semibold text-white transition-colors hover:bg-accent disabled:bg-white/[0.08] disabled:text-[#6B6B76]"
             >
               {isRunning ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -987,7 +987,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                 className="rounded-xl border border-white/[0.08] bg-[#14161D]/85 px-3.5 py-3 text-left transition-colors hover:border-white/[0.2] hover:bg-[#191C25]"
               >
                 <div className="flex items-center gap-2 text-[12.5px] font-medium text-white">
-                  <Search className="h-3.5 w-3.5 shrink-0 text-[#FF5516]" />
+                  <Search className="h-3.5 w-3.5 shrink-0 text-emphasis" />
                   <span className="truncate">{preset.title}</span>
                 </div>
                 <p className="mt-1 line-clamp-1 text-[11.5px] text-[#8B91A3]">{preset.subtitle}</p>
@@ -1037,7 +1037,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                       ? 'bg-rose-400'
                       : phase === 'awaiting_plan_approval'
                       ? 'bg-amber-400'
-                      : 'wb-green-dot-pulse bg-[#FF5516]'
+                      : 'wb-green-dot-pulse bg-accent-muted'
                   }`}
                 />
                 <span className="text-[12.5px] font-medium text-white">
@@ -1072,7 +1072,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                           st.state === 'done'
                             ? 'text-emerald-300'
                             : st.state === 'active'
-                            ? 'text-[#FF8C5A]'
+                            ? 'text-emphasis'
                             : 'text-[#686E80]'
                         }
                       >
@@ -1110,7 +1110,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                         onClick={() => setTraceTab(tab.id)}
                         className={`inline-flex items-center gap-1.5 pb-1 font-medium transition-colors ${
                           traceTab === tab.id
-                            ? 'text-white underline decoration-[#FF5516] decoration-2 underline-offset-8'
+                            ? 'text-white underline decoration-accent-muted decoration-2 underline-offset-8'
                             : 'text-[#8B91A3] hover:text-white'
                         }`}
                       >
@@ -1212,7 +1212,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                             href={safeHref}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="flex items-start justify-between gap-2 py-2 text-xs hover:text-[#FF8C5A]"
+                            className="flex items-start justify-between gap-2 py-2 text-xs hover:text-accent"
                           >
                             <div className="min-w-0">
                               <div className="font-medium text-white line-clamp-1">
@@ -1255,7 +1255,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleContinuePlan(true)}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#FF5516] px-4 text-xs font-semibold text-white hover:bg-[#FF6A33]"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-control px-4 text-xs font-semibold text-white hover:bg-accent"
                 >
                   <Play className="h-3.5 w-3.5" />
                   <span>Approve &amp; Compile Report</span>
@@ -1273,7 +1273,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                     }
                   }}
                   placeholder="Optional: adjust scope or add sub-questions…"
-                  className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0B0D12] px-3 py-2 text-xs text-white placeholder-[#6B7182] focus:border-[#FF5516] focus:outline-none"
+                  className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0B0D12] px-3 py-2 text-xs text-white placeholder-[#6B7182] focus:border-accent focus:outline-none"
                 />
                 <button
                   type="button"
@@ -1294,7 +1294,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                 {phase === 'completed' ? (
                   <CheckCircle2 className="h-4 w-4 text-emerald-400" />
                 ) : (
-                  <FileText className="h-4 w-4 text-[#FF5516]" />
+                  <FileText className="h-4 w-4 text-emphasis" />
                 )}
                 <h2 className="font-display text-base font-semibold text-white">
                   {phase === 'awaiting_plan_approval'
@@ -1314,7 +1314,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                           `Solve and auto-configure the quantum computer mesh based on this Deep Research report:\n\nQuestion: ${question}\n\nSummary Excerpt:\n${excerpt}`,
                         );
                       }}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#FF5516] px-3 text-xs font-medium text-white hover:bg-[#FF6A33]"
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-control px-3 text-xs font-medium text-white hover:bg-accent"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
                       <span>Continue in Chat</span>
@@ -1364,7 +1364,7 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
               </article>
             ) : (
               <div className="flex flex-col items-center justify-center py-14 text-center">
-                <Loader2 className="h-5 w-5 animate-spin text-[#FF5516]" />
+                <Loader2 className="h-5 w-5 animate-spin text-emphasis" />
                 <div className="mt-3 text-sm font-medium text-white">
                   {phase === 'polling_plan'
                     ? 'Drafting research plan…'
@@ -1448,13 +1448,13 @@ export const ResearchAssistantView: React.FC<ResearchAssistantViewProps> = ({
                     }
                   }}
                   placeholder={`Ask a follow-up (${TOKEN_FEE_SCHEDULE.research_followup.unitLabel})…`}
-                  className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0B0D12] px-3.5 text-xs text-white placeholder-[#6D7384] focus:border-[#FF5516] focus:outline-none"
+                  className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0B0D12] px-3.5 text-xs text-white placeholder-[#6D7384] focus:border-accent focus:outline-none"
                 />
                 <button
                   type="button"
                   disabled={!followupInput.trim() || followupBusy}
                   onClick={() => void handleAskFollowup()}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#FF5516] text-white hover:bg-[#FF6A33] disabled:bg-white/[0.08] disabled:text-[#6B6B76]"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-control text-white hover:bg-accent disabled:bg-white/[0.08] disabled:text-[#6B6B76]"
                   aria-label="Send follow-up question"
                 >
                   {followupBusy ? (

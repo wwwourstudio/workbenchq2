@@ -38,11 +38,11 @@ const _pointer = new THREE.Vector2();
 const _raycaster = new THREE.Raycaster();
 
 function patchColorHex(patch: SuperQpuPatch): string {
-  if (patch.thresholdBreached) return '#EF4444';
-  if (patch.violatedCount > 0 || patch.recoveringTicks > 0) return '#F59E0B';
-  if (patch.status === 'offline' || patch.status === 'degraded') return '#64748B';
-  if (patch.logicalParity === 1) return '#FF5516';
-  return '#10B981';
+  if (patch.thresholdBreached) return '#AA816B';
+  if (patch.violatedCount > 0 || patch.recoveringTicks > 0) return '#D4A992';
+  if (patch.status === 'offline' || patch.status === 'degraded') return '#6F737A';
+  if (patch.logicalParity === 1) return '#B68D76';
+  return '#83A793';
 }
 
 export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> = ({
@@ -609,7 +609,7 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
           cls: 'text-amber-300',
         }
       : superState.logicalWaveTicksRemaining > 0
-        ? { glyph: '◆', label: 'Logical X_L Inversion Wave', cls: 'text-[#FF5516]' }
+        ? { glyph: '◆', label: 'Logical X_L Inversion Wave', cls: 'text-emphasis' }
         : superState.syncedNodeCount > 0
           ? { glyph: '●', label: 'Unified Neural Lockstep', cls: 'text-emerald-400' }
           : { glyph: '○', label: 'Awaiting Online QPUs', cls: 'text-[#8C919F]' };
@@ -701,7 +701,7 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
         {superState.patches.length === 0 && !webglUnsupported && !webglLost && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#12141A]/80 p-6 text-center backdrop-blur-xs">
             <div className="max-w-md rounded-xl border border-white/10 bg-[#181A21]/95 p-6">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[#FF5516]/35 bg-[#FF5516]/15 text-[#FF5516]">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-line-strong bg-tint text-emphasis">
                 <Network className="h-5 w-5" />
               </div>
               <h3 className="text-sm font-semibold text-white">No Online QPUs Bridged Yet</h3>
@@ -712,7 +712,7 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
                 <button
                   type="button"
                   onClick={onSyncAllOnline}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF5516] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#e5490e]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-control px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent"
                 >
                   <Zap className="h-3.5 w-3.5" />
                   Sync All QPUs Online
@@ -734,7 +734,7 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-t border-white/[0.07] bg-[#151820] px-3 py-2 sm:py-1.5 text-[10.5px] font-mono text-[#C8CCD6]">
         <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1">
           <span className="text-emerald-400">● |0⟩_L Synced</span>
-          <span className="text-[#FF875A]">● |1⟩_L Flipped</span>
+          <span className="text-emphasis">● |1⟩_L Flipped</span>
           <span className="text-cyan-300">● JEPA Hub &amp; Cuts</span>
           <span className="text-amber-300">▲ Syndrome</span>
           <span className="text-rose-400">✖ Breach</span>

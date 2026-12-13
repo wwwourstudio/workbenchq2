@@ -63,7 +63,7 @@ export const AgentsProofStudio: React.FC<AgentsProofStudioProps> = ({
                   aria-current={isActive ? 'step' : undefined}
                   className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                     isActive
-                      ? 'border-[#FF5516]/60 bg-[#FF5516] text-white'
+                      ? 'border-line-strong bg-control text-white'
                       : 'border-transparent bg-transparent text-[#9BA1B0] hover:border-white/[0.08] hover:bg-white/[0.04] hover:text-white'
                   }`}
                 >
@@ -108,7 +108,7 @@ export const AgentsProofStudio: React.FC<AgentsProofStudioProps> = ({
               type="button"
               disabled={stressRunning}
               onClick={onQuickRunStress}
-              className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-[#FF5516]/45 bg-[#FF5516]/12 px-2.5 font-sans text-xs font-medium text-[#FF9A70] whitespace-nowrap transition-colors hover:bg-[#FF5516] hover:text-white disabled:opacity-60"
+              className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-tint px-2.5 font-sans text-xs font-medium text-emphasis whitespace-nowrap transition-colors hover:bg-accent hover:text-white disabled:opacity-60"
               title="Jump to Stress Lab and run 200,000-trial Monte Carlo verification"
             >
               <Zap className="h-3.5 w-3.5 shrink-0" />

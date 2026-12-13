@@ -50,6 +50,23 @@ import {
 import { FormalProofGraphAuditor } from './FormalProofGraphAuditor';
 import { SweepsCliPanel } from './SweepsCliPanel';
 
+
+/** Text for a window's Groth16 receipt; only `verified` means a proof checked. */
+function snarkStatusLabel(w: SealedWindowHeader): string {
+  switch (w.snarkStatus) {
+    case 'verified':
+      return `Verified · ${w.snarkLanes ?? 0} lanes · ${w.proofLatencyMs} ms`;
+    case 'proving':
+      return 'Proving…';
+    case 'rejected':
+      return w.snarkNote ? `Rejected · ${w.snarkNote}` : w.tampered ? 'Rejected · hash mismatch' : 'Rejected';
+    case 'skipped':
+      return 'Not sampled';
+    default:
+      return 'No prover';
+  }
+}
+
 export type AuditSubTab = 'proofs' | 'stress' | 'sweeps';
 type ProofSubMode = 'theorems' | 'graph';
 type StressSubMode = 'monte_carlo' | 'kernels' | 'deepmind';
@@ -443,7 +460,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 onClick={() => setActiveSubTab(tab.id)}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   activeSubTab === tab.id
-                    ? 'bg-[#FF5516] text-white'
+                    ? 'bg-control text-white'
                     : 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
@@ -538,7 +555,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 <button
                   type="button"
                   onClick={handleRunLeanAudit}
-                  className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-[#FF5516] px-3 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#FF6A33] transition-colors"
+                  className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-control px-3 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-accent transition-colors"
                 >
                   <Play className="h-3.5 w-3.5" />
                   <span>Run Axiom Audit</span>
@@ -730,7 +747,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               <div className="border-b border-white/[0.08] px-6 py-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <div className="font-mono text-[11px] text-[#FF5516]">
+                    <div className="font-mono text-[11px] text-emphasis">
                       {activeEvaluation.theorem.module}.{activeEvaluation.theorem.name}
                     </div>
                     <h3 className="mt-1 font-display text-lg font-semibold text-white">
@@ -924,7 +941,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   {/* Certified Preset Selector */}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2 text-xs font-medium text-white">
-                      <SlidersHorizontal className="h-3.5 w-3.5 text-[#FF5516]" />
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-emphasis" />
                       <span>Live Q15 Gate Envelope Calibration</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -941,7 +958,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             onClick={() => onApplyPreset?.(presetKey)}
                             className={`rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                               isMatch
-                                ? 'border-[#FF5516] bg-[#FF5516]/15 text-white'
+                                ? 'border-line-strong bg-tint text-white'
                                 : 'border-white/[0.1] bg-[#111319] text-[#9A9AA6] hover:text-white'
                             }`}
                           >
@@ -970,7 +987,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         onChange={(e) =>
                           onUpdateEnvelope?.({ epsQ15: Number(e.target.value) })
                         }
-                        className="w-full accent-[#FF5516]"
+                        className="w-full accent-accent-muted"
                       />
                       <div className="flex justify-between text-[10.5px] text-[#6B6B76]">
                         <span>eps_nonneg</span>
@@ -994,7 +1011,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         onChange={(e) =>
                           onUpdateEnvelope?.({ maxDeltaQ15: Number(e.target.value) })
                         }
-                        className="w-full accent-[#FF5516]"
+                        className="w-full accent-accent-muted"
                       />
                       <div className="flex justify-between text-[10.5px] text-[#6B6B76]">
                         <span>max_delta_pos_q15</span>
@@ -1020,7 +1037,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         onChange={(e) =>
                           onUpdateEnvelope?.({ maxResyncTicks: Number(e.target.value) })
                         }
-                        className="w-full accent-[#FF5516]"
+                        className="w-full accent-accent-muted"
                       />
                       <div className="flex justify-between text-[10.5px] text-[#6B6B76]">
                         <span>resync_horizon_pos</span>
@@ -1046,7 +1063,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         onChange={(e) =>
                           onUpdateEnvelope?.({ batchWindowTicks: Number(e.target.value) })
                         }
-                        className="w-full accent-[#FF5516]"
+                        className="w-full accent-accent-muted"
                       />
                       <div className="flex justify-between text-[10.5px] text-[#6B6B76]">
                         <span>batch_window_clamped</span>
@@ -1074,7 +1091,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             key={preset}
                             type="button"
                             onClick={() => handleApplyProbe(preset)}
-                            className="rounded border border-white/[0.1] bg-[#111319] px-2 py-1 text-[#D4D4DC] hover:border-[#FF5516] hover:text-white"
+                            className="rounded border border-white/[0.1] bg-[#111319] px-2 py-1 text-[#D4D4DC] hover:border-accent hover:text-white"
                           >
                             {preset > 0 ? `+${preset}` : preset}
                           </button>
@@ -1102,7 +1119,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             setProbeRawDelta(parsed);
                           }
                         }}
-                        className="w-36 rounded-md border border-white/[0.12] bg-[#101218] px-3 py-1.5 font-mono text-xs text-white focus:border-[#FF5516] focus:outline-none tabular-nums"
+                        className="w-36 rounded-md border border-white/[0.12] bg-[#101218] px-3 py-1.5 font-mono text-xs text-white focus:border-accent focus:outline-none tabular-nums"
                         aria-label="Raw delta integer probe"
                       />
                       <button
@@ -1226,7 +1243,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       type="button"
                       disabled={stressRunning || !hasFailureSamples}
                       onClick={() => void onAutoDistill()}
-                      className="inline-flex h-[34px] items-center rounded-lg bg-[#FF5516] px-3.5 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#FF6A33] disabled:opacity-40"
+                      className="inline-flex h-[34px] items-center rounded-lg bg-control px-3.5 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-accent disabled:opacity-40"
                     >
                       Auto-Distill &amp; Re-Verify (Gen {distillationGen})
                     </button>
@@ -1243,7 +1260,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 {stressRunning && (
                   <div className="mt-4 h-1.5 w-full overflow-hidden rounded bg-[#141418]">
                     <div
-                      className="h-full bg-[#FF5516] transition-all duration-150"
+                      className="h-full bg-accent-muted transition-all duration-150"
                       style={{ width: `${stressProgress}%` }}
                     />
                   </div>
@@ -1265,12 +1282,12 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                           {stressResult.rows.map((r) => (
                             <tr
                               key={r.threshold}
-                              className={r.isLiveEnvelope ? 'bg-[#FF5516]/10' : ''}
+                              className={r.isLiveEnvelope ? 'bg-tint' : ''}
                             >
                               <td className="py-2.5 text-white">
                                 {r.threshold.toFixed(3)}{' '}
                                 {r.isLiveEnvelope && (
-                                  <span className="text-[#FF5516]">(Live eps={envelope.epsQ15})</span>
+                                  <span className="text-emphasis">(Live eps={envelope.epsQ15})</span>
                                 )}
                               </td>
                               <td className="py-2.5 text-right text-[#D4D4DC]">
@@ -1298,7 +1315,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
 
                     <div className="flex flex-col justify-between rounded-lg border border-white/[0.06] bg-[#111319] p-4 font-mono text-xs tabular-nums lg:col-span-4">
                       <div className="space-y-2">
-                        <div className="text-[#FF5516]">200k Adversarial Summary</div>
+                        <div className="text-emphasis">200k Adversarial Summary</div>
                         <div className="flex justify-between">
                           <span className="text-[#8E8E98]">Trials / Seed</span>
                           <span className="text-white">
@@ -1418,7 +1435,9 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         <th className="py-2 font-medium">Ticks</th>
                         <th className="py-2 font-medium">Prev → Window Hash</th>
                         <th className="py-2 text-right font-medium">Queue / W</th>
-                        <th className="py-2 text-right font-medium">SNARK Status</th>
+                        <th className="py-2 text-right font-medium" title="Groth16 receipt over the window's 3-bit lanes">
+                          Groth16 receipt
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/[0.06]">
@@ -1446,19 +1465,18 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             </td>
                             <td className="py-2 text-right">
                               <span
+                                title={w.snarkNote}
                                 className={
                                   w.snarkStatus === 'verified'
                                     ? 'text-emerald-400'
                                     : w.snarkStatus === 'rejected'
                                     ? 'text-rose-400'
-                                    : 'text-amber-400'
+                                    : w.snarkStatus === 'proving'
+                                    ? 'text-amber-300'
+                                    : 'text-[#8E8E98]'
                                 }
                               >
-                                {w.snarkStatus === 'verified'
-                                  ? `Verified (${w.proofLatencyMs} ms)`
-                                  : w.tampered
-                                  ? 'Rejected (Hash Mismatch)'
-                                  : 'Rejected (Envelope Violation)'}
+                                {snarkStatusLabel(w)}
                               </span>
                             </td>
                           </tr>
@@ -1477,7 +1495,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <Cpu className="h-4 w-4 text-[#FF5516]" />
+                      <Cpu className="h-4 w-4 text-emphasis" />
                       <h2 className="font-display text-base font-semibold text-white">
                         Rust/Wasm Parity &amp; 64-Round Freivalds Audit
                       </h2>
@@ -1491,7 +1509,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       type="button"
                       disabled={freivaldsBusy}
                       onClick={() => void handleRunFreivalds(false)}
-                      className="rounded-lg border border-white/[0.14] bg-[#111319] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap hover:border-[#FF5516] disabled:opacity-50"
+                      className="rounded-lg border border-white/[0.14] bg-[#111319] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap hover:border-accent disabled:opacity-50"
                     >
                       {freivaldsBusy && !freivaldsTamper ? 'Verifying...' : 'Run 64-Round Verify'}
                     </button>
@@ -1568,7 +1586,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               <div className="border-t border-white/[0.08] pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                    <Lock className="h-3.5 w-3.5 text-[#FF5516]" />
+                    <Lock className="h-3.5 w-3.5 text-emphasis" />
                     <span>SEQ:HASH Dispatch Journal ({displayedJournal.length} entries)</span>
                   </div>
                   <div className="flex items-center gap-2 font-mono text-[11px]">
@@ -1645,7 +1663,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
 
               <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.08] font-mono text-[11px] sm:grid-cols-2 tabular-nums">
                 <div className="bg-[#111319] p-3">
-                  <div className="text-[#FF5516]">BSD Ivl.expIv Interval Enclosure</div>
+                  <div className="text-emphasis">BSD Ivl.expIv Interval Enclosure</div>
                   <div className="mt-1 text-white">
                     [{bsdIvl.lo}, {bsdIvl.hi}]
                   </div>
@@ -1655,7 +1673,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 </div>
 
                 <div className="bg-[#111319] p-3">
-                  <div className="text-[#FF5516]">Live Weights Gram Det &amp; Λ²</div>
+                  <div className="text-emphasis">Live Weights Gram Det &amp; Λ²</div>
                   <div className="mt-1 text-white">
                     det={gramReport.gramDet} · ‖u∧v‖²={gramReport.wedgeNormSq}
                   </div>
@@ -1665,7 +1683,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 </div>
 
                 <div className="bg-[#111319] p-3">
-                  <div className="text-[#FF5516]">Geometric / Abc Tail Remainder</div>
+                  <div className="text-emphasis">Geometric / Abc Tail Remainder</div>
                   <div className="mt-1 text-white">r^K/(1-r) = {tailReport.geometricTail}</div>
                   <div className="mt-0.5 text-[#8E8E98]">
                     Abc subpoly = {tailReport.abcSubpolyBound}
@@ -1673,7 +1691,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 </div>
 
                 <div className="bg-[#111319] p-3">
-                  <div className="text-[#FF5516]">UnifiedRH Live Chain Cover</div>
+                  <div className="text-emphasis">UnifiedRH Live Chain Cover</div>
                   <div className="mt-1 text-white">
                     Span [{rhChain.totalSpan[0]}, {rhChain.totalSpan[1]}]
                   </div>
@@ -1737,7 +1755,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums text-[#D4D4DC]">
                 <span className="text-emerald-400">{deepmindAudit.alignedCount} Aligned</span>
                 <span aria-hidden="true" className="text-[#6B6B76]">·</span>
-                <span className="text-[#FF5516]">{deepmindAudit.partialCount} Partial Port</span>
+                <span className="text-emphasis">{deepmindAudit.partialCount} Partial Port</span>
                 <span aria-hidden="true" className="text-[#6B6B76]">·</span>
                 <span className="text-amber-400">{deepmindAudit.advisoryCount} Advisory</span>
                 <span aria-hidden="true" className="text-[#6B6B76]">·</span>
@@ -1752,7 +1770,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   className="rounded-lg border border-white/[0.07] bg-[#111319] p-3 font-mono text-[11px] tabular-nums"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[#FF5516]">{item.module}</span>
+                    <span className="truncate text-emphasis">{item.module}</span>
                     <span
                       className={`flex shrink-0 items-center gap-1 ${
                         item.status === 'pass' ? 'text-emerald-400' : 'text-amber-400'
@@ -1793,7 +1811,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                     onClick={() => setDmCategory(tab.id)}
                     className={`rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                       dmCategory === tab.id
-                        ? 'bg-[#FF5516] text-white'
+                        ? 'bg-control text-white'
                         : 'text-[#8E8E98] hover:text-white'
                     }`}
                   >
@@ -1809,7 +1827,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   value={dmQuery}
                   onChange={(e) => setDmQuery(e.target.value)}
                   placeholder="Filter repos, stacks, or findings..."
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#111319] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#6B6B76] focus:border-[#FF5516] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#111319] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#6B6B76] focus:border-accent focus:outline-none"
                 />
               </div>
             </div>
@@ -1834,7 +1852,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             href={item.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-medium text-white hover:text-[#FF5516]"
+                            className="inline-flex items-center gap-1 font-medium text-white hover:text-accent"
                           >
                             <span>{item.repo.replace('google-deepmind/', '')}</span>
                             <ExternalLink className="h-3 w-3 shrink-0 text-[#8E8E98]" />
@@ -1864,7 +1882,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             item.auditStatus === 'aligned'
                               ? 'text-emerald-400'
                               : item.auditStatus === 'partial_port'
-                              ? 'text-[#FF5516]'
+                              ? 'text-emphasis'
                               : 'text-amber-400'
                           }
                         >

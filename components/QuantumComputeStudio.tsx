@@ -70,7 +70,7 @@ export const QuantumComputeStudio: React.FC<QuantumComputeStudioProps> = ({
                   aria-current={isActive ? 'step' : undefined}
                   className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                     isActive
-                      ? 'border-[#FF5516]/60 bg-[#FF5516] text-white'
+                      ? 'border-line-strong bg-control text-white'
                       : 'border-transparent bg-transparent text-[#9BA1B0] hover:border-white/[0.08] hover:bg-white/[0.04] hover:text-white'
                   }`}
                 >
@@ -108,10 +108,10 @@ export const QuantumComputeStudio: React.FC<QuantumComputeStudioProps> = ({
             <button
               type="button"
               onClick={onOpenPricing}
-              className="hidden sm:inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#161922] px-2.5 text-[#9BA1B0] whitespace-nowrap transition-colors hover:border-[#FF5516]/50 hover:text-white"
+              className="hidden sm:inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#161922] px-2.5 text-[#9BA1B0] whitespace-nowrap transition-colors hover:border-accent/50 hover:text-white"
               title="View plan QPU pooling allowance and upgrade options"
             >
-              <span className="text-[#FF8C5A]">{allowance.tierName}</span>
+              <span className="text-emphasis">{allowance.tierName}</span>
               <span className="text-white/20" aria-hidden="true">·</span>
               <span>{allowance.maxMeshQpus} QPU cap</span>
             </button>

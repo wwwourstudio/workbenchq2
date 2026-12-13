@@ -367,7 +367,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <Terminal className="h-4 w-4 shrink-0 text-[#FF5516]" />
+                  <Terminal className="h-4 w-4 shrink-0 text-emphasis" />
                   <h2 className="font-display text-base font-semibold text-white">
                     Prompt-to-Envelope CLI
                   </h2>
@@ -398,7 +398,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     setPromptInput(cmd);
                     void handleRunPrompt(cmd);
                   }}
-                  className="min-h-[34px] rounded-md border border-white/[0.08] bg-[#111319] px-2.5 py-1.5 font-mono text-[11px] text-[#D4D4DC] transition-colors hover:border-[#FF5516]/60 hover:text-white disabled:opacity-50"
+                  className="min-h-[34px] rounded-md border border-white/[0.08] bg-[#111319] px-2.5 py-1.5 font-mono text-[11px] text-[#D4D4DC] transition-colors hover:border-accent/60 hover:text-white disabled:opacity-50"
                 >
                   {cmd}
                 </button>
@@ -441,7 +441,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                 type="button"
                 disabled={executingBatch}
                 onClick={() => void handleRunPrompt()}
-                className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md bg-[#FF5516] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#FF6A33] disabled:opacity-50"
+                className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-md bg-control px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-accent disabled:opacity-50"
               >
                 <Play className="h-3 w-3" />
                 <span>{executingBatch ? 'Running...' : 'Execute'}</span>
@@ -465,7 +465,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     type="button"
                     disabled={executingBatch}
                     onClick={() => void handleConfirmDryRun()}
-                    className="min-h-[36px] rounded-md bg-[#FF5516] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#FF6A33] disabled:opacity-50"
+                    className="min-h-[36px] rounded-md bg-control px-3.5 py-1.5 text-xs font-medium text-white hover:bg-accent disabled:opacity-50"
                   >
                     Confirm &amp; Execute
                   </button>
@@ -491,7 +491,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
               {cliLog.map((line, i) => (
                 <div
                   key={i}
-                  className={`break-words ${line.startsWith('>') ? 'text-[#FF5516]' : ''}`}
+                  className={`break-words ${line.startsWith('>') ? 'text-emphasis' : ''}`}
                 >
                   {line}
                 </div>
@@ -636,7 +636,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                 <button
                   type="button"
                   onClick={() => exportSweepJson(sweepResults)}
-                  className="flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[#FF5516] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#FF6A33]"
+                  className="flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-control px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-accent"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Export JSON</span>
@@ -656,13 +656,13 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     key={`${row.epsQ15}-${row.maxDeltaQ15}-${row.maxResyncTicks}`}
                     className={`rounded-lg border p-3 font-mono text-xs tabular-nums ${
                       isLive
-                        ? 'border-[#FF5516]/60 bg-[#FF5516]/[0.07]'
+                        ? 'border-line-strong bg-tint'
                         : 'border-white/[0.07] bg-[#111319]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-[#FF5516]">#{row.rank}</span>
+                        <span className="font-semibold text-emphasis">#{row.rank}</span>
                         <span className="font-semibold text-emerald-400">
                           {row.savingsPct}% saved
                         </span>
@@ -675,8 +675,8 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                         onClick={() => handleApplyCandidate(row)}
                         className={`min-h-[34px] rounded-md border px-3 py-1 text-[11px] font-medium whitespace-nowrap ${
                           isLive
-                            ? 'border-[#FF5516]/60 bg-[#FF5516]/20 text-[#FF875A]'
-                            : 'border-white/[0.14] bg-[#181A21] text-white hover:border-[#FF5516]'
+                            ? 'border-line-strong bg-tint text-emphasis'
+                            : 'border-white/[0.14] bg-[#181A21] text-white hover:border-accent'
                         }`}
                       >
                         {isLive ? 'Active' : 'Apply'}
@@ -717,9 +717,9 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     return (
                       <tr
                         key={`${row.epsQ15}-${row.maxDeltaQ15}-${row.maxResyncTicks}`}
-                        className={isLive ? 'bg-[#FF5516]/[0.07]' : 'hover:bg-white/[0.025]'}
+                        className={isLive ? 'bg-tint' : 'hover:bg-white/[0.025]'}
                       >
-                        <td className="py-2.5 pr-2 text-[#FF5516]">#{row.rank}</td>
+                        <td className="py-2.5 pr-2 text-emphasis">#{row.rank}</td>
                         <td className="py-2.5 px-2 text-white">{row.epsQ15}</td>
                         <td className="py-2.5 px-2 text-[#D4D4DC]">{row.maxDeltaQ15}</td>
                         <td className="py-2.5 px-2 text-[#D4D4DC]">{row.maxResyncTicks}</td>
@@ -743,8 +743,8 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                             onClick={() => handleApplyCandidate(row)}
                             className={`rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                               isLive
-                                ? 'border-[#FF5516]/60 bg-[#FF5516]/20 text-[#FF875A]'
-                                : 'border-white/[0.12] text-white hover:border-[#FF5516]'
+                                ? 'border-line-strong bg-tint text-emphasis'
+                                : 'border-white/[0.12] text-white hover:border-accent'
                             }`}
                           >
                             {isLive ? 'Active' : 'Apply'}
@@ -793,7 +793,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     onClick={() => setArtifactTab(t)}
                     className={`min-h-[34px] rounded-md px-2.5 py-1.5 font-mono text-[11px] whitespace-nowrap transition-colors ${
                       artifactTab === t
-                        ? 'bg-[#FF5516] text-white'
+                        ? 'bg-control text-white'
                         : 'text-[#8E8E98] hover:text-white'
                     }`}
                   >
@@ -818,7 +818,7 @@ export const SweepsCliView: React.FC<SweepsCliViewProps> = ({
                     onClick={() => setBundleFileIdx(idx)}
                     className={`min-h-[32px] rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
                       bundleFileIdx === idx
-                        ? 'border-[#FF5516]/60 bg-[#FF5516]/15 text-white'
+                        ? 'border-line-strong bg-tint text-white'
                         : 'border-white/[0.08] bg-[#111319] text-[#8E8E98] hover:text-white'
                     }`}
                   >

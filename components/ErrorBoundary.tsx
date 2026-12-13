@@ -116,7 +116,7 @@ export class ErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={this.handleSoftRetry}
-                className="rounded-md bg-[#FF5516] px-4 py-2 text-xs font-medium text-white hover:bg-[#FF6A33]"
+                className="rounded-md bg-control px-4 py-2 text-xs font-medium text-white hover:bg-accent"
               >
                 Retry View
               </button>

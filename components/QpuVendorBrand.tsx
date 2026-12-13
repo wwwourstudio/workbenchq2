@@ -22,7 +22,7 @@ export function getVendorBrandMeta(
     return {
       key: 'atom_computing',
       companyName: 'Atom Computing · Microsoft',
-      accentHex: '#22D3EE',
+      accentHex: '#B8BDC5',
       accentRgb: '34, 211, 238',
       frameBgClass: 'bg-cyan-500/12',
       frameBorderClass: 'border-cyan-400/35',
@@ -34,7 +34,7 @@ export function getVendorBrandMeta(
     return {
       key: 'psiquantum',
       companyName: 'PsiQuantum',
-      accentHex: '#818CF8',
+      accentHex: '#9499A0',
       accentRgb: '129, 140, 248',
       frameBgClass: 'bg-indigo-500/12',
       frameBorderClass: 'border-indigo-400/35',
@@ -47,7 +47,7 @@ export function getVendorBrandMeta(
       return {
         key: 'ibm',
         companyName: 'IBM Quantum',
-        accentHex: '#3B82F6',
+        accentHex: '#83878F',
         accentRgb: '59, 130, 246',
         frameBgClass: 'bg-blue-500/14',
         frameBorderClass: 'border-blue-400/35',
@@ -57,7 +57,7 @@ export function getVendorBrandMeta(
       return {
         key: 'quantinuum',
         companyName: 'Quantinuum',
-        accentHex: '#A855F7',
+        accentHex: '#848890',
         accentRgb: '168, 85, 247',
         frameBgClass: 'bg-purple-500/14',
         frameBorderClass: 'border-purple-400/35',
@@ -67,7 +67,7 @@ export function getVendorBrandMeta(
       return {
         key: 'google_quantum',
         companyName: 'Google Quantum AI',
-        accentHex: '#38BDF8',
+        accentHex: '#ABAFB7',
         accentRgb: '56, 189, 248',
         frameBgClass: 'bg-sky-500/14',
         frameBorderClass: 'border-sky-400/35',
@@ -77,7 +77,7 @@ export function getVendorBrandMeta(
       return {
         key: 'ionq',
         companyName: 'IonQ',
-        accentHex: '#06B6D4',
+        accentHex: '#9FA3AB',
         accentRgb: '6, 182, 212',
         frameBgClass: 'bg-cyan-500/14',
         frameBorderClass: 'border-cyan-400/35',
@@ -87,7 +87,7 @@ export function getVendorBrandMeta(
       return {
         key: 'quera',
         companyName: 'QuEra Computing',
-        accentHex: '#10B981',
+        accentHex: '#83A793',
         accentRgb: '16, 185, 129',
         frameBgClass: 'bg-emerald-500/14',
         frameBorderClass: 'border-emerald-400/35',
@@ -97,7 +97,7 @@ export function getVendorBrandMeta(
       return {
         key: 'rigetti',
         companyName: 'Rigetti Computing',
-        accentHex: '#14B8A6',
+        accentHex: '#9BA0A7',
         accentRgb: '20, 184, 166',
         frameBgClass: 'bg-teal-500/14',
         frameBorderClass: 'border-teal-400/35',
@@ -107,7 +107,7 @@ export function getVendorBrandMeta(
       return {
         key: 'iqm',
         companyName: 'IQM Quantum',
-        accentHex: '#0EA5E9',
+        accentHex: '#959AA1',
         accentRgb: '14, 165, 233',
         frameBgClass: 'bg-sky-500/14',
         frameBorderClass: 'border-sky-400/35',
@@ -117,7 +117,7 @@ export function getVendorBrandMeta(
       return {
         key: 'pasqal',
         companyName: 'Pasqal',
-        accentHex: '#6366F1',
+        accentHex: '#787C83',
         accentRgb: '99, 102, 241',
         frameBgClass: 'bg-indigo-500/14',
         frameBorderClass: 'border-indigo-400/35',
@@ -127,7 +127,7 @@ export function getVendorBrandMeta(
       return {
         key: 'xanadu',
         companyName: 'Xanadu Photonic',
-        accentHex: '#F43F5E',
+        accentHex: '#B77C79',
         accentRgb: '244, 63, 94',
         frameBgClass: 'bg-rose-500/14',
         frameBorderClass: 'border-rose-400/35',
@@ -137,7 +137,7 @@ export function getVendorBrandMeta(
       return {
         key: 'dwave',
         companyName: 'D-Wave Quantum',
-        accentHex: '#F59E0B',
+        accentHex: '#D4A992',
         accentRgb: '245, 158, 11',
         frameBgClass: 'bg-amber-500/14',
         frameBorderClass: 'border-amber-400/35',
@@ -147,7 +147,7 @@ export function getVendorBrandMeta(
       return {
         key: 'aws_braket',
         companyName: 'Amazon Braket',
-        accentHex: '#FF9900',
+        accentHex: '#D5AA93',
         accentRgb: '255, 153, 0',
         frameBgClass: 'bg-orange-500/14',
         frameBorderClass: 'border-orange-400/35',
@@ -157,11 +157,11 @@ export function getVendorBrandMeta(
       return {
         key: 'workbenchq',
         companyName: 'WorkBenchQ',
-        accentHex: '#FF5516',
+        accentHex: '#B68D76',
         accentRgb: '255, 85, 22',
-        frameBgClass: 'bg-[#FF5516]/14',
-        frameBorderClass: 'border-[#FF5516]/35',
-        textColorClass: 'text-[#FF8C5A]',
+        frameBgClass: 'bg-tint',
+        frameBorderClass: 'border-line-strong',
+        textColorClass: 'text-emphasis',
       };
   }
 }
@@ -181,96 +181,96 @@ const VendorMarkSvg: React.FC<{ brandKey: string; className?: string }> = ({
     case 'ibm':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M4 6h16M4 9.5h16M7 13h10M7 16.5h10M4 20h16" stroke="#60A5FA" strokeWidth="1.9" strokeLinecap="round" />
-          <circle cx="12" cy="13" r="1.7" fill="#93C5FD" />
+          <path d="M4 6h16M4 9.5h16M7 13h10M7 16.5h10M4 20h16" stroke="#9EA3AA" strokeWidth="1.9" strokeLinecap="round" />
+          <circle cx="12" cy="13" r="1.7" fill="#BCC1C9" />
         </svg>
       );
     case 'quantinuum':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <ellipse cx="12" cy="12" rx="8.5" ry="4.4" transform="rotate(-28 12 12)" stroke="#C084FC" strokeWidth="1.75" />
-          <ellipse cx="12" cy="12" rx="8.5" ry="4.4" transform="rotate(28 12 12)" stroke="#A855F7" strokeWidth="1.75" />
+          <ellipse cx="12" cy="12" rx="8.5" ry="4.4" transform="rotate(-28 12 12)" stroke="#A1A5AD" strokeWidth="1.75" />
+          <ellipse cx="12" cy="12" rx="8.5" ry="4.4" transform="rotate(28 12 12)" stroke="#848890" strokeWidth="1.75" />
           <circle cx="12" cy="12" r="2.2" fill="#F3E8FF" />
         </svg>
       );
     case 'google_quantum':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M12 4.5L18.5 12L12 19.5L5.5 12Z" stroke="#38BDF8" strokeWidth="1.7" />
-          <circle cx="12" cy="4.5" r="1.8" fill="#60A5FA" />
-          <circle cx="18.5" cy="12" r="1.8" fill="#34D399" />
-          <circle cx="12" cy="19.5" r="1.8" fill="#FBBF24" />
-          <circle cx="5.5" cy="12" r="1.8" fill="#F87171" />
+          <path d="M12 4.5L18.5 12L12 19.5L5.5 12Z" stroke="#ABAFB7" strokeWidth="1.7" />
+          <circle cx="12" cy="4.5" r="1.8" fill="#9EA3AA" />
+          <circle cx="18.5" cy="12" r="1.8" fill="#9ABFAA" />
+          <circle cx="12" cy="19.5" r="1.8" fill="#EBBFA7" />
+          <circle cx="5.5" cy="12" r="1.8" fill="#C19780" />
           <circle cx="12" cy="12" r="1.7" fill="#E0F2FE" />
         </svg>
       );
     case 'ionq':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <circle cx="12" cy="12" r="7.5" stroke="#22D3EE" strokeWidth="1.9" />
-          <circle cx="12" cy="12" r="3" fill="#67E8F9" />
-          <path d="M15.5 15.5L20 20" stroke="#06B6D4" strokeWidth="2.1" strokeLinecap="round" />
+          <circle cx="12" cy="12" r="7.5" stroke="#B8BDC5" strokeWidth="1.9" />
+          <circle cx="12" cy="12" r="3" fill="#CCD1D9" />
+          <path d="M15.5 15.5L20 20" stroke="#9FA3AB" strokeWidth="2.1" strokeLinecap="round" />
         </svg>
       );
     case 'quera':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M12 4L18.9 8V16L12 20L5.1 16V8L12 4Z" stroke="#34D399" strokeWidth="1.65" />
-          <circle cx="12" cy="8.5" r="1.4" fill="#6EE7B7" />
-          <circle cx="15" cy="13.8" r="1.4" fill="#6EE7B7" />
-          <circle cx="9" cy="13.8" r="1.4" fill="#6EE7B7" />
+          <path d="M12 4L18.9 8V16L12 20L5.1 16V8L12 4Z" stroke="#9ABFAA" strokeWidth="1.65" />
+          <circle cx="12" cy="8.5" r="1.4" fill="#B1D7C1" />
+          <circle cx="15" cy="13.8" r="1.4" fill="#B1D7C1" />
+          <circle cx="9" cy="13.8" r="1.4" fill="#B1D7C1" />
         </svg>
       );
     case 'atom_computing':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <rect x="5" y="5" width="14" height="14" rx="3" stroke="#22D3EE" strokeWidth="1.6" />
-          <circle cx="9" cy="9" r="1.5" fill="#67E8F9" />
-          <circle cx="15" cy="9" r="1.5" fill="#60A5FA" />
-          <circle cx="9" cy="15" r="1.5" fill="#60A5FA" />
-          <circle cx="15" cy="15" r="1.5" fill="#67E8F9" />
+          <rect x="5" y="5" width="14" height="14" rx="3" stroke="#B8BDC5" strokeWidth="1.6" />
+          <circle cx="9" cy="9" r="1.5" fill="#CCD1D9" />
+          <circle cx="15" cy="9" r="1.5" fill="#9EA3AA" />
+          <circle cx="9" cy="15" r="1.5" fill="#9EA3AA" />
+          <circle cx="15" cy="15" r="1.5" fill="#CCD1D9" />
         </svg>
       );
     case 'rigetti':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <rect x="4.5" y="4.5" width="6.5" height="6.5" rx="1.2" stroke="#2DD4BF" strokeWidth="1.7" />
-          <rect x="13" y="4.5" width="6.5" height="6.5" rx="1.2" stroke="#2DD4BF" strokeWidth="1.7" />
-          <rect x="4.5" y="13" width="6.5" height="6.5" rx="1.2" stroke="#2DD4BF" strokeWidth="1.7" />
-          <rect x="13" y="13" width="6.5" height="6.5" rx="1.2" stroke="#5EEAD4" strokeWidth="1.7" />
-          <path d="M11 7.8h2M11 16.2h2M7.8 11v2M16.2 11v2" stroke="#99F6E4" strokeWidth="1.6" />
+          <rect x="4.5" y="4.5" width="6.5" height="6.5" rx="1.2" stroke="#B4B9C1" strokeWidth="1.7" />
+          <rect x="13" y="4.5" width="6.5" height="6.5" rx="1.2" stroke="#B4B9C1" strokeWidth="1.7" />
+          <rect x="4.5" y="13" width="6.5" height="6.5" rx="1.2" stroke="#B4B9C1" strokeWidth="1.7" />
+          <rect x="13" y="13" width="6.5" height="6.5" rx="1.2" stroke="#CBD0D7" strokeWidth="1.7" />
+          <path d="M11 7.8h2M11 16.2h2M7.8 11v2M16.2 11v2" stroke="#CCD1D9" strokeWidth="1.6" />
         </svg>
       );
     case 'iqm':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M12 3.5L20 8V16L12 20.5L4 16V8L12 3.5Z" stroke="#38BDF8" strokeWidth="1.7" />
-          <path d="M12 3.5V12M12 12L20 8M12 12L4 8M12 12V20.5" stroke="#7DD3FC" strokeWidth="1.35" />
+          <path d="M12 3.5L20 8V16L12 20.5L4 16V8L12 3.5Z" stroke="#ABAFB7" strokeWidth="1.7" />
+          <path d="M12 3.5V12M12 12L20 8M12 12L4 8M12 12V20.5" stroke="#C2C7CF" strokeWidth="1.35" />
         </svg>
       );
     case 'pasqal':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <circle cx="12" cy="12" r="7.5" stroke="#818CF8" strokeWidth="1.6" strokeDasharray="3 2.5" />
-          <circle cx="8.5" cy="9" r="1.5" fill="#A5B4FC" />
-          <circle cx="15.5" cy="9" r="1.5" fill="#A5B4FC" />
-          <circle cx="12" cy="15.5" r="1.5" fill="#C7D2FE" />
+          <circle cx="12" cy="12" r="7.5" stroke="#9499A0" strokeWidth="1.6" strokeDasharray="3 2.5" />
+          <circle cx="8.5" cy="9" r="1.5" fill="#B5B9C1" />
+          <circle cx="15.5" cy="9" r="1.5" fill="#B5B9C1" />
+          <circle cx="12" cy="15.5" r="1.5" fill="#CCD1D9" />
         </svg>
       );
     case 'xanadu':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M5 7L19 17M19 7L5 17" stroke="#FB7185" strokeWidth="2" strokeLinecap="round" />
-          <circle cx="12" cy="12" r="7.8" stroke="#F43F5E" strokeWidth="1.4" opacity="0.7" />
+          <path d="M5 7L19 17M19 7L5 17" stroke="#CF928F" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="12" cy="12" r="7.8" stroke="#B77C79" strokeWidth="1.4" opacity="0.7" />
         </svg>
       );
     case 'psiquantum':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M12 4V20" stroke="#A5B4FC" strokeWidth="2" strokeLinecap="round" />
-          <path d="M7 7.5C7 11 9.2 13 12 13C14.8 13 17 11 17 7.5" stroke="#818CF8" strokeWidth="2" strokeLinecap="round" />
-          <circle cx="7" cy="7.5" r="1.5" fill="#C7D2FE" />
-          <circle cx="17" cy="7.5" r="1.5" fill="#C7D2FE" />
+          <path d="M12 4V20" stroke="#B5B9C1" strokeWidth="2" strokeLinecap="round" />
+          <path d="M7 7.5C7 11 9.2 13 12 13C14.8 13 17 11 17 7.5" stroke="#9499A0" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="7" cy="7.5" r="1.5" fill="#CCD1D9" />
+          <circle cx="17" cy="7.5" r="1.5" fill="#CCD1D9" />
         </svg>
       );
     case 'dwave':
@@ -278,25 +278,25 @@ const VendorMarkSvg: React.FC<{ brandKey: string; className?: string }> = ({
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
           <path
             d="M3.5 14C6 8 8.5 8 11 12C13.5 16 16 16 20.5 8.5"
-            stroke="#FBBF24"
+            stroke="#EBBFA7"
             strokeWidth="2.1"
             strokeLinecap="round"
           />
-          <circle cx="11" cy="12" r="2" fill="#FDE68A" />
+          <circle cx="11" cy="12" r="2" fill="#B6DCC6" />
         </svg>
       );
     case 'aws_braket':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M7.5 6L4 12L7.5 18M16.5 6L20 12L16.5 18" stroke="#FDBA74" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="12" cy="12" r="2.2" fill="#FF9900" />
+          <path d="M7.5 6L4 12L7.5 18M16.5 6L20 12L16.5 18" stroke="#EBBFA7" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="12" cy="12" r="2.2" fill="#D5AA93" />
         </svg>
       );
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <rect x="5" y="5" width="14" height="14" rx="3" stroke="#FF8C5A" strokeWidth="1.8" />
-          <circle cx="12" cy="12" r="2.5" fill="#FF5516" />
+          <rect x="5" y="5" width="14" height="14" rx="3" stroke="#D0A58E" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="2.5" fill="#B68D76" />
         </svg>
       );
   }

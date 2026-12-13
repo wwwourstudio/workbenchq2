@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { useQpuMarket } from '../store/qpuMarketStore';
 import {
   ChatKnowledgeAttachment,
   CliRunSpec,
@@ -396,6 +397,13 @@ export const ConnectedViewportTab: React.FC<{
       webgpuPrecompileStatus: s.webgpuPrecompileStatus,
       webgpuPrecompileReport: s.webgpuPrecompileReport,
       connectingWebGpuNode: s.connectingWebGpuNode,
+      universe: s.universe,
+      universeGymRuns: s.universeGymRuns,
+      universeLinks: s.universeLinks,
+      universeGymRunning: s.universeGymRunning,
+      universeGymProgress: s.universeGymProgress,
+      surpriseFrames: s.surpriseFrames,
+      surpriseHistory: s.surpriseHistory,
       localFleetNodes: s.localFleetNodes,
     }),
     shallowEqualObject,
@@ -448,6 +456,8 @@ export const ConnectedViewportTab: React.FC<{
         modality={slice.modality}
         onChangeModality={simulationStore.setModality}
         onInjectAnomaly={simulationStore.injectFreeWillAnomaly}
+        onRunExperiment={(lever, ticks) => simulationStore.runLatticeExperiment(lever, ticks)}
+        onApplyLever={simulationStore.applyLatticeLever}
         wgpuAdapterName={wgpuAdapterName}
         webgpuPrecompileStatus={slice.webgpuPrecompileStatus}
         webgpuPrecompileReport={slice.webgpuPrecompileReport}
@@ -455,6 +465,17 @@ export const ConnectedViewportTab: React.FC<{
           simulationStore.runPersistentWebGpuPrecompile({ forceRecompile })
         }
         connectingWebGpuNode={slice.connectingWebGpuNode}
+        universeModel={{
+          universe: slice.universe,
+          gymRuns: slice.universeGymRuns,
+          universeLinks: slice.universeLinks,
+          gymRunning: slice.universeGymRunning,
+          gymProgress: slice.universeGymProgress,
+          surpriseFrames: slice.surpriseFrames,
+          surpriseHistory: slice.surpriseHistory,
+          onLoadUniverse: (seed) => simulationStore.loadUniverse(seed),
+          onRunGym: (opts) => void simulationStore.runUniverseGym(opts),
+        }}
         onConnectWebGpuNodeToMesh={async () => {
           await simulationStore.connectWebGpuMeshNodeAndVerify(fleetNodes, {
             activeMesh,
@@ -507,6 +528,8 @@ export const ConnectedQuantumHardwareTab: React.FC<{
   onShowToast,
 }) => {
   const localFleetNodes = useSimSelector((s) => s.localFleetNodes);
+  const composerQasm = useSimSelector((s) => s.qasmSource);
+  const composerShots = useSimSelector((s) => s.shots);
   const fleetNodes = activeMesh ? meshNodes : localFleetNodes;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([
@@ -550,44 +573,15 @@ export const ConnectedQuantumHardwareTab: React.FC<{
   const [checkoutMode, setCheckoutMode] = useState<'pack' | 'custom'>('pack');
   const [selectedPackId, setSelectedPackId] = useState<string>('pack_50k');
   const [shotThousands, setShotThousands] = useState<number>(4);
-  const [heldShotsBySystem, setHeldShotsBySystem] = useState<Record<string, number>>(() => {
-    try {
-      const raw = window.localStorage.getItem('wb_qpu_held_shots_v1');
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        if (parsed && typeof parsed === 'object') {
-          const clean: Record<string, number> = {};
-          for (const [k, v] of Object.entries(parsed)) {
-            if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
-              clean[k] = Math.min(500, Math.round(v));
-            }
-          }
-          return clean;
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return {};
-  });
-
-  const handleAdjustHeldShots = useCallback((systemId: string, deltaK: number) => {
-    setHeldShotsBySystem((prev) => {
-      const nextVal = Math.max(0, Math.min(500, (prev[systemId] ?? 0) + deltaK));
-      const next = { ...prev };
-      if (nextVal > 0) {
-        next[systemId] = nextVal;
-      } else {
-        delete next[systemId];
-      }
-      try {
-        window.localStorage.setItem('wb_qpu_held_shots_v1', JSON.stringify(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  }, []);
+  // Holdings now live in the shared QPU market ledger (src/store/qpuMarketStore.ts).
+  const { market: qpuMarket } = useQpuMarket();
+  const heldShotsBySystem = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const lot of qpuMarket.lots) out[lot.systemId] = (out[lot.systemId] ?? 0) + lot.shots / 1000;
+    return out;
+  }, [qpuMarket.lots]);
+  // Spot buys and sells settle through the ledger itself; nothing to adjust here.
+  const handleAdjustHeldShots = useCallback((_systemId: string, _deltaK: number) => undefined, []);
 
   const handleApplyRecommendation = useCallback(
     (
@@ -717,6 +711,8 @@ export const ConnectedQuantumHardwareTab: React.FC<{
         onOpenPricing={onOpenPricing}
         onNavigateTab={onNavigateTab}
         onShowToast={onShowToast}
+        composerQasm={composerQasm}
+        composerShots={composerShots}
       />
     </Suspense>
   );
@@ -755,6 +751,9 @@ export const ConnectedCompilerTab: React.FC<{
       qpuConnection: s.qpuConnection,
       localFleetNodes: s.localFleetNodes,
       envelope: s.envelope,
+      regime: s.regime,
+      tileCount: s.tileCount,
+      webgpuPrecompileStatus: s.webgpuPrecompileStatus,
       tiles: s.tiles,
       weightsQ15: s.weightsQ15,
       wgpuDiagnostics: s.wgpuDiagnostics,
@@ -795,10 +794,14 @@ export const ConnectedCompilerTab: React.FC<{
         qpuConnection={slice.qpuConnection}
         fleetNodes={fleetNodes}
         envelope={slice.envelope}
+        regime={slice.regime}
+        tileCount={slice.tileCount}
+        webgpuPrecompileStatus={slice.webgpuPrecompileStatus}
         tiles={slice.tiles}
         weightsQ15={slice.weightsQ15}
         wgpuDiagnostics={slice.wgpuDiagnostics}
         parityVerified={slice.parityVerified}
+        onAutoConfigureReggeVqe={() => simulationStore.autoConfigureReggeVqeSolver(null)}
         onOpenQpuConnect={onOpenQpuConnect ?? (() => simulationStore.setActiveTab('qpus'))}
         onOpenMeshSync={onOpenMeshSync}
         onDispatchDistributedRun={onDispatchDistributedRun}
@@ -910,6 +913,7 @@ export const ConnectedNeuralTab: React.FC<{
       jepaConfig: s.jepaConfig,
       jepaState: s.jepaState,
       agentJepaFabric: s.agentJepaFabric,
+      openAiMathCorpus: s.openAiMathCorpus,
     }),
     shallowEqualObject,
   );
@@ -934,6 +938,8 @@ export const ConnectedNeuralTab: React.FC<{
         jepaConfig={slice.jepaConfig}
         jepaState={slice.jepaState}
         agentJepaFabric={slice.agentJepaFabric}
+        openAiMathCorpus={slice.openAiMathCorpus}
+        onIngestOpenAiMath={simulationStore.ingestOpenAiMathBatch}
         onUpdateJepaConfig={simulationStore.updateJepaConfig}
         onStepJepaRollout={simulationStore.stepJepaRollout}
         onInjectJepaPerturbation={simulationStore.injectJepaLatentPerturbation}
@@ -1039,6 +1045,7 @@ export const ConnectedMeshTab: React.FC<{
           simulationStore.triggerMeshBitFlip(fleetNodes, nodeId, ctx, flipOpts)
         }
         onFlipAllLogicalX={() => simulationStore.flipAllLogicalXSuperQpu(fleetNodes, ctx)}
+        onRunChaosDrill={(drillOpts) => simulationStore.runMeshChaosDrill(fleetNodes, drillOpts)}
         onOpenQpuWizard={onOpenQpuWizard}
         onOpenMeshSync={onOpenMeshSync}
         onOpenCompiler={onOpenCompiler}
@@ -1406,6 +1413,7 @@ export const ConnectedMeshModal: React.FC<{
   onDispatchDistributedRun: () => Promise<void>;
   onToggleNodeDrift: (nodeId: string) => Promise<void>;
   onRemoveNode: (nodeId: string) => Promise<void>;
+  onAddHeldSystemsToFleet?: (systemIds: string[]) => void;
 }> = ({
   open,
   onClose,
@@ -1413,6 +1421,7 @@ export const ConnectedMeshModal: React.FC<{
   activeMesh,
   ownedMeshes,
   meshNodes,
+  onAddHeldSystemsToFleet,
   onOpenQpuWizard,
   onOpenAuth,
   onCreateOnlineMesh,
@@ -1453,6 +1462,7 @@ export const ConnectedMeshModal: React.FC<{
         onDispatchDistributedRun={onDispatchDistributedRun}
         onToggleNodeDrift={onToggleNodeDrift}
         onRemoveNode={onRemoveNode}
+        onAddHeldSystemsToFleet={onAddHeldSystemsToFleet}
       />
     </Suspense>
   );

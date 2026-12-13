@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { verificationLabel } from '../lib/verificationLabel';
 import {
   ArrowRight,
   BookOpen,
@@ -695,7 +696,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
             onClick={() => setIndexMode(tab.id)}
             className={`min-h-[36px] border-b-2 px-1 pb-2 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
               indexMode === tab.id
-                ? 'border-[#FF5516] text-white'
+                ? 'border-line-strong text-white'
                 : 'border-transparent text-[#858B9C] hover:text-white'
             }`}
           >
@@ -712,7 +713,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
             onClick={() => setDomainFilter('all')}
             className={`transition-colors ${
               domainFilter === 'all'
-                ? 'font-semibold text-[#FF7A45] underline underline-offset-4'
+                ? 'font-semibold text-emphasis underline underline-offset-4'
                 : 'text-[#8B91A3] hover:text-white'
             }`}
           >
@@ -725,7 +726,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
               onClick={() => setDomainFilter(d)}
               className={`transition-colors ${
                 domainFilter === d
-                  ? 'font-semibold text-[#FF7A45] underline underline-offset-4'
+                  ? 'font-semibold text-emphasis underline underline-offset-4'
                   : 'text-[#8B91A3] hover:text-white'
               }`}
             >
@@ -742,7 +743,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
             id="wiki-sort-select"
             value={sortMode}
             onChange={(e) => setSortMode(e.target.value as WikiSortMode)}
-            className="min-h-[32px] min-w-0 flex-1 rounded border border-white/[0.09] bg-[#0B0D12] px-2 py-1 text-[11.5px] text-[#D8DCE8] focus:border-[#FF5516]/60 focus:outline-none"
+            className="min-h-[32px] min-w-0 flex-1 rounded border border-white/[0.09] bg-[#0B0D12] px-2 py-1 text-[11.5px] text-[#D8DCE8] focus:border-accent/60 focus:outline-none"
           >
             <option value="newest">Newest verified</option>
             <option value="jepa_impact">Highest JEPA OOD gain</option>
@@ -818,7 +819,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                       className="flex w-full min-w-0 items-start gap-1.5 text-left"
                     >
                       {open ? (
-                        <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF5516]" />
+                        <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emphasis" />
                       ) : (
                         <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7A8092]" />
                       )}
@@ -853,7 +854,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
             {activePaper ? (
               <div className="space-y-2">
                 <div className="rounded-lg border border-white/[0.1] bg-[#161923] p-2.5">
-                  <div className="font-mono text-[10px] text-[#FF7A45]">Active Anchor</div>
+                  <div className="font-mono text-[10px] text-emphasis">Active Anchor</div>
                   <div className="mt-0.5 break-all font-mono text-[11.5px] font-medium text-white">
                     {activePaper.theoremName}
                   </div>
@@ -895,7 +896,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
         <div className="flex items-center justify-between gap-3">
           {/* Zone 1: Clean Title & Unboxed Metadata */}
           <div className="flex min-w-0 items-center gap-2.5">
-            <BookOpen className="h-5 w-5 shrink-0 text-[#FF5516]" />
+            <BookOpen className="h-5 w-5 shrink-0 text-emphasis" />
             <div className="min-w-0">
               <h1 className="truncate text-[17px] font-semibold tracking-tight text-white sm:text-[18px]">
                 Lean Scientific Wiki
@@ -928,7 +929,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                   onClick={() => setWorkspaceMode(item.id)}
                   className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-[#FF5516] text-white'
+                      ? 'bg-control text-white'
                       : 'text-[#A6ACBF] hover:bg-white/[0.05] hover:text-white'
                   }`}
                 >
@@ -950,7 +951,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search wiki… (/)"
                 aria-label="Search Lean Scientific Wiki"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#111319] py-1.5 pl-8 pr-2.5 text-[12px] text-white placeholder-[#6D7384] focus:border-[#FF5516]/60 focus:outline-none"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#111319] py-1.5 pl-8 pr-2.5 text-[12px] text-white placeholder-[#6D7384] focus:border-accent/60 focus:outline-none"
               />
             </div>
 
@@ -960,16 +961,16 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
               aria-label="Open encyclopedia index"
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#14161D] px-3 text-[12px] font-medium text-white lg:hidden"
             >
-              <List className="h-4 w-4 text-[#FF5516]" />
+              <List className="h-4 w-4 text-emphasis" />
               <span>Index</span>
             </button>
 
             <button
               type="button"
               onClick={() => setChatDrawerOpen(true)}
-              className="inline-flex min-h-[42px] lg:min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#14161D] px-3 text-[12px] font-medium text-[#D6DAE6] transition-colors hover:border-[#FF5516]/60 hover:text-white whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[42px] lg:min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#14161D] px-3 text-[12px] font-medium text-[#D6DAE6] transition-colors hover:border-accent/60 hover:text-white whitespace-nowrap shrink-0"
             >
-              <MessageSquare className="h-3.5 w-3.5 text-[#FF5516]" />
+              <MessageSquare className="h-3.5 w-3.5 text-emphasis" />
               <span>Wiki Chat</span>
             </button>
           </div>
@@ -991,7 +992,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                 onClick={() => setWorkspaceMode(item.id)}
                 className={`min-h-[38px] rounded-md px-2 text-[12px] font-medium transition-colors whitespace-nowrap ${
                   workspaceMode === item.id
-                    ? 'bg-[#FF5516] text-white'
+                    ? 'bg-control text-white'
                     : 'text-[#A0A7B9] hover:text-white'
                 }`}
               >
@@ -1009,7 +1010,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search theorems, articles, Q&A…"
                 aria-label="Search Lean Scientific Wiki"
-                className="min-h-[40px] w-full rounded-lg border border-white/[0.1] bg-[#111319] py-2 pl-8 pr-3 text-[13px] text-white placeholder-[#6D7384] focus:border-[#FF5516]/60 focus:outline-none"
+                className="min-h-[40px] w-full rounded-lg border border-white/[0.1] bg-[#111319] py-2 pl-8 pr-3 text-[13px] text-white placeholder-[#6D7384] focus:border-accent/60 focus:outline-none"
               />
             </div>
           )}
@@ -1022,11 +1023,11 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
           <span
             aria-hidden="true"
             className={`h-2 w-2 shrink-0 rounded-full ${
-              isDrafting ? 'bg-[#FF5516]' : autoEvolve ? 'bg-emerald-400' : 'bg-[#686E80]'
+              isDrafting ? 'bg-accent-muted' : autoEvolve ? 'bg-emerald-400' : 'bg-[#686E80]'
             }`}
           />
           {isDrafting ? (
-            <span className="truncate font-mono text-[11.5px] text-[#FF9970]">
+            <span className="truncate font-mono text-[11.5px] text-emphasis">
               {draftStage || 'AGI Agent Army compiling & distilling into JEPA…'}
             </span>
           ) : autoEvolve ? (
@@ -1073,7 +1074,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
             type="button"
             disabled={isDrafting}
             onClick={() => void handleDraftAndVerify({ focusNewPaper: true, mode: 'full_campaign' })}
-            className="inline-flex min-h-[32px] items-center gap-1 rounded bg-[#FF5516] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[#ff6933] disabled:opacity-60 whitespace-nowrap"
+            className="inline-flex min-h-[32px] items-center gap-1 rounded bg-control px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-accent disabled:opacity-60 whitespace-nowrap"
           >
             {isDrafting ? (
               <RefreshCw className="h-3 w-3 animate-spin" />
@@ -1156,7 +1157,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter articles…"
                 aria-label="Filter encyclopedia articles"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D12] py-1.5 pl-7 pr-2.5 text-[12px] text-white placeholder-[#6D7384] focus:border-[#FF5516]/60 focus:outline-none"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#0B0D12] py-1.5 pl-7 pr-2.5 text-[12px] text-white placeholder-[#6D7384] focus:border-accent/60 focus:outline-none"
               />
             </div>
             {renderIndexRailContent()}
@@ -1231,7 +1232,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                       type="text"
                       value={studioTitle}
                       onChange={(e) => setStudioTitle(e.target.value)}
-                      className="min-h-[40px] w-full rounded-lg border border-white/[0.1] bg-[#111319] px-3 py-2 text-[13px] text-white focus:border-[#FF5516]/60 focus:outline-none"
+                      className="min-h-[40px] w-full rounded-lg border border-white/[0.1] bg-[#111319] px-3 py-2 text-[13px] text-white focus:border-accent/60 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1241,7 +1242,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                     <select
                       value={studioDomain}
                       onChange={(e) => setStudioDomain(e.target.value as WikiDomainId)}
-                      className="min-h-[40px] w-full rounded-lg border border-white/[0.1] bg-[#111319] px-2.5 py-2 text-[13px] text-white focus:border-[#FF5516]/60 focus:outline-none"
+                      className="min-h-[40px] w-full rounded-lg border border-white/[0.1] bg-[#111319] px-2.5 py-2 text-[13px] text-white focus:border-accent/60 focus:outline-none"
                     >
                       {WIKI_DOMAINS.map((d) => (
                         <option key={d} value={d}>
@@ -1299,7 +1300,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handlePublishStudioPaper()}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#FF5516] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#ff6933]"
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-control px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-accent"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>Publish to Wiki &amp; Train Agent Army + JEPA</span>
@@ -1324,7 +1325,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                         )}
                         <span className="text-[13.5px] font-semibold text-white">
                           {studioResult.verified
-                            ? `Tier-1 Verified (${studioResult.theoremName})`
+                            ? `${verificationLabel(studioResult.compilerMode).short} (${studioResult.theoremName})`
                             : 'Quarantined — Failed Lean 4 Gate'}
                         </span>
                       </div>
@@ -1368,7 +1369,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setDomainFilter(activePaper.domain)}
-                        className="text-[#D2D6E2] hover:text-[#FF7A45]"
+                        className="text-[#D2D6E2] hover:text-accent"
                       >
                         {WIKI_DOMAIN_META[activePaper.domain].label}
                       </button>
@@ -1379,7 +1380,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                         type="button"
                         disabled={isDrafting}
                         onClick={() => void handleAttackAndHardenArticle(activePaper)}
-                        className="inline-flex items-center gap-1 font-medium text-[#FF7A45] hover:text-white disabled:opacity-50"
+                        className="inline-flex items-center gap-1 font-medium text-emphasis hover:text-white disabled:opacity-50"
                       >
                         <Swords className="h-3.5 w-3.5" />
                         <span>Attack &amp; Harden</span>
@@ -1509,7 +1510,9 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                       <div className="flex items-baseline justify-between gap-2 py-2">
                         <dt className="text-[#858B9D]">Verifier</dt>
                         <dd className="font-mono text-[11px] text-[#D4D8E4]">
-                          {activePaper.compilerMode === 'lean4_kernel' ? 'Lean 4 Kernel' : 'Core AST'}
+                          <span title={verificationLabel(activePaper.compilerMode).detail}>
+                            {verificationLabel(activePaper.compilerMode).short}
+                          </span>
                         </dd>
                       </div>
                       <div className="flex items-baseline justify-between gap-2 py-2">
@@ -1548,7 +1551,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setWorkspaceMode('army')}
-                        className="inline-flex w-full items-center justify-between text-[11.5px] text-[#FF7A45] hover:text-white"
+                        className="inline-flex w-full items-center justify-between text-[11.5px] text-emphasis hover:text-white"
                       >
                         <span>Open AGI Agent Army ({army.totalUnitsDeployed})</span>
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -1573,7 +1576,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                     className="my-5 inline-block min-w-[230px] rounded-lg border border-white/[0.09] bg-[#13151C] px-4 py-3 text-[12.5px]"
                   >
                     <div className="mb-1.5 font-semibold text-white">Contents</div>
-                    <ol className="space-y-1 text-[#9AB8E8]">
+                    <ol className="space-y-1 text-[#B2B7BE]">
                       <li>
                         <a href="#wiki-sec-findings" className="hover:text-white hover:underline">
                           1 Key Findings
@@ -1730,12 +1733,12 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                         value={articleQuestion}
                         onChange={(e) => setArticleQuestion(e.target.value)}
                         placeholder={`Ask a question grounded in ${activePaper.theoremName}…`}
-                        className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0B0D12] px-3 py-2 text-[13px] text-white placeholder-[#6D7384] focus:border-[#FF5516]/60 focus:outline-none"
+                        className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0B0D12] px-3 py-2 text-[13px] text-white placeholder-[#6D7384] focus:border-accent/60 focus:outline-none"
                       />
                       <button
                         type="submit"
                         disabled={!articleQuestion.trim()}
-                        className="min-h-[40px] shrink-0 rounded-lg border border-white/[0.12] bg-[#171A23] px-4 py-2 text-[12.5px] font-medium text-white transition-colors hover:border-[#FF5516]/60 disabled:opacity-45 whitespace-nowrap"
+                        className="min-h-[40px] shrink-0 rounded-lg border border-white/[0.12] bg-[#171A23] px-4 py-2 text-[12.5px] font-medium text-white transition-colors hover:border-accent/60 disabled:opacity-45 whitespace-nowrap"
                       >
                         Add Verified Q&amp;A
                       </button>
@@ -1763,7 +1766,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                   {relatedArticles.length > 0 && (
                     <section id="wiki-sec-lineage" className="mt-8 border-t border-white/[0.1] pt-5">
                       <div className="flex items-center gap-2 text-[14px] font-semibold text-white">
-                        <GitBranch className="h-4 w-4 text-[#FF5516]" />
+                        <GitBranch className="h-4 w-4 text-emphasis" />
                         <span>Related Theorems &amp; Proof Backlinks</span>
                       </div>
                       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1823,7 +1826,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
         </div>
       )}
 
-      {/* Slide-Over Local Wiki Agent + Exclusive Gemini Wiki Research Drawer */}
+      {/* Slide-Over Local Wiki Agent + local Wiki Research drawer */}
       {chatDrawerOpen && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
@@ -1837,7 +1840,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
               <div>
                 <h2 className="text-[14px] font-semibold text-white">Wiki &amp; Agent Army Chat</h2>
                 <p className="font-mono text-[10.5px] text-[#858B9D]">
-                  100% local Q15 engine · optional Gemini strictly for Wiki Research
+                  100% local Q15 engine · Wiki Research runs on local sources
                 </p>
               </div>
               <button
@@ -1861,7 +1864,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                   key={preset}
                   type="button"
                   onClick={() => void submitChatPrompt(preset)}
-                  className="min-h-[32px] rounded border border-white/[0.1] bg-[#181B24] px-2.5 py-1 text-[11px] text-[#CFD3DF] transition-colors hover:border-[#FF5516]/50 hover:text-white"
+                  className="min-h-[32px] rounded border border-white/[0.1] bg-[#181B24] px-2.5 py-1 text-[11px] text-[#CFD3DF] transition-colors hover:border-accent/50 hover:text-white"
                 >
                   {preset}
                 </button>
@@ -1898,9 +1901,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                           content: data.summary || 'Wiki research brief completed.',
                           createdAtMs: Date.now(),
                           actionNote:
-                            data.source === 'gemini_wiki_research'
-                              ? 'Gemini Wiki Research'
-                              : 'Local JEPA Wiki Fallback',
+                            'Local Wiki Research',
                         },
                       ]);
                     } catch {
@@ -1918,7 +1919,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                   }}
                   className="min-h-[32px] rounded border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20"
                 >
-                  Wiki Research Brief (Gemini)
+                  Wiki Research Brief (local)
                 </button>
               )}
             </div>
@@ -1929,7 +1930,7 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                   key={msg.id}
                   className={`rounded-lg px-3 py-2.5 text-[12.5px] leading-relaxed ${
                     msg.role === 'user'
-                      ? 'ml-6 border border-[#FF5516]/30 bg-[#FF5516]/12 text-white'
+                      ? 'ml-6 border border-line-strong bg-tint text-white'
                       : 'border border-white/[0.08] bg-[#171A23] text-[#D7DBE6]'
                   }`}
                 >
@@ -1957,12 +1958,12 @@ export const LeanWikiView: React.FC<LeanWikiViewProps> = ({
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   placeholder="Ask, deploy army campaign, or draft Lean paper…"
-                  className="min-h-[42px] min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0B0D12] px-3 py-2 text-[13px] text-white placeholder-[#6D7384] focus:border-[#FF5516]/60 focus:outline-none"
+                  className="min-h-[42px] min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#0B0D12] px-3 py-2 text-[13px] text-white placeholder-[#6D7384] focus:border-accent/60 focus:outline-none"
                 />
                 <button
                   type="submit"
                   aria-label="Send wiki prompt"
-                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg bg-[#FF5516] text-white hover:bg-[#ff6933]"
+                  className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg bg-control text-white hover:bg-accent"
                 >
                   <Send className="h-4 w-4" />
                 </button>

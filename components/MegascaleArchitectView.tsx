@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { verificationLabel } from '../lib/verificationLabel';
 import {
   Activity,
   ArrowRight,
@@ -82,11 +83,11 @@ interface MegascaleArchitectViewProps {
 type ArchitectStageTab = 'blueprint' | 'scaling' | 'proof';
 
 const ARCH_COLORS: Record<MegascaleArchId, string> = {
-  planar_baseline: '#FB7185',
-  qldpc_erasure_sc: '#FF5516',
-  neutral_atom_tweezer: '#22D3EE',
-  photonic_fbqc: '#A78BFA',
-  bosonic_cat_hybrid: '#34D399',
+  planar_baseline: '#CF928F',
+  qldpc_erasure_sc: '#B68D76',
+  neutral_atom_tweezer: '#B8BDC5',
+  photonic_fbqc: '#9DA1A9',
+  bosonic_cat_hybrid: '#9ABFAA',
 };
 
 const RADAR_AXES: Array<{ key: keyof ArchitectureSolution['radar']; label: string }> = [
@@ -308,7 +309,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
         const taught = onTeachJepa(fabricDomain, res.repairedLeanSource);
         setTeachResult(taught);
         onShowToast(
-          `Lean 4 certified "${res.theoremName}" (${res.compilerMode}) · JEPA OOD ${taught.oodBeforeQ15}→${taught.oodAfterQ15}`,
+          `${verificationLabel(res.compilerMode).short}: "${res.theoremName}" · JEPA OOD ${taught.oodBeforeQ15}→${taught.oodAfterQ15}`,
         );
       } else {
         setTeachResult(null);
@@ -606,7 +607,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                 onClick={() => handleApplyMissionPreset(preset.id)}
                 className={`rounded-md border px-2.5 py-1.5 text-left font-mono text-[11px] transition-colors whitespace-nowrap truncate ${
                   active
-                    ? 'border-[#FF5516] bg-[#FF5516]/12 text-white'
+                    ? 'border-line-strong bg-tint text-white'
                     : 'border-white/[0.08] bg-[#12141B] text-[#B8BCC8] hover:border-white/20 hover:text-white'
                 }`}
               >
@@ -642,7 +643,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
             onChange={(e) =>
               updateSpec({ targetLogicalQubits: logSliderToQubits(Number(e.target.value)) })
             }
-            className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+            className="h-1.5 w-full cursor-pointer accent-accent-muted"
           />
           <div className="flex justify-between font-mono text-[10px] tabular-nums text-[#6B7182]">
             <span>100</span>
@@ -667,7 +668,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
               step={1}
               value={spec.targetLogicalErrorExp}
               onChange={(e) => updateSpec({ targetLogicalErrorExp: Number(e.target.value) })}
-              className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+              className="h-1.5 w-full cursor-pointer accent-accent-muted"
             />
           </label>
 
@@ -685,7 +686,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
               step={1}
               value={spec.tGateBudgetExp}
               onChange={(e) => updateSpec({ tGateBudgetExp: Number(e.target.value) })}
-              className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+              className="h-1.5 w-full cursor-pointer accent-accent-muted"
             />
           </label>
         </div>
@@ -702,7 +703,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
             step={1}
             value={spec.targetRuntimeHours}
             onChange={(e) => updateSpec({ targetRuntimeHours: Number(e.target.value) })}
-            className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+            className="h-1.5 w-full cursor-pointer accent-accent-muted"
           />
         </label>
 
@@ -722,7 +723,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
             onChange={(e) =>
               updateSpec({ physicalErrorRate: Number((Number(e.target.value) / 10_000).toFixed(5)) })
             }
-            className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+            className="h-1.5 w-full cursor-pointer accent-accent-muted"
           />
         </label>
 
@@ -739,7 +740,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
               step={2}
               value={spec.erasureConversionPct}
               onChange={(e) => updateSpec({ erasureConversionPct: Number(e.target.value) })}
-              className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+              className="h-1.5 w-full cursor-pointer accent-accent-muted"
             />
           </label>
 
@@ -755,7 +756,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
               step={1}
               value={spec.activeComputeCorePct}
               onChange={(e) => updateSpec({ activeComputeCorePct: Number(e.target.value) })}
-              className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+              className="h-1.5 w-full cursor-pointer accent-accent-muted"
             />
           </label>
         </div>
@@ -780,7 +781,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
               step={1}
               value={spec.maxFacilityPowerMw}
               onChange={(e) => updateSpec({ maxFacilityPowerMw: Number(e.target.value) })}
-              className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+              className="h-1.5 w-full cursor-pointer accent-accent-muted"
             />
           </label>
 
@@ -796,7 +797,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
               step={0.5}
               value={spec.maxCryoBudgetWatts}
               onChange={(e) => updateSpec({ maxCryoBudgetWatts: Number(e.target.value) })}
-              className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+              className="h-1.5 w-full cursor-pointer accent-accent-muted"
             />
           </label>
 
@@ -812,7 +813,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
               step={0.5}
               value={spec.maxDecoderLatencyUs}
               onChange={(e) => updateSpec({ maxDecoderLatencyUs: Number(e.target.value) })}
-              className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+              className="h-1.5 w-full cursor-pointer accent-accent-muted"
             />
           </label>
 
@@ -830,7 +831,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
               step={10}
               value={spec.interconnectBellRateMhz}
               onChange={(e) => updateSpec({ interconnectBellRateMhz: Number(e.target.value) })}
-              className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+              className="h-1.5 w-full cursor-pointer accent-accent-muted"
             />
           </label>
         </div>
@@ -898,14 +899,14 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
             onChange={(e) => setScenarioDraftName(e.target.value)}
             placeholder="Name snapshot…"
             maxLength={48}
-            className="min-w-0 flex-1 rounded-md border border-white/[0.1] bg-[#101218] px-2.5 py-1.5 text-xs text-white placeholder-[#686E7F] focus:border-[#FF5516] focus:outline-none"
+            className="min-w-0 flex-1 rounded-md border border-white/[0.1] bg-[#101218] px-2.5 py-1.5 text-xs text-white placeholder-[#686E7F] focus:border-accent focus:outline-none"
           />
           <button
             type="button"
             onClick={handleSaveScenario}
             className="inline-flex items-center gap-1 rounded-md border border-white/[0.12] bg-[#1A1D27] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08] whitespace-nowrap shrink-0"
           >
-            <FolderPlus className="h-3.5 w-3.5 text-[#FF5516]" />
+            <FolderPlus className="h-3.5 w-3.5 text-emphasis" />
             Save
           </button>
         </div>
@@ -942,7 +943,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <Compass className="h-5 w-5 text-[#FF5516] shrink-0" />
+            <Compass className="h-5 w-5 text-emphasis shrink-0" />
             <h1 className="text-lg font-semibold tracking-tight text-white sm:text-xl">
               10k-Qubit Backwards Architect
             </h1>
@@ -987,7 +988,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
             onClick={() => setMobileControlsOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#161922] px-3 py-2 text-xs font-medium text-white hover:bg-white/[0.08] lg:hidden whitespace-nowrap shrink-0"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#FF5516]" />
+            <SlidersHorizontal className="h-3.5 w-3.5 text-emphasis" />
             Controls
           </button>
           <button
@@ -1007,7 +1008,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
             type="button"
             onClick={() => void handleDeployBlueprint()}
             disabled={deployingMesh}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF5516] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#e64a10] disabled:opacity-60 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-control px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent disabled:opacity-60 whitespace-nowrap shrink-0"
           >
             {deployingMesh ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1066,7 +1067,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                     onClick={() => setSelectedArchId(arch.id as NonConvexArchId)}
                     className={`rounded-xl border p-3.5 text-left transition-colors ${
                       isSelected
-                        ? 'border-[#FF5516] bg-[#191D28]'
+                        ? 'border-line-strong bg-[#191D28]'
                         : 'border-white/[0.08] bg-[#141720] hover:border-white/20 hover:bg-[#171A24]'
                     }`}
                   >
@@ -1146,7 +1147,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       active ? 'text-white' : 'text-[#8C919F] hover:text-white'
                     }`}
                   >
-                    <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#FF5516]' : ''}`} />
+                    <Icon className={`h-3.5 w-3.5 ${active ? 'text-emphasis' : ''}`} />
                     <span>{tab.label}</span>
                     {tab.id === 'proof' && isCompileResultFresh && compileResult && (
                       <span
@@ -1158,7 +1159,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       </span>
                     )}
                     {active && (
-                      <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#FF5516]" />
+                      <span className="absolute inset-x-0 bottom-0 h-[2px] bg-accent-muted" />
                     )}
                   </button>
                 );
@@ -1204,9 +1205,9 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       strokeDasharray="4 4"
                       fill="none"
                     />
-                    <polygon points="245,99 253,103 245,107" fill="#FF5516" />
-                    <polygon points="485,99 493,103 485,107" fill="#22D3EE" />
-                    <polygon points="725,99 733,103 725,107" fill="#34D399" />
+                    <polygon points="245,99 253,103 245,107" fill="#B68D76" />
+                    <polygon points="485,99 493,103 485,107" fill="#B8BDC5" />
+                    <polygon points="725,99 733,103 725,107" fill="#9ABFAA" />
 
                     {/* Stage 1: Destination Target */}
                     <rect
@@ -1216,10 +1217,10 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       height="178"
                       rx="10"
                       fill="#10131B"
-                      stroke="#FF5516"
+                      stroke="#B68D76"
                       strokeOpacity="0.6"
                     />
-                    <text x="22" y="36" fill="#FF8C5A" fontSize="10" fontFamily="monospace">
+                    <text x="22" y="36" fill="#D0A58E" fontSize="10" fontFamily="monospace">
                       01 · DESTINATION TARGET
                     </text>
                     <text x="22" y="64" fill="#FFFFFF" fontSize="20" fontWeight="700" fontFamily="monospace">
@@ -1237,7 +1238,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                     <text x="22" y="156" fill="#8C919F" fontSize="10" fontFamily="monospace">
                       p_phys={(spec.physicalErrorRate * 100).toFixed(3)}% · R_e={spec.erasureConversionPct}%
                     </text>
-                    <text x="22" y="176" fill="#22D3EE" fontSize="10" fontFamily="monospace">
+                    <text x="22" y="176" fill="#B8BDC5" fontSize="10" fontFamily="monospace">
                       Code distance d = {selectedSolution.codeDistance}
                     </text>
 
@@ -1251,7 +1252,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       fill="#10131B"
                       stroke="rgba(255,255,255,0.14)"
                     />
-                    <text x="267" y="36" fill="#22D3EE" fontSize="10" fontFamily="monospace">
+                    <text x="267" y="36" fill="#B8BDC5" fontSize="10" fontFamily="monospace">
                       02 · TIERED MEMORY + T
                     </text>
                     <text x="267" y="62" fill="#FFFFFF" fontSize="12" fontWeight="600" fontFamily="monospace">
@@ -1283,13 +1284,13 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       fill="#10131B"
                       stroke="rgba(255,255,255,0.14)"
                     />
-                    <text x="507" y="36" fill="#A78BFA" fontSize="10" fontFamily="monospace">
+                    <text x="507" y="36" fill="#9DA1A9" fontSize="10" fontFamily="monospace">
                       03 · MODULAR RACKS
                     </text>
                     <text x="507" y="64" fill="#FFFFFF" fontSize="18" fontWeight="700" fontFamily="monospace">
                       {formatCompactNumber(selectedSolution.totalPhysQubits)} phys
                     </text>
-                    <text x="507" y="86" fill="#34D399" fontSize="11" fontFamily="monospace">
+                    <text x="507" y="86" fill="#9ABFAA" fontSize="11" fontFamily="monospace">
                       {selectedSolution.compressionVsPlanar.toFixed(1)}× below planar
                     </text>
                     <text x="507" y="110" fill="#B8BCC8" fontSize="10.5" fontFamily="monospace">
@@ -1315,23 +1316,23 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       fill="#10131B"
                       stroke={
                         selectedSolution.status === 'ok'
-                          ? '#34D399'
+                          ? '#9ABFAA'
                           : selectedSolution.status === 'marginal'
-                          ? '#FBBF24'
-                          : '#FB7185'
+                          ? '#EBBFA7'
+                          : '#CF928F'
                       }
                       strokeOpacity="0.65"
                     />
-                    <text x="747" y="36" fill="#34D399" fontSize="10" fontFamily="monospace">
+                    <text x="747" y="36" fill="#9ABFAA" fontSize="10" fontFamily="monospace">
                       04 · 6 WALL CHECKS
                     </text>
                     {selectedSolution.walls.map((w, idx) => {
                       const fill =
                         w.status === 'ok'
-                          ? '#34D399'
+                          ? '#9ABFAA'
                           : w.status === 'marginal'
-                          ? '#FBBF24'
-                          : '#FB7185';
+                          ? '#EBBFA7'
+                          : '#CF928F';
                       const sym = w.status === 'ok' ? '●' : w.status === 'marginal' ? '▲' : '✖';
                       return (
                         <text
@@ -1401,10 +1402,10 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                                 width: `${pct}%`,
                                 backgroundColor:
                                   idx === 0
-                                    ? '#FB7185'
+                                    ? '#CF928F'
                                     : isFinal
                                     ? ARCH_COLORS[selectedSolution.id]
-                                    : '#22D3EE',
+                                    : '#B8BDC5',
                               }}
                             />
                           </div>
@@ -1440,7 +1441,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                           setSpec(sensitivityLevers[0].applyPatch(spec));
                           onShowToast(`Applied lever: ${sensitivityLevers[0].label}`);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#FF5516]/50 bg-[#FF5516]/12 px-2.5 py-1.5 text-[11px] font-semibold text-[#FF8C5A] hover:bg-[#FF5516]/20 whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-tint px-2.5 py-1.5 text-[11px] font-semibold text-emphasis hover:bg-accent/20 whitespace-nowrap shrink-0"
                       >
                         <Sparkles className="h-3 w-3" />
                         Apply Top Lever
@@ -1557,7 +1558,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       onClick={() => setScalingMetric('qubits')}
                       className={`rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap ${
                         scalingMetric === 'qubits'
-                          ? 'bg-[#FF5516] text-white'
+                          ? 'bg-control text-white'
                           : 'text-[#8C919F] hover:text-white'
                       }`}
                     >
@@ -1568,7 +1569,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       onClick={() => setScalingMetric('power')}
                       className={`rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap ${
                         scalingMetric === 'power'
-                          ? 'bg-[#FF5516] text-white'
+                          ? 'bg-control text-white'
                           : 'text-[#8C919F] hover:text-white'
                       }`}
                     >
@@ -1644,7 +1645,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                           y1={scalingChart.powerCeilingY}
                           x2={scalingChart.width - scalingChart.padR}
                           y2={scalingChart.powerCeilingY}
-                          stroke="#FBBF24"
+                          stroke="#EBBFA7"
                           strokeDasharray="5 4"
                           strokeWidth="1.2"
                         />
@@ -1652,7 +1653,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                           x={scalingChart.width - scalingChart.padR - 4}
                           y={scalingChart.powerCeilingY - 5}
                           textAnchor="end"
-                          fill="#FBBF24"
+                          fill="#EBBFA7"
                           fontSize="10"
                           fontFamily="monospace"
                         >
@@ -1667,14 +1668,14 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       y1={scalingChart.padT}
                       x2={scalingChart.targetX}
                       y2={scalingChart.height - scalingChart.padB}
-                      stroke="#FF5516"
+                      stroke="#B68D76"
                       strokeDasharray="3 3"
                       strokeOpacity="0.8"
                     />
                     <text
                       x={scalingChart.targetX + 4}
                       y={scalingChart.padT + 10}
-                      fill="#FF8C5A"
+                      fill="#D0A58E"
                       fontSize="10"
                       fontFamily="monospace"
                     >
@@ -1854,7 +1855,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       <select
                         value={compareArchId}
                         onChange={(e) => setCompareArchId(e.target.value as MegascaleArchId)}
-                        className="rounded-md border border-white/[0.12] bg-[#101218] px-2.5 py-1 font-mono text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                        className="rounded-md border border-white/[0.12] bg-[#101218] px-2.5 py-1 font-mono text-xs text-white focus:border-accent focus:outline-none"
                       >
                         {bundle.all.map((a) => (
                           <option key={a.id} value={a.id}>
@@ -2012,7 +2013,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                               arch.isBaseline
                                 ? 'bg-rose-950/10 text-[#9AA0B0]'
                                 : isSel
-                                ? 'bg-[#FF5516]/10 text-white cursor-pointer'
+                                ? 'bg-tint text-white cursor-pointer'
                                 : 'hover:bg-white/[0.03] text-[#D2D6E2] cursor-pointer'
                             }`}
                           >
@@ -2100,7 +2101,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       type="button"
                       onClick={() => void handleRunLeanVerification()}
                       disabled={verifyingLean}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF5516] px-4 py-2 text-xs font-semibold text-white hover:bg-[#e5490e] disabled:opacity-60 whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-control px-4 py-2 text-xs font-semibold text-white hover:bg-accent disabled:opacity-60 whitespace-nowrap shrink-0"
                     >
                       {verifyingLean ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2286,7 +2287,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                     type="button"
                     onClick={() => void handleDeployBlueprint()}
                     disabled={deployingMesh}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF5516] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#e5490e] disabled:opacity-60 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-control px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
                     <Network className="h-3.5 w-3.5" />
                     Deploy Rack Fleet to Mesh &amp; JEPA
@@ -2320,7 +2321,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#1A1E29] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/[0.08] whitespace-nowrap shrink-0"
                   >
-                    <MessageSquare className="h-3.5 w-3.5 text-[#FF8C5A]" />
+                    <MessageSquare className="h-3.5 w-3.5 text-emphasis" />
                     Discuss Blueprint in Chat
                   </button>
 

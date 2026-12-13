@@ -456,7 +456,7 @@ export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
               onClick={() => onSelectQubit(qs.qubitId)}
               className={`min-h-[36px] sm:min-h-0 shrink-0 rounded px-2.5 py-1 font-mono text-[11px] transition-colors ${
                 logicalIdx === qs.qubitId
-                  ? 'bg-[#FF5516] text-white'
+                  ? 'bg-control text-white'
                   : 'border border-white/[0.08] bg-[#111114] text-[#8E8E98] hover:text-white'
               }`}
             >
@@ -471,8 +471,8 @@ export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
               <div ref={mountRef} className="h-[240px] sm:h-[340px] w-full bg-[#060609]" />
               <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 sm:right-auto flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-white/[0.08] bg-[#08080C]/95 px-2.5 py-1 font-mono text-[10px] sm:text-[10.5px] text-[#8E8E98]">
                 <span>Drag to orbit 3D gimbal</span>
-                <span className="inline-flex items-center gap-1.5 text-[#FF5516]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#FF5516]" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-emphasis">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent-muted" aria-hidden="true" />
                   |ψ⟩ Vector
                 </span>
                 <span className="text-emerald-400">— φ Phase trace</span>
@@ -517,11 +517,11 @@ export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
               <div>
                 <div className="flex justify-between text-[11px]">
                   <span className="text-[#D4D4DC]">P(|1⟩) = |β|²</span>
-                  <span className="text-[#FF5516]">{(activeState.prob1 * 100).toFixed(1)}%</span>
+                  <span className="text-emphasis">{(activeState.prob1 * 100).toFixed(1)}%</span>
                 </div>
                 <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-[#18181D]">
                   <div
-                    className="h-full bg-[#FF5516]"
+                    className="h-full bg-accent-muted"
                     style={{ width: `${Math.min(100, activeState.prob1 * 100)}%` }}
                   />
                 </div>

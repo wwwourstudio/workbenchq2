@@ -37,7 +37,7 @@ export function renderInlineMarkdown(text: string): React.ReactNode[] {
       return (
         <code
           key={i}
-          className="rounded border border-white/[0.08] bg-[#141419] px-1.5 py-0.5 font-mono text-[12px] text-[#FF8C5A]"
+          className="rounded border border-white/[0.08] bg-[#141419] px-1.5 py-0.5 font-mono text-[12px] text-emphasis"
         >
           {tok.slice(1, -1)}
         </code>
@@ -54,7 +54,7 @@ export function renderInlineMarkdown(text: string): React.ReactNode[] {
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[#FF8C5A] underline decoration-[#FF5516]/60 underline-offset-2 hover:text-white"
+            className="text-emphasis underline decoration-accent-muted underline-offset-2 hover:text-white"
           >
             {label}
           </a>
@@ -110,7 +110,7 @@ const CodeBlockCard: React.FC<{
             <button
               type="button"
               onClick={() => onLoadQasmToComposer(codeBody, false)}
-              className="rounded border border-[#FF5516]/60 bg-[#FF5516]/15 px-2.5 py-1 font-medium text-white whitespace-nowrap hover:bg-[#FF5516]/30"
+              className="rounded border border-line-strong bg-tint px-2.5 py-1 font-medium text-white whitespace-nowrap hover:bg-accent/30"
             >
               Load in Composer
             </button>
@@ -300,7 +300,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
                 className={`my-2 space-y-1.5 pl-4 text-[#D4D4DC] ${compact ? 'text-[13.5px]' : 'text-[14px]'}`}
               >
                 {items.map((it, ii) => (
-                  <li key={ii} className="list-disc leading-relaxed marker:text-[#FF5516]">
+                  <li key={ii} className="list-disc leading-relaxed marker:text-emphasis">
                     {renderInlineMarkdown(it)}
                   </li>
                 ))}

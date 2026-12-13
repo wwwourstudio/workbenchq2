@@ -119,7 +119,7 @@ const TelemetrySparkline: React.FC<SparklineProps> = ({
           y1={thresholdY}
           x2={width}
           y2={thresholdY}
-          stroke="rgba(255, 85, 22, 0.45)"
+          stroke="rgba(182, 141, 118, 0.45)"
           strokeDasharray="3 3"
           strokeWidth="1"
         />
@@ -340,7 +340,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
               <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-[#8E94A4]">
                 <span>JEPA Module Inspector</span>
                 <span className="text-[#565C6E]">·</span>
-                <span className="text-[#FF8654]">{activeRelease?.versionLabel ?? 'v1.0.1'}</span>
+                <span className="text-emphasis">{activeRelease?.versionLabel ?? 'v1.0.1'}</span>
                 <span className="text-[#565C6E]">·</span>
                 <span
                   className={
@@ -362,7 +362,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                   aria-label="Select studio module to inspect"
                   value={moduleId}
                   onChange={(e) => onSelectModule(e.target.value as StudioModuleId)}
-                  className="min-w-0 flex-1 truncate rounded-lg border border-white/[0.1] bg-[#1B1E27] px-2.5 py-1.5 font-display text-sm font-semibold text-white focus:border-[#FF5516] focus:outline-none"
+                  className="min-w-0 flex-1 truncate rounded-lg border border-white/[0.1] bg-[#1B1E27] px-2.5 py-1.5 font-display text-sm font-semibold text-white focus:border-accent focus:outline-none"
                 >
                   {STUDIO_MODULE_IDS.map((id) => (
                     <option key={id} value={id}>
@@ -407,7 +407,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
               onClick={() => setView('telemetry')}
               className={`inline-flex items-center gap-1.5 border-b-2 pb-2 transition-colors whitespace-nowrap ${
                 view === 'telemetry'
-                  ? 'border-[#FF5516] text-white'
+                  ? 'border-line-strong text-white'
                   : 'border-transparent text-[#8D93A3] hover:text-white'
               }`}
             >
@@ -419,14 +419,14 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
               onClick={() => setView('policy')}
               className={`inline-flex items-center gap-1.5 border-b-2 pb-2 transition-colors whitespace-nowrap ${
                 view === 'policy'
-                  ? 'border-[#FF5516] text-white'
+                  ? 'border-line-strong text-white'
                   : 'border-transparent text-[#8D93A3] hover:text-white'
               }`}
             >
               <Sliders className="h-3.5 w-3.5" />
               Policy &amp; Genome
               {policyDirtyKeys.length > 0 && (
-                <span className="font-mono text-[10px] text-[#FF8654]">({policyDirtyKeys.length})</span>
+                <span className="font-mono text-[10px] text-emphasis">({policyDirtyKeys.length})</span>
               )}
             </button>
             <button
@@ -434,7 +434,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
               onClick={() => setView('fleet')}
               className={`border-b-2 pb-2 transition-colors whitespace-nowrap ${
                 view === 'fleet'
-                  ? 'border-[#FF5516] text-white'
+                  ? 'border-line-strong text-white'
                   : 'border-transparent text-[#8D93A3] hover:text-white'
               }`}
             >
@@ -448,7 +448,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
               onClose();
               onOpenReleases();
             }}
-            className="inline-flex items-center gap-1.5 pb-2 font-mono text-[11px] text-[#FF8654] transition-colors hover:text-[#FF5516] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 pb-2 font-mono text-[11px] text-emphasis transition-colors hover:text-accent whitespace-nowrap"
           >
             <History className="h-3.5 w-3.5" />
             Releases ({snapshot.releases.length})
@@ -560,7 +560,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                         : `Evaluated ${desc.shortLabel} — operating at optimal Q15 calibration.`,
                     });
                   }}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#FF5516] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#ff6933]"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-control px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   Evolve Now
@@ -632,7 +632,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                     values={series.commits}
                     threshold={desc.commitBudgetMs}
                     unit="ms"
-                    stroke={mod.metrics.p95CommitMs > desc.commitBudgetMs ? '#F59E0B' : '#34D399'}
+                    stroke={mod.metrics.p95CommitMs > desc.commitBudgetMs ? '#D4A992' : '#9ABFAA'}
                     label="Commit p95"
                     currentText={`${mod.metrics.p95CommitMs}ms`}
                     budgetText={`budget ${desc.commitBudgetMs}ms`}
@@ -641,7 +641,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                     values={series.frameDeltas}
                     threshold={24}
                     unit="ms"
-                    stroke={mod.metrics.avgFrameDeltaMs > 24 ? '#F59E0B' : '#38BDF8'}
+                    stroke={mod.metrics.avgFrameDeltaMs > 24 ? '#D4A992' : '#ABAFB7'}
                     label="Frame Delta"
                     currentText={`${mod.metrics.avgFrameDeltaMs}ms`}
                     budgetText={`drops ${mod.metrics.droppedFrames}`}
@@ -723,12 +723,12 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                     {moduleHistory.map(({ rel, change }, idx) => (
                       <div key={`${rel.id}_${idx}`} className="p-3 text-xs">
                         <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                          <span className="text-[#FF8654]">{rel.versionLabel}</span>
+                          <span className="text-emphasis">{rel.versionLabel}</span>
                           <span className="text-[#8E94A4]">{change.parameter}</span>
                         </div>
                         <div className="mt-1 font-mono text-[11.5px] tabular-nums text-white">
                           <span className="text-[#8E94A4]">{change.beforeValue}</span>
-                          <span className="mx-1.5 text-[#FF8654]">→</span>
+                          <span className="mx-1.5 text-emphasis">→</span>
                           <span>{change.afterValue}</span>
                         </div>
                         <p className="mt-1 text-[11.5px] leading-relaxed text-[#9A9FA8]">{change.reason}</p>
@@ -775,7 +775,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                           onClick={() => setDraftPolicy((p) => ({ ...p, density: opt }))}
                           className={`rounded px-2.5 py-1 transition-colors ${
                             draftPolicy.density === opt
-                              ? 'bg-[#FF5516] text-white'
+                              ? 'bg-control text-white'
                               : 'text-[#9096A6] hover:text-white'
                           }`}
                         >
@@ -799,7 +799,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                           onClick={() => setDraftPolicy((p) => ({ ...p, motionMode: opt }))}
                           className={`rounded px-2.5 py-1 transition-colors ${
                             draftPolicy.motionMode === opt
-                              ? 'bg-[#FF5516] text-white'
+                              ? 'bg-control text-white'
                               : 'text-[#9096A6] hover:text-white'
                           }`}
                         >
@@ -825,7 +825,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                       }
                       className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
                         draftPolicy.collapseSecondaryPanels
-                          ? 'border-[#FF5516]/60 bg-[#FF5516]/15 text-[#FF9B73]'
+                          ? 'border-line-strong bg-tint text-emphasis'
                           : 'border-white/[0.1] bg-[#1A1D26] text-[#9096A6] hover:text-white'
                       }`}
                     >
@@ -858,7 +858,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                   <div className="space-y-1.5 px-3.5 py-2.5">
                     <div className="flex items-center justify-between font-mono text-[11.5px] tabular-nums">
                       <span className="text-white">tickThrottleMs</span>
-                      <span className="text-[#FF8654]">
+                      <span className="text-emphasis">
                         {draftPolicy.tickThrottleMs}ms{' '}
                         <span className="text-[#6E7485]">[60–400]</span>
                       </span>
@@ -873,7 +873,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                       onChange={(e) =>
                         setDraftPolicy((p) => ({ ...p, tickThrottleMs: Number(e.target.value) }))
                       }
-                      className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+                      className="h-1.5 w-full cursor-pointer accent-accent-muted"
                     />
                   </div>
 
@@ -881,7 +881,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                   <div className="space-y-1.5 px-3.5 py-2.5">
                     <div className="flex items-center justify-between font-mono text-[11.5px] tabular-nums">
                       <span className="text-white">renderWindowSize</span>
-                      <span className="text-[#FF8654]">
+                      <span className="text-emphasis">
                         {draftPolicy.renderWindowSize} rows{' '}
                         <span className="text-[#6E7485]">[12–120]</span>
                       </span>
@@ -896,7 +896,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                       onChange={(e) =>
                         setDraftPolicy((p) => ({ ...p, renderWindowSize: Number(e.target.value) }))
                       }
-                      className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+                      className="h-1.5 w-full cursor-pointer accent-accent-muted"
                     />
                   </div>
 
@@ -904,7 +904,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                   <div className="space-y-1.5 px-3.5 py-2.5">
                     <div className="flex items-center justify-between font-mono text-[11.5px] tabular-nums">
                       <span className="text-white">streamFlushMs</span>
-                      <span className="text-[#FF8654]">
+                      <span className="text-emphasis">
                         {draftPolicy.streamFlushMs}ms{' '}
                         <span className="text-[#6E7485]">[16–120]</span>
                       </span>
@@ -919,7 +919,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                       onChange={(e) =>
                         setDraftPolicy((p) => ({ ...p, streamFlushMs: Number(e.target.value) }))
                       }
-                      className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+                      className="h-1.5 w-full cursor-pointer accent-accent-muted"
                     />
                   </div>
 
@@ -927,7 +927,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                   <div className="space-y-1.5 px-3.5 py-2.5">
                     <div className="flex items-center justify-between font-mono text-[11.5px] tabular-nums">
                       <span className="text-white">maxPayloadChars</span>
-                      <span className="text-[#FF8654]">
+                      <span className="text-emphasis">
                         {draftPolicy.maxPayloadChars.toLocaleString()}{' '}
                         <span className="text-[#6E7485]">[2k–24k]</span>
                       </span>
@@ -942,7 +942,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                       onChange={(e) =>
                         setDraftPolicy((p) => ({ ...p, maxPayloadChars: Number(e.target.value) }))
                       }
-                      className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+                      className="h-1.5 w-full cursor-pointer accent-accent-muted"
                     />
                   </div>
 
@@ -958,8 +958,8 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
 
                 {/* Apply / Discard Sticky Action Bar */}
                 {policyDirtyKeys.length > 0 && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#FF5516]/40 bg-[#FF5516]/10 px-3.5 py-2.5">
-                    <span className="font-mono text-[11px] text-[#FFD3C2]">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-line-strong bg-tint px-3.5 py-2.5">
+                    <span className="font-mono text-[11px] text-[#F0C7B1]">
                       {policyDirtyKeys.length} unsaved {policyDirtyKeys.length === 1 ? 'change' : 'changes'}
                     </span>
                     <div className="flex items-center gap-2">
@@ -973,7 +973,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                       <button
                         type="button"
                         onClick={handleApplyPolicyDraft}
-                        className="rounded-md bg-[#FF5516] px-3 py-1 text-xs font-semibold text-white hover:bg-[#ff6a33]"
+                        className="rounded-md bg-control px-3 py-1 text-xs font-semibold text-white hover:bg-accent"
                       >
                         Apply &amp; Seal
                       </button>
@@ -1003,7 +1003,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                           <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/[0.15]" />
                           <div
                             className={`absolute top-0 bottom-0 rounded-full ${
-                              positive ? 'bg-[#FF5516]' : 'bg-cyan-400'
+                              positive ? 'bg-accent-muted' : 'bg-cyan-400'
                             }`}
                             style={{
                               left: positive ? '50%' : `${50 - normPct / 2}%`,
@@ -1039,7 +1039,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                   onClick={() => jepaModuleEvolution.setGlobalAutoEvolve(!snapshot.autoEvolveEnabled)}
                   className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                     snapshot.autoEvolveEnabled
-                      ? 'bg-[#FF5516] text-white hover:bg-[#ff6a33]'
+                      ? 'bg-control text-white hover:bg-accent'
                       : 'border border-white/[0.14] bg-[#181A21] text-[#D4D8E2] hover:text-white'
                   }`}
                 >
@@ -1055,7 +1055,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                   value={fleetSearch}
                   onChange={(e) => setFleetSearch(e.target.value)}
                   placeholder="Filter 11 studio modules..."
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#111318] py-2 pl-8 pr-3 text-xs text-white placeholder-[#6D7384] focus:border-[#FF5516] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#111318] py-2 pl-8 pr-3 text-xs text-white placeholder-[#6D7384] focus:border-accent focus:outline-none"
                 />
               </div>
 
@@ -1095,7 +1095,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                               {MODULE_DISPLAY_NAMES[id]}
                             </span>
                             {selected && (
-                              <span className="font-mono text-[10px] text-[#FF8654]">Inspecting</span>
+                              <span className="font-mono text-[10px] text-emphasis">Inspecting</span>
                             )}
                           </div>
                           <div className="mt-1 flex items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#7E8494]">
@@ -1161,7 +1161,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
                     type="button"
                     disabled={serverCyclePending}
                     onClick={() => void handleServerCycle()}
-                    className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#FF8654] transition-colors hover:text-[#FF5516] disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 font-mono text-[11px] text-emphasis transition-colors hover:text-accent disabled:opacity-50"
                   >
                     <Cpu className={`h-3 w-3 ${serverCyclePending ? 'animate-spin' : ''}`} />
                     {serverCyclePending ? 'Evaluating...' : 'Evaluate Server'}

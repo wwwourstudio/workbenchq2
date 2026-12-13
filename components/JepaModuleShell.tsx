@@ -87,7 +87,7 @@ class ModuleErrorBoundary extends React.Component<BoundaryProps, BoundaryState> 
               <button
                 type="button"
                 onClick={this.handleRecover}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#FF5516] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#ff6a33]"
+                className="inline-flex items-center gap-2 rounded-lg bg-control px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Recover Module
@@ -225,7 +225,7 @@ export const JepaModuleShell: React.FC<JepaModuleShellProps> = ({
                 onClick={() => onOpenInspector(moduleId)}
                 aria-label={`Open JEPA inspector for ${MODULE_DISPLAY_NAMES[moduleId]} (${status.text})`}
                 aria-describedby={`wb-jepa-tip-${moduleId}`}
-                className={`flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.12] bg-[#14161D]/95 shadow-lg backdrop-blur-md transition-colors duration-150 hover:border-[#FF5516]/60 hover:bg-[#1B1E27] focus-visible:outline-2 focus-visible:outline-[#FF5516] ${status.toneClass}`}
+                className={`flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.12] bg-[#14161D]/95 shadow-lg backdrop-blur-md transition-colors duration-150 hover:border-accent/60 hover:bg-[#1B1E27] focus-visible:outline-2 focus-visible:outline-accent ${status.toneClass}`}
               >
                 <Cpu className="h-4 w-4" aria-hidden="true" />
               </button>

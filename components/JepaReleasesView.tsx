@@ -414,7 +414,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 onClick={() => setWorkspaceMode('snapshots')}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   workspaceMode === 'snapshots'
-                    ? 'bg-[#FF5516] text-white'
+                    ? 'bg-control text-white'
                     : 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
@@ -427,7 +427,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 onClick={() => setWorkspaceMode('fleet')}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   workspaceMode === 'fleet'
-                    ? 'bg-[#FF5516] text-white'
+                    ? 'bg-control text-white'
                     : 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
@@ -441,7 +441,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 setWorkspaceMode('snapshots');
                 setShowBackupInput((v) => !v);
               }}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-[#FF5516] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#ff6a33] whitespace-nowrap shrink-0"
+              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-control px-3 text-xs font-semibold text-white transition-colors hover:bg-accent whitespace-nowrap shrink-0"
             >
               <Archive className="h-3.5 w-3.5" />
               <span>Create Backup</span>
@@ -522,7 +522,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-[#DCE0EA] hover:bg-white/[0.06]"
                   >
-                    <ShieldCheck className="h-3.5 w-3.5 text-[#FF8654]" />
+                    <ShieldCheck className="h-3.5 w-3.5 text-emphasis" />
                     <span>Verify All SHA-256</span>
                   </button>
 
@@ -589,7 +589,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
               <button
                 type="button"
                 onClick={handleRunAudit}
-                className="font-mono text-[11px] text-[#FF8654] transition-colors hover:text-[#FF5516]"
+                className="font-mono text-[11px] text-emphasis transition-colors hover:text-accent"
               >
                 Verify All
               </button>
@@ -615,7 +615,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                 <div
                   className={`h-full transition-[width] duration-300 ${
-                    storagePct > 85 ? 'bg-rose-400' : storagePct > 65 ? 'bg-amber-400' : 'bg-[#FF5516]'
+                    storagePct > 85 ? 'bg-rose-400' : storagePct > 65 ? 'bg-amber-400' : 'bg-accent-muted'
                   }`}
                   style={{ width: `${Math.max(3, storagePct)}%` }}
                 />
@@ -642,7 +642,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
           <div className="flex flex-col justify-between gap-1.5 px-4 py-3 sm:px-5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-[#8E94A4]">Canary Auto-Revert</span>
-              <span className="font-mono text-xs font-semibold tabular-nums text-[#FF8654]">
+              <span className="font-mono text-xs font-semibold tabular-nums text-emphasis">
                 {snapshot.canaryWindowSec}s
               </span>
             </div>
@@ -657,7 +657,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 onChange={(e) => {
                   jepaModuleEvolution.setCanaryWindowSec(Number(e.target.value));
                 }}
-                className="h-1.5 w-full cursor-pointer accent-[#FF5516]"
+                className="h-1.5 w-full cursor-pointer accent-accent-muted"
               />
               <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-[#7E8494]">
                 <span>{MIN_CANARY_WINDOW_SEC}s</span>
@@ -720,12 +720,12 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
             onChange={(e) => setBackupLabel(e.target.value)}
             maxLength={140}
             placeholder="Optional milestone label (e.g., Pre-QAOA sweep calibrated snapshot)"
-            className="flex-1 rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-2 text-xs text-white placeholder-[#6D7384] focus:border-[#FF5516] focus:outline-none"
+            className="flex-1 rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-2 text-xs text-white placeholder-[#6D7384] focus:border-accent focus:outline-none"
           />
           <div className="flex items-center gap-2">
             <button
               type="submit"
-              className="rounded-lg bg-[#FF5516] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#ff6a33] whitespace-nowrap"
+              className="rounded-lg bg-control px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent whitespace-nowrap"
             >
               Seal Pinned Backup
             </button>
@@ -799,7 +799,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 aria-label="Filter releases by module"
                 value={moduleFilter}
                 onChange={(e) => setModuleFilter(e.target.value as 'all' | JepaAnyModuleId)}
-                className="rounded-lg border border-white/[0.1] bg-[#111318] px-2.5 py-1.5 text-xs text-[#DCE0EA] focus:border-[#FF5516] focus:outline-none"
+                className="rounded-lg border border-white/[0.1] bg-[#111318] px-2.5 py-1.5 text-xs text-[#DCE0EA] focus:border-accent focus:outline-none"
               >
                 <option value="all">All Modules &amp; APIs</option>
                 {STUDIO_MODULE_IDS.map((id) => (
@@ -821,7 +821,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search version, hash, param..."
-                  className="w-52 rounded-lg border border-white/[0.1] bg-[#111318] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#6D7384] focus:border-[#FF5516] focus:outline-none"
+                  className="w-52 rounded-lg border border-white/[0.1] bg-[#111318] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#6D7384] focus:border-accent focus:outline-none"
                 />
               </div>
             </div>
@@ -854,7 +854,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                     setModuleFilter('all');
                     setSearchQuery('');
                   }}
-                  className="font-mono text-[11px] text-[#FF8654] hover:text-[#FF5516]"
+                  className="font-mono text-[11px] text-emphasis hover:text-accent"
                 >
                   Clear all filters
                 </button>
@@ -873,7 +873,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                     }}
                     className={`w-full px-4 py-3.5 text-left transition-colors ${
                       isSelected
-                        ? 'bg-white/[0.07] ring-1 ring-inset ring-[#FF5516]/45'
+                        ? 'bg-white/[0.07] ring-1 ring-inset ring-line-strong'
                         : 'hover:bg-white/[0.03]'
                     }`}
                   >
@@ -1024,11 +1024,11 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                         onChange={(e) => setSummaryDraft(e.target.value)}
                         maxLength={180}
                         autoFocus
-                        className="flex-1 rounded-lg border border-[#FF5516]/60 bg-[#111318] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                        className="flex-1 rounded-lg border border-line-strong bg-[#111318] px-2.5 py-1.5 text-xs text-white focus:outline-none"
                       />
                       <button
                         type="submit"
-                        className="rounded-md bg-[#FF5516] px-2.5 py-1.5 text-xs font-semibold text-white"
+                        className="rounded-md bg-control px-2.5 py-1.5 text-xs font-semibold text-white"
                       >
                         Save
                       </button>
@@ -1077,8 +1077,8 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   {confirmAction?.kind === 'restore_full' &&
                   confirmAction.releaseId === selectedRelease.id ? (
-                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#FF5516]/40 bg-[#FF5516]/10 px-3 py-2">
-                      <span className="text-xs text-[#FFD1BF]">
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line-strong bg-tint px-3 py-2">
+                      <span className="text-xs text-[#F1C7B0]">
                         Saves a pre-restore safety backup, then updates{' '}
                         <strong>{liveDiffRows.length}</strong> differing{' '}
                         {liveDiffRows.length === 1 ? 'policy' : 'policies'} across all 11 modules:
@@ -1098,7 +1098,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                             setFeedback({ tone: 'err', text: res.error ?? 'Restore failed.' });
                           }
                         }}
-                        className="rounded-md bg-[#FF5516] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#ff6a33]"
+                        className="rounded-md bg-control px-2.5 py-1 text-xs font-semibold text-white hover:bg-accent"
                       >
                         Confirm Restore
                       </button>
@@ -1117,7 +1117,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                       onClick={() =>
                         setConfirmAction({ kind: 'restore_full', releaseId: selectedRelease.id })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF5516] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#ff6a33] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-control px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       Restore Full Release
@@ -1217,7 +1217,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                       onClick={() => setStageTab('changelist')}
                       className={`border-b-2 pb-1.5 transition-colors whitespace-nowrap shrink-0 ${
                         stageTab === 'changelist'
-                          ? 'border-[#FF5516] text-white'
+                          ? 'border-line-strong text-white'
                           : 'border-transparent text-[#8D93A3] hover:text-white'
                       }`}
                     >
@@ -1228,7 +1228,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                       onClick={() => setStageTab('vs_live')}
                       className={`inline-flex items-center gap-1.5 border-b-2 pb-1.5 transition-colors whitespace-nowrap shrink-0 ${
                         stageTab === 'vs_live'
-                          ? 'border-[#FF5516] text-white'
+                          ? 'border-line-strong text-white'
                           : 'border-transparent text-[#8D93A3] hover:text-white'
                       }`}
                     >
@@ -1240,7 +1240,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                       onClick={() => setStageTab('compare_pair')}
                       className={`border-b-2 pb-1.5 transition-colors whitespace-nowrap shrink-0 ${
                         stageTab === 'compare_pair'
-                          ? 'border-[#FF5516] text-white'
+                          ? 'border-line-strong text-white'
                           : 'border-transparent text-[#8D93A3] hover:text-white'
                       }`}
                     >
@@ -1251,7 +1251,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                       onClick={() => setStageTab('modules')}
                       className={`inline-flex items-center gap-1 border-b-2 pb-1.5 transition-colors whitespace-nowrap shrink-0 ${
                         stageTab === 'modules'
-                          ? 'border-[#FF5516] text-white'
+                          ? 'border-line-strong text-white'
                           : 'border-transparent text-[#8D93A3] hover:text-white'
                       }`}
                     >
@@ -1263,7 +1263,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                       onClick={() => setStageTab('json')}
                       className={`inline-flex items-center gap-1 border-b-2 pb-1.5 transition-colors whitespace-nowrap shrink-0 ${
                         stageTab === 'json'
-                          ? 'border-[#FF5516] text-white'
+                          ? 'border-line-strong text-white'
                           : 'border-transparent text-[#8D93A3] hover:text-white'
                       }`}
                     >
@@ -1308,7 +1308,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onInspectModule(c.moduleId as StudioModuleId)}
-                                    className="font-medium text-white underline-offset-2 hover:text-[#FF8654] hover:underline"
+                                    className="font-medium text-white underline-offset-2 hover:text-accent hover:underline"
                                   >
                                     {MODULE_DISPLAY_NAMES[c.moduleId]}
                                   </button>
@@ -1339,7 +1339,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                               </td>
                               <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums whitespace-nowrap">
                                 <span className="text-[#8E94A4]">{c.beforeValue}</span>
-                                <span className="mx-1.5 text-[#FF8654]">→</span>
+                                <span className="mx-1.5 text-emphasis">→</span>
                                 <span className="text-white">{c.afterValue}</span>
                               </td>
                               <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums text-[#9FA5B4] whitespace-nowrap">
@@ -1380,7 +1380,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                               <td className="px-3 py-2 text-[#A7ADBC] whitespace-nowrap">{row.parameter}</td>
                               <td className="px-3 py-2 whitespace-nowrap">
                                 <span className="text-amber-300">{row.liveValue}</span>
-                                <span className="mx-1.5 text-[#FF8654]">→</span>
+                                <span className="mx-1.5 text-emphasis">→</span>
                                 <span className="text-emerald-300">{row.releaseValue}</span>
                               </td>
                               <td className="px-3 py-2 text-right whitespace-nowrap">
@@ -1401,7 +1401,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                                       });
                                     }
                                   }}
-                                  className="text-[11px] text-[#FF8654] transition-colors hover:text-[#FF5516] disabled:opacity-40"
+                                  className="text-[11px] text-emphasis transition-colors hover:text-accent disabled:opacity-40"
                                 >
                                   Apply Value
                                 </button>
@@ -1425,7 +1425,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                         aria-label="Choose comparison baseline release"
                         value={resolvedCompareTarget?.id ?? ''}
                         onChange={(e) => setCompareTargetId(e.target.value)}
-                        className="rounded-md border border-white/[0.12] bg-[#181A21] px-2.5 py-1 font-mono text-[11px] text-white focus:border-[#FF5516] focus:outline-none"
+                        className="rounded-md border border-white/[0.12] bg-[#181A21] px-2.5 py-1 font-mono text-[11px] text-white focus:border-accent focus:outline-none"
                       >
                         {snapshot.releases.map((r) => (
                           <option key={r.id} value={r.id}>
@@ -1464,7 +1464,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                                     <td className="px-3 py-2 text-[#A7ADBC]">{d.parameter}</td>
                                     <td className="px-3 py-2">
                                       <span className="text-[#8E94A4]">{d.valueA}</span>
-                                      <span className="mx-1.5 text-[#FF8654]">→</span>
+                                      <span className="mx-1.5 text-emphasis">→</span>
                                       <span className="text-white">{d.valueB}</span>
                                     </td>
                                   </tr>
@@ -1525,7 +1525,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                             `Copied JSON payload for ${selectedRelease.versionLabel}.`,
                           )
                         }
-                        className="inline-flex items-center gap-1 text-[#FF8654] hover:text-[#FF5516]"
+                        className="inline-flex items-center gap-1 text-emphasis hover:text-accent"
                       >
                         {copiedFlag === 'json' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
                         Copy JSON
@@ -1597,7 +1597,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                                       setFeedback({ tone: 'err', text: res.error ?? 'Selective restore failed.' });
                                     }
                                   }}
-                                  className="rounded-md bg-[#FF5516] px-2.5 py-1 text-[11px] font-semibold text-white"
+                                  className="rounded-md bg-control px-2.5 py-1 text-[11px] font-semibold text-white"
                                 >
                                   Confirm ({selectedCherryModules.length})
                                 </button>
@@ -1619,7 +1619,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                                     releaseId: selectedRelease.id,
                                   })
                                 }
-                                className="rounded-md bg-[#FF5516] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#ff6a33] disabled:opacity-40"
+                                className="rounded-md bg-control px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-accent disabled:opacity-40"
                               >
                                 Restore Selected ({selectedCherryModules.length})
                               </button>
@@ -1645,7 +1645,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                             key={modId}
                             className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors ${
                               checked
-                                ? 'border-[#FF5516]/50 bg-[#FF5516]/[0.07]'
+                                ? 'border-line-strong bg-tint'
                                 : 'border-white/[0.07] bg-[#111318]'
                             }`}
                           >
@@ -1655,7 +1655,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                                 aria-label={`Select ${MODULE_DISPLAY_NAMES[modId]} for cherry-pick restore`}
                                 checked={checked}
                                 onChange={() => toggleCherryModule(modId)}
-                                className="mt-1 h-3.5 w-3.5 shrink-0 cursor-pointer accent-[#FF5516]"
+                                className="mt-1 h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent-muted"
                               />
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
@@ -1719,7 +1719,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                                         setFeedback({ tone: 'err', text: res.error ?? 'Module restore failed.' });
                                       }
                                     }}
-                                    className="rounded bg-[#FF5516] px-2 py-1 text-[10.5px] font-semibold text-white"
+                                    className="rounded bg-control px-2 py-1 text-[10.5px] font-semibold text-white"
                                   >
                                     Confirm
                                   </button>
@@ -1742,7 +1742,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                                       moduleId: modId,
                                     })
                                   }
-                                  className="pl-1 font-mono text-[11px] text-[#A2A8B7] transition-colors hover:text-[#FF8654] disabled:opacity-35"
+                                  className="pl-1 font-mono text-[11px] text-[#A2A8B7] transition-colors hover:text-accent disabled:opacity-35"
                                 >
                                   Restore
                                 </button>
@@ -1811,7 +1811,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onInspectModule(modId)}
-                          className="inline-flex items-center gap-1 rounded-md border border-white/[0.09] bg-[#161922] px-2 py-1 text-[11px] text-[#C8CDD8] hover:border-[#FF5516]/60 hover:text-white"
+                          className="inline-flex items-center gap-1 rounded-md border border-white/[0.09] bg-[#161922] px-2 py-1 text-[11px] text-[#C8CDD8] hover:border-accent/60 hover:text-white"
                         >
                           <Sliders className="h-3 w-3" />
                           <span>JEPA</span>
@@ -1821,7 +1821,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onNavigateModule(modId)}
-                          className="inline-flex items-center gap-0.5 rounded-md border border-white/[0.09] bg-[#161922] px-2 py-1 text-[11px] text-[#FF8654] hover:border-[#FF5516]/60 hover:text-white"
+                          className="inline-flex items-center gap-0.5 rounded-md border border-white/[0.09] bg-[#161922] px-2 py-1 text-[11px] text-emphasis hover:border-accent/60 hover:text-white"
                         >
                           <span>Open</span>
                           <ArrowUpRight className="h-3 w-3" />
@@ -1851,7 +1851,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 onClick={() => void handleServerCycle()}
                 className="inline-flex h-[34px] items-center gap-1.5 self-start rounded-lg border border-white/[0.11] bg-[#111318] px-3 text-xs font-medium text-[#D6DAE4] transition-colors hover:border-white/[0.22] hover:text-white disabled:opacity-50 whitespace-nowrap"
               >
-                <Cpu className={`h-3.5 w-3.5 text-[#FF8654] ${serverCyclePending ? 'animate-spin' : ''}`} />
+                <Cpu className={`h-3.5 w-3.5 text-emphasis ${serverCyclePending ? 'animate-spin' : ''}`} />
                 {serverCyclePending ? 'Evaluating...' : 'Run Server Cycle'}
               </button>
             </div>
@@ -1942,7 +1942,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                       className="flex flex-col gap-1 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                        <span className="text-[#FF8654]">{entry.versionLabel}</span>
+                        <span className="text-emphasis">{entry.versionLabel}</span>
                         <span className="text-white">{MODULE_DISPLAY_NAMES[entry.domainId]}</span>
                         <span className="text-[#8E94A4]">
                           {entry.parameter}: {entry.beforeValue} → {entry.afterValue}

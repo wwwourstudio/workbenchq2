@@ -151,7 +151,7 @@ export const FormalProofGraphAuditor: React.FC = () => {
             type="button"
             onClick={() => void fetchAuditArtifacts()}
             disabled={loading}
-            className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-[#FF5516]/60 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-accent/60 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>{loading ? 'Reloading...' : 'Reload Lock & Graph'}</span>
@@ -241,7 +241,7 @@ export const FormalProofGraphAuditor: React.FC = () => {
                   onClick={() => setFilterKind(k)}
                   className={`rounded px-2.5 py-1 transition-colors ${
                     filterKind === k
-                      ? 'bg-[#FF5516] text-white'
+                      ? 'bg-control text-white'
                       : 'bg-white/[0.04] text-[#9499A8] hover:text-white'
                   }`}
                 >

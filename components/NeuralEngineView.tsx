@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Atom,
+  BrainCircuit,
   Check,
   CheckCircle2,
   Copy,
   Cpu,
   FlaskConical,
+  Gauge,
   Layers,
   Lock,
+  Loader2,
   Network,
   Play,
   RotateCcw,
@@ -52,6 +56,24 @@ import {
   UniversalDomainId,
 } from '../engine/agentJepaFabric';
 import { AgentJepaCommandCenter } from './AgentJepaCommandCenter';
+import { OpenAiMathJepaPanel } from './OpenAiMathJepaPanel';
+import type { OpenAiMathCorpusState } from '../store/simulationStore';
+import {
+  Button,
+  CodeBlock,
+  Disclosure,
+  EmptyState,
+  InlineNotice,
+  Panel,
+  PanelHeader,
+  Segmented,
+  SliderField,
+  Stat,
+  StatRow,
+  StatusPill,
+  Tone,
+  toneText,
+} from './neural/NeuralUi';
 
 interface NeuralEngineViewProps {
   qasmSource: string;
@@ -70,6 +92,8 @@ interface NeuralEngineViewProps {
   jepaConfig: JepaConfig;
   jepaState: JepaWorldModelState;
   agentJepaFabric: AgentJepaFabricState;
+  openAiMathCorpus: OpenAiMathCorpusState;
+  onIngestOpenAiMath: React.ComponentProps<typeof OpenAiMathJepaPanel>['onIngestBatch'];
   onUpdateJepaConfig: (patch: Partial<JepaConfig>) => void;
   onStepJepaRollout: () => void;
   onInjectJepaPerturbation: () => void;
@@ -90,14 +114,18 @@ interface NeuralEngineViewProps {
   onOpenFormalAudit?: () => void;
 }
 
-type NeuralWorkspaceTab = 'agent_fabric' | 'predictors' | 'quantumlib';
-type PredictorSubMode = 'kernels' | 'guardrails';
+type NeuralWorkspaceTab = 'train' | 'world_model' | 'kernels' | 'guardrails' | 'simulate';
 
-const WORKSPACE_TABS: Array<{ id: NeuralWorkspaceTab; label: string }> = [
-  { id: 'agent_fabric', label: 'Agent-JEPA' },
-  { id: 'predictors', label: 'Kernels & Guardrails' },
-  { id: 'quantumlib', label: 'QuantumLib' },
+const WORKSPACE_TABS: Array<{ id: NeuralWorkspaceTab; label: string; blurb: string; icon: React.ReactNode }> = [
+  { id: 'train', label: 'Train', blurb: 'Teach a local agent and promote it only when it wins', icon: <BrainCircuit className="h-3.5 w-3.5" /> },
+  { id: 'world_model', label: 'World model', blurb: 'Predict quantum state in latent space', icon: <Layers className="h-3.5 w-3.5" /> },
+  { id: 'kernels', label: 'Kernels', blurb: 'Stream compaction and GPU kernel benchmarks', icon: <Cpu className="h-3.5 w-3.5" /> },
+  { id: 'guardrails', label: 'Guardrails', blurb: 'Robustness bounds, ZK receipts and noise checks', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+  { id: 'simulate', label: 'Simulate', blurb: 'Pick a simulator, compile chemistry, estimate fault tolerance', icon: <Atom className="h-3.5 w-3.5" /> },
 ];
+
+// Remember the last workspace for the session so returning to the page lands where you left off.
+let lastWorkspace: NeuralWorkspaceTab = 'train';
 
 const MOLECULES: OpenFermionMoleculeId[] = ['H2', 'LiH', 'BeH2', 'Hubbard-2x2'];
 const TRANSFORMS: Array<{ id: OpenFermionTransformId; label: string }> = [
@@ -130,6 +158,8 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
   jepaConfig,
   jepaState,
   agentJepaFabric,
+  openAiMathCorpus,
+  onIngestOpenAiMath,
   onUpdateJepaConfig,
   onStepJepaRollout,
   onInjectJepaPerturbation,
@@ -149,8 +179,11 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
   onRunStressAudit,
   onOpenFormalAudit,
 }) => {
-  const [activeWorkspace, setActiveWorkspace] = useState<NeuralWorkspaceTab>('agent_fabric');
-  const [predictorSubMode, setPredictorSubMode] = useState<PredictorSubMode>('kernels');
+  const [activeWorkspace, setActiveWorkspaceState] = useState<NeuralWorkspaceTab>(lastWorkspace);
+  const setActiveWorkspace = (tab: NeuralWorkspaceTab) => {
+    lastWorkspace = tab;
+    setActiveWorkspaceState(tab);
+  };
   const [targetQubitsOverride, setTargetQubitsOverride] = useState<number | null>(null);
   const [simMethodOverride, setSimMethodOverride] = useState<SimMethodId | null>(null);
   const [epsilonRadius, setEpsilonRadius] = useState<number>(0.04);
@@ -310,1096 +343,952 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
     loadTimerRef.current = window.setTimeout(() => setLoadedMoleculeTag(null), 2200);
   };
 
+  const proofsTone: Tone = leanSuite.allPassed ? 'positive' : 'warning';
+  const openProofs = onOpenFormalAudit ?? onRunStressAudit;
+  const recommendedSim = analysis.simSelect.methodScores.find((m) => m.id === analysis.simSelect.recommendedMethod);
+  const syncedFleet = fleetNodes.filter((n) => n.status === 'synced').length;
+  const activeTabMeta = WORKSPACE_TABS.find((t) => t.id === activeWorkspace) ?? WORKSPACE_TABS[0];
+
+  const handleCopyWgsl = () => {
+    navigator.clipboard?.writeText(kernelWgslCode).catch(() => {});
+    setCopiedWgsl(true);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedWgsl(false), 1400);
+  };
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const idx = WORKSPACE_TABS.findIndex((t) => t.id === activeWorkspace);
+    const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + WORKSPACE_TABS.length) % WORKSPACE_TABS.length;
+    setActiveWorkspace(WORKSPACE_TABS[next].id);
+    const el = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
+    el?.focus();
+  };
+
+  /* Health chips: one glance at the whole engine; each jumps to where you can act on it. */
+  const healthChips: Array<{ label: string; value: string; tone: Tone; onClick: () => void; title: string }> = [
+    {
+      label: 'Kernel',
+      value: kernelBenchmark ? `${kernelBenchmark.dispatchLatencyUs} µs · ${kernelBenchmark.throughputMultiplier}×` : 'Probing…',
+      tone: 'neutral',
+      onClick: () => setActiveWorkspace('kernels'),
+      title: kernelBenchmark ? `${kernelBenchmark.entryPoint} on ${kernelBenchmark.executionPath === 'webgpu_hardware' ? 'WebGPU' : 'SIMD128'}` : 'Probing GPU adapter',
+    },
+    {
+      label: 'Bus saved',
+      value: `${freeWillState.bandwidthSavedPct}%`,
+      tone: 'positive',
+      onClick: () => setActiveWorkspace('kernels'),
+      title: `${freeWillState.lastTickSuppressed} dropped · ${freeWillState.lastTickEmitted} spikes`,
+    },
+    {
+      label: 'Latent match',
+      value: `${jepaState.latentCosinePct}%`,
+      tone: jepaState.latentCosinePct >= 90 ? 'positive' : 'warning',
+      onClick: () => setActiveWorkspace('world_model'),
+      title: `Energy ${jepaState.latentEnergyQ15} Q15 · ${jepaState.torchLeanLatentBoundPct}% bounded`,
+    },
+    {
+      label: 'Proofs',
+      value: `${leanSuite.passedCount}/${leanSuite.totalCount}`,
+      tone: proofsTone,
+      onClick: openProofs,
+      title: `${leanSuite.sorryAxCount} sorryAx · ${analysis.eval4d.divergentTileCount}/${analysis.eval4d.scannedTileCount} divergent · ${analysis.eval4d.decoderLatencyNs} ns. Opens the proof verifier.`,
+    },
+  ];
+
   return (
     <div className="space-y-5">
-      {/* Compact Studio Header + Single-Row 3-Workspace Switcher + 4-Metric Telemetry Strip */}
-      <section className="wb-studio-panel overflow-hidden rounded-xl border border-white/[0.085] bg-[#181A21]/92">
-        <div className="flex flex-col gap-3 border-b border-white/[0.07] px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+      {/* ================================================================= */}
+      {/* Header: what this is, health at a glance, and where to go          */}
+      {/* ================================================================= */}
+      <section className="wb-studio-panel rounded-xl border border-white/[0.08] bg-[#181A21]/92">
+        <div className="flex flex-col gap-4 px-5 pt-4 pb-3 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h1 className="font-display text-base sm:text-lg font-semibold tracking-tight text-white whitespace-nowrap">
-                Neural Engine
-              </h1>
-              <span className="font-mono text-[11px] tabular-nums text-[#8B91A2]">
-                {solverResult.numQubits}Q · {solverResult.gateCount} gates · eps={envelope.epsQ15}
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h1 className="font-display text-lg font-semibold tracking-tight text-white">Neural Engine</h1>
+              <span className="font-mono text-[11px] tabular-nums text-[#7E8494]">
+                {solverResult.numQubits} qubits · {solverResult.gateCount} gates · eps {envelope.epsQ15}
               </span>
             </div>
-            <p className="mt-0.5 text-xs text-[#9499A8]">
-              Train local Q15 JEPA agents, benchmark WebGPU compaction kernels, and route quantum simulators.
+            <p className="mt-0.5 text-[13px] text-[#9499A8]">
+              Train small on-device models that predict your quantum system, then check they stay inside proven bounds.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Clean 3-Tab Single-Line Switcher */}
-            <div
-              role="tablist"
-              aria-label="Neural Engine workspaces"
-              className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.09] bg-[#111319] p-0.5"
-            >
-              {WORKSPACE_TABS.map((tab) => {
-                const active = activeWorkspace === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveWorkspace(tab.id)}
-                    className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      active
-                        ? 'bg-[#FF5516] text-white'
-                        : 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenCompiler}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#111319] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap shrink-0 transition-colors hover:border-[#FF5516]/60 hover:text-white"
-            >
-              <span>Composer</span>
-              <ArrowRight className="h-3.5 w-3.5 text-[#FF5516]" />
-            </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {healthChips.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={chip.onClick}
+                title={chip.title}
+                className="group inline-flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#111319] px-2.5 py-1.5 text-left transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+              >
+                <span className="text-[11px] text-[#7E8494] group-hover:text-[#B8BCC8]">{chip.label}</span>
+                <span className={`font-mono text-[12px] font-semibold tabular-nums ${toneText(chip.tone)}`}>{chip.value}</span>
+              </button>
+            ))}
+            <Button onClick={onOpenCompiler} className="ml-1">
+              Composer
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
           </div>
         </div>
 
-        {/* Live 4-Metric Telemetry Strip (Unboxed Hairline Dividers) */}
-        <div className="grid grid-cols-2 divide-y divide-white/[0.06] font-mono tabular-nums sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-          <div className="min-w-0 px-4 py-3 sm:px-5">
-            <div className="text-[11px] text-[#8E8E98]">Active WGSL Kernel</div>
-            <div className="mt-0.5 truncate text-sm font-semibold text-white" title={kernelBenchmark?.entryPoint}>
-              {kernelBenchmark ? `${kernelBenchmark.entryPoint}` : 'Initializing...'}
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              {kernelBenchmark
-                ? `${kernelBenchmark.dispatchLatencyUs} µs · ${kernelBenchmark.throughputMultiplier}× · ${kernelBenchmark.executionPath === 'webgpu_hardware' ? 'WebGPU' : 'SIMD128'}`
-                : 'Probing adapter'}
-            </div>
+        <div className="flex flex-wrap items-end justify-between gap-3 border-t border-white/[0.06] px-3 sm:px-4">
+          <div
+            role="tablist"
+            aria-label="Neural Engine workspaces"
+            onKeyDown={handleTabKeyDown}
+            className="-mb-px flex flex-wrap items-center"
+          >
+            {WORKSPACE_TABS.map((tab) => {
+              const active = activeWorkspace === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  id={`neural-tab-${tab.id}`}
+                  aria-selected={active}
+                  aria-controls="neural-tabpanel"
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => setActiveWorkspace(tab.id)}
+                  title={tab.blurb}
+                  className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${
+                    active
+                      ? 'border-emphasis text-white'
+                      : 'border-transparent text-[#8E94A4] hover:border-accent/60 hover:text-white'
+                  }`}
+                >
+                  <span className={active ? 'text-white' : 'text-[#6E7382]'}>{tab.icon}</span>
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
-
-          <div className="min-w-0 px-4 py-3 sm:px-5">
-            <div className="text-[11px] text-[#8E8E98]">Free-Will Compaction</div>
-            <div className="mt-0.5 truncate text-sm font-semibold text-emerald-400">
-              {freeWillState.bandwidthSavedPct}% bus saved
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              {freeWillState.lastTickSuppressed} dropped · {freeWillState.lastTickEmitted} spikes
-            </div>
-          </div>
-
-          <div className="min-w-0 px-4 py-3 sm:px-5">
-            <div className="text-[11px] text-[#8E8E98]">JEPA Latent Alignment</div>
-            <div className="mt-0.5 truncate text-sm font-semibold text-white">
-              {jepaState.latentCosinePct}% cosine
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              Energy {jepaState.latentEnergyQ15} Q15 · {jepaState.torchLeanLatentBoundPct}% bounded
-            </div>
-          </div>
-
-          <div className="min-w-0 px-4 py-3 sm:px-5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[#8E8E98]">
-              <span>Lean 4 Runtime Guard</span>
-              <button
-                type="button"
-                onClick={onOpenFormalAudit ?? onRunStressAudit}
-                className="font-sans text-[11px] font-medium text-[#FF8654] transition-colors hover:text-[#FF5516] whitespace-nowrap"
-              >
-                Inspect →
-              </button>
-            </div>
-            <div
-              className={`mt-0.5 truncate text-sm font-semibold ${
-                leanSuite.allPassed ? 'text-emerald-400' : 'text-amber-400'
-              }`}
-            >
-              {leanSuite.passedCount}/{leanSuite.totalCount} verified · {leanSuite.sorryAxCount} sorryAx
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              {analysis.eval4d.divergentTileCount}/{analysis.eval4d.scannedTileCount} divergent · {analysis.eval4d.decoderLatencyNs} ns
-            </div>
-          </div>
+          <span className="hidden pb-2.5 text-[12px] text-[#7E8494] md:block">{activeTabMeta.blurb}</span>
         </div>
       </section>
 
-      {/* =================================================================== */}
-      {/* WORKSPACE 2: KERNELS, PREDICTORS & RUNTIME GUARDRAILS               */}
-      {/* =================================================================== */}
-      {activeWorkspace === 'predictors' && (
-        <div className="space-y-5">
-          {/* Clean Inline Sub-Mode Switcher to prevent vertical overload */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#14161D] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setPredictorSubMode('kernels')}
-                className={`rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors ${
-                  predictorSubMode === 'kernels'
-                    ? 'bg-white/[0.12] text-white'
-                    : 'text-[#8E94A4] hover:text-white'
-                }`}
-              >
-                Free-Will, WGSL &amp; JEPA
-              </button>
-              <button
-                type="button"
-                onClick={() => setPredictorSubMode('guardrails')}
-                className={`rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors ${
-                  predictorSubMode === 'guardrails'
-                    ? 'bg-white/[0.12] text-white'
-                    : 'text-[#8E94A4] hover:text-white'
-                }`}
-              >
-                TorchLean IBP, ZK &amp; Noise Guardrails
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenFormalAudit ?? onRunStressAudit}
-              className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#9BA1B0] transition-colors hover:text-[#FF8654] whitespace-nowrap"
-            >
-              {leanSuite.allPassed ? (
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              ) : (
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
-              )}
-              <span>
-                {leanSuite.passedCount}/{leanSuite.totalCount} Lean proofs verified · Open Proof Verifier →
-              </span>
-            </button>
+      <div role="tabpanel" id="neural-tabpanel" aria-labelledby={`neural-tab-${activeWorkspace}`}>
+        {/* ================================================================= */}
+        {/* TRAIN                                                             */}
+        {/* ================================================================= */}
+        {activeWorkspace === 'train' && (
+          <AgentJepaCommandCenter
+            fabric={agentJepaFabric}
+            envelope={envelope}
+            onRunFlywheelRound={onRunAgentJepaFlywheel}
+            onSelectDomain={onSelectUniversalDomain}
+            onImportCustomTrajectory={onImportCustomTrajectory}
+            onDispatchShardApi={onDispatchJepaShardWindow}
+            onVerifyReceiptReplay={onVerifyFabricReceiptReplay}
+            onResetGenesis={onResetAgentJepaGenesis}
+            onApplyAgentEnvelope={onApplyAgentProposedEnvelope}
+          />
+        )}
+        {activeWorkspace === 'train' && agentJepaFabric.domainId === 'openai_math_lean' && (
+          <div className="mt-5">
+            <OpenAiMathJepaPanel corpus={openAiMathCorpus} fabric={agentJepaFabric} onIngestBatch={onIngestOpenAiMath} />
           </div>
+        )}
 
-          {predictorSubMode === 'kernels' && (
-            <>
-              <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
-            {/* Compute-Only Free Will Compactor */}
-            <section className="flex flex-col justify-between rounded-xl border border-white/[0.09] bg-[#181A21]/92 p-5 lg:col-span-6">
-              <div>
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs font-medium text-[#FF5516]">
-                      <Zap className="h-3.5 w-3.5" />
-                      <span>Compute-Only Free Will · Surprisal Stream Compactor</span>
-                    </div>
-                    <h2 className="mt-1 font-display text-base font-semibold text-white">
-                      Drop Known States · Adapt Only On Unpredicted Spikes
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[#9499A8]">
-                      Predictable trajectories stay silent (0 bytes). Deviations beyond ±{envelope.epsQ15} Q15 emit 12B spike packets and update Fisher-shielded Q15 weights.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={onInjectFreeWillAnomaly}
-                      className="flex items-center gap-1.5 rounded-lg bg-[#FF5516] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#FF6A33] whitespace-nowrap"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>Inject Anomaly</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onToggleFreeWillAutoAdapt}
-                      className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition-colors whitespace-nowrap ${
-                        freeWillState.autoAdapt
-                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                          : 'border-white/[0.1] bg-[#111319] text-[#9499A8]'
-                      }`}
-                    >
-                      {freeWillState.autoAdapt ? 'Online ML: ON' : 'Online ML: Paused'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onResetFreeWillHabit}
-                      className="rounded-lg border border-white/[0.1] bg-[#111319] p-1.5 text-[#9499A8] hover:text-white"
-                      title="Reset Fisher habit baseline"
-                      aria-label="Reset Fisher habit baseline"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
+        {/* ================================================================= */}
+        {/* WORLD MODEL                                                       */}
+        {/* ================================================================= */}
+        {activeWorkspace === 'world_model' && (
+          <JepaWorldModelSection
+            jepaConfig={jepaConfig}
+            jepaState={jepaState}
+            envelope={envelope}
+            onUpdateConfig={onUpdateJepaConfig}
+            onStepRollout={onStepJepaRollout}
+            onInjectPerturbation={onInjectJepaPerturbation}
+            onResetEncoders={onResetJepaEncoders}
+            onSelectJepaKernel={() => {
+              setActiveWorkspace('kernels');
+              setKernelMode('jepa_latent_q15');
+              void handleRunKernelPass('jepa_latent_q15');
+              window.setTimeout(() => kernelLabRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+            }}
+          />
+        )}
 
-                {/* Live Suppression KPIs */}
-                <div className="mt-4 grid grid-cols-2 divide-y divide-white/[0.06] border-y border-white/[0.08] py-3 font-mono text-xs tabular-nums sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                  <div className="py-1 sm:pr-3">
-                    <div className="text-[11px] text-[#8C919F]">Known Dropped</div>
-                    <div className="mt-0.5 text-base font-semibold text-emerald-400">
-                      {freeWillState.lastTickSuppressed}
-                    </div>
-                    <div className="text-[10.5px] text-[#787D8C]">
-                      {freeWillState.suppressedKnownTotal.toLocaleString()} total
-                    </div>
-                  </div>
-                  <div className="py-1 sm:px-3">
-                    <div className="text-[11px] text-[#8C919F]">Spikes Emitted</div>
-                    <div className="mt-0.5 text-base font-semibold text-[#FF5516]">
-                      {freeWillState.lastTickEmitted}
-                    </div>
-                    <div className="text-[10.5px] text-[#787D8C]">12B / packet</div>
-                  </div>
-                  <div className="py-1 sm:px-3">
-                    <div className="text-[11px] text-[#8C919F]">Bus Saved</div>
-                    <div className="mt-0.5 text-base font-semibold text-white">
-                      {freeWillState.bandwidthSavedPct}%
-                    </div>
-                    <div className="text-[10.5px] text-[#787D8C]">vs 64B dense</div>
-                  </div>
-                  <div className="py-1 sm:pl-3">
-                    <div className="text-[11px] text-[#8C919F]">Habit Absorbed</div>
-                    <div className="mt-0.5 text-base font-semibold text-emerald-400">
-                      {freeWillState.habitConvergenceScore}%
-                    </div>
-                    <div className="truncate text-[10.5px] text-[#787D8C]">
-                      w: {weightsQ15.slice(0, 3).join(', ')}
-                    </div>
-                  </div>
-                </div>
+        {/* ================================================================= */}
+        {/* KERNELS                                                           */}
+        {/* ================================================================= */}
+        {activeWorkspace === 'kernels' && (
+          <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+            {/* Free-Will stream compaction */}
+            <Panel>
+              <PanelHeader
+                icon={<Zap className="h-4 w-4" />}
+                title="Stream compaction"
+                description={`Predictable states are dropped at the register (0 bytes). Only surprises beyond ±${envelope.epsQ15} Q15 are sent as 12-byte spikes and learned from.`}
+              />
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <Button variant="primary" icon={<Sparkles className="h-3.5 w-3.5" />} onClick={onInjectFreeWillAnomaly}>
+                  Inject anomaly
+                </Button>
+                <Button
+                  onClick={onToggleFreeWillAutoAdapt}
+                  aria-pressed={freeWillState.autoAdapt}
+                  icon={
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 rounded-full ${freeWillState.autoAdapt ? 'bg-emerald-400' : 'bg-[#6E7382]'}`}
+                    />
+                  }
+                >
+                  Online learning {freeWillState.autoAdapt ? 'on' : 'paused'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  icon={<RotateCcw className="h-3.5 w-3.5" />}
+                  onClick={onResetFreeWillHabit}
+                  title="Reset Fisher habit baseline"
+                  aria-label="Reset Fisher habit baseline"
+                >
+                  Reset baseline
+                </Button>
               </div>
 
-              {/* Unpredicted Spike Stream */}
-              <div className="mt-4">
-                <div className="flex items-center justify-between font-mono text-[11px] text-[#9499A8] tabular-nums">
-                  <span>Unpredicted Free-Will Spike Feed</span>
-                  <span>mean Δ={freeWillState.lastMeanSurpriseQ15} Q15</span>
+              <div className="mt-5">
+                <StatRow>
+                  <Stat
+                    label="Dropped (known)"
+                    value={freeWillState.lastTickSuppressed}
+                    hint={`${freeWillState.suppressedKnownTotal.toLocaleString()} total`}
+                    tone="positive"
+                  />
+                  <Stat label="Spikes sent" value={freeWillState.lastTickEmitted} hint="12 B each" />
+                  <Stat label="Bus saved" value={`${freeWillState.bandwidthSavedPct}%`} hint="vs 64 B dense" tone="positive" />
+                  <Stat
+                    label="Habit learned"
+                    value={`${freeWillState.habitConvergenceScore}%`}
+                    hint={`w ${weightsQ15.slice(0, 3).join(', ')}`}
+                  />
+                </StatRow>
+              </div>
+
+              <div className="mt-5">
+                <div className="flex items-center justify-between text-[12px] text-[#8E94A4]">
+                  <span>Latest surprises</span>
+                  <span className="font-mono tabular-nums">mean Δ {freeWillState.lastMeanSurpriseQ15} Q15</span>
                 </div>
                 {freeWillState.recentSpikes.length === 0 ? (
-                  <div className="mt-2.5 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-3 font-mono text-xs text-emerald-300">
-                    Zero unpredicted spikes — 100% known states suppressed at register boundary.
+                  <div className="mt-2">
+                    <EmptyState
+                      compact
+                      icon={<CheckCircle2 className="h-5 w-5 text-emerald-400" />}
+                      title="Nothing surprising right now"
+                      body="Every state matched the prediction and was dropped. Inject an anomaly to watch the compactor react."
+                    />
                   </div>
                 ) : (
-                  <div className="mt-2 max-h-[190px] divide-y divide-white/[0.06] overflow-y-auto rounded-lg border border-white/[0.07] bg-[#111319] px-3 font-mono text-[11px] tabular-nums">
-                    {freeWillState.recentSpikes.slice(0, 8).map((sp) => (
-                      <div key={sp.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
-                        <div className="flex flex-wrap items-center gap-2 text-white">
-                          <span className="text-[#FF5516]">T{sp.tick}</span>
-                          <span>tile#{sp.tileId}</span>
-                          <span className="text-[#8C919F]">
-                            {sp.predQ15}→{sp.actualQ15}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2.5">
-                          <span className="text-amber-300">
-                            Δ={sp.surpriseDeltaQ15 > 0 ? `+${sp.surpriseDeltaQ15}` : sp.surpriseDeltaQ15}
-                          </span>
+                  <SpikeList spikes={freeWillState.recentSpikes} />
+                )}
+              </div>
+            </Panel>
+
+            {/* GPU kernel lab */}
+            <Panel innerRef={kernelLabRef}>
+              <PanelHeader
+                icon={<Cpu className="h-4 w-4" />}
+                title="GPU kernel lab"
+                description="Run the compaction kernel in a precision mode and check its output digest and memory layout match the Rust side."
+              />
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <Segmented
+                  ariaLabel="Kernel precision mode"
+                  mono
+                  size="sm"
+                  value={kernelMode}
+                  onChange={(id) => {
+                    setKernelMode(id);
+                    void handleRunKernelPass(id);
+                  }}
+                  options={KERNEL_MODES.map((m) => ({ value: m.id, label: m.label }))}
+                />
+                <Button variant="primary" icon={<Play className="h-3.5 w-3.5" />} busy={kernelBusy} onClick={() => void handleRunKernelPass()}>
+                  {kernelBusy ? 'Running…' : 'Run kernel'}
+                </Button>
+              </div>
+
+              <div className="mt-5">
+                {kernelBenchmark ? (
+                  <StatRow>
+                    <Stat
+                      label="Runs on"
+                      value={kernelBenchmark.executionPath === 'webgpu_hardware' ? 'WebGPU' : 'SIMD128'}
+                      hint={kernelBenchmark.executionPath === 'webgpu_hardware' ? 'native GPU' : 'CPU parity path'}
+                      tone="positive"
+                    />
+                    <Stat
+                      label="Dispatch"
+                      value={`${kernelBenchmark.dispatchLatencyUs} µs`}
+                      hint={`est. GPU ${kernelBenchmark.gpuTimestampNs} ns`}
+                    />
+                    <Stat
+                      label="Speed-up"
+                      value={`${kernelBenchmark.throughputMultiplier}×`}
+                      hint={`${kernelBenchmark.compactedSpikes}/${kernelBenchmark.suppressedTiles + kernelBenchmark.compactedSpikes} kept`}
+                    />
+                    <Stat label="Output digest" value={kernelBenchmark.verifiedDigestHex} hint={kernelBenchmark.entryPoint} />
+                  </StatRow>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-lg border border-dashed border-white/[0.1] px-4 py-6 text-[13px] text-[#9499A8]">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Probing the GPU adapter and running the first pass…
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-4">
+                <Disclosure
+                  title="WGSL source & Rust ABI"
+                  summary={`${kernelAbi.structName} · ${kernelAbi.strideBytes} B`}
+                >
+                  <div className="mb-2 flex justify-end">
+                    <Button
+                      size="sm"
+                      icon={copiedWgsl ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      onClick={handleCopyWgsl}
+                    >
+                      {copiedWgsl ? 'Copied' : 'Copy WGSL'}
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 2xl:grid-cols-12">
+                    <CodeBlock className="2xl:col-span-7">{kernelWgslCode}</CodeBlock>
+                    <div className="rounded-lg border border-white/[0.07] bg-[#111319] p-3 font-mono text-[11px] tabular-nums 2xl:col-span-5">
+                      <div className="mb-2 text-[#8C919F]">
+                        #[repr(C)] {kernelAbi.structName} ({kernelAbi.strideBytes}B)
+                      </div>
+                      <div className="space-y-1.5">
+                        {kernelAbi.fields.map((f) => (
+                          <div
+                            key={f.field}
+                            className="flex items-center justify-between gap-2 border-b border-white/[0.05] pb-1 last:border-b-0 last:pb-0"
+                          >
+                            <span className="truncate text-white" title={`${f.field} (${f.rustType})`}>
+                              +{f.offsetBytes}B {f.field}
+                            </span>
+                            <span className="shrink-0 text-[#9499A8]">{f.wgslType}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </Disclosure>
+                {dawnCaps && (
+                  <Disclosure title="Adapter & compiler passes" summary={dawnCaps.adapterVendor}>
+                    <div className="divide-y divide-white/[0.06] font-mono text-[11px]">
+                      {dawnCaps.tintIrPasses.map((p) => (
+                        <div key={p.passName} className="flex items-start justify-between gap-3 py-1.5" title={p.detail}>
+                          <span className="min-w-0 truncate text-[#D4D6DF]">{p.passName.replace('tint::ir::', '')}</span>
                           <span
                             className={
-                              sp.disposition === 'lean_clamped'
-                                ? 'text-amber-400'
-                                : sp.disposition === 'fisher_damped'
-                                ? 'text-[#9499A8]'
-                                : 'text-emerald-400'
+                              p.status === 'native' || p.status === 'verified' ? 'shrink-0 text-emerald-400' : 'shrink-0 text-amber-400'
                             }
                           >
-                            {sp.disposition} · {sp.wireBytes}B
+                            {p.status}
                           </span>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  </Disclosure>
                 )}
               </div>
-            </section>
-
-            {/* WebGPU / Dawn / Rust Neural Kernel Lab */}
-            <section
-              ref={kernelLabRef}
-              className="flex flex-col justify-between rounded-xl border border-white/[0.09] bg-[#181A21]/92 p-5 lg:col-span-6"
-            >
-              <div>
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs font-medium text-[#FF5516]">
-                      <Cpu className="h-3.5 w-3.5" />
-                      <span>WebGPU / Dawn / Rust Neural Kernel Lab</span>
-                    </div>
-                    <h2 className="mt-1 font-display text-base font-semibold text-white">
-                      Per-Mode Compute Shader Execution &amp; ABI Parity
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[#9499A8]">
-                      Dispatches distinct WGSL &amp; SIMD-parity kernels per precision mode and verifies zero-copy struct layout.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(kernelWgslCode).catch(() => {});
-                        setCopiedWgsl(true);
-                        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-                        copyTimerRef.current = window.setTimeout(() => setCopiedWgsl(false), 1400);
-                      }}
-                      className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#111319] px-2.5 py-1.5 font-mono text-[11px] text-[#D4D6DF] hover:text-white whitespace-nowrap"
-                    >
-                      {copiedWgsl ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedWgsl ? 'Copied' : 'Copy WGSL'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={kernelBusy}
-                      onClick={() => void handleRunKernelPass()}
-                      className="flex items-center gap-1.5 rounded-lg bg-[#FF5516] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#FF6A33] disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      <span>{kernelBusy ? 'Running...' : 'Run Kernel Pass'}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Precision Mode Segmented Tabs */}
-                <div className="mt-3.5 inline-flex flex-wrap gap-1 rounded-lg bg-white/[0.04] p-1 font-mono text-[11px]">
-                  {KERNEL_MODES.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setKernelMode(opt.id);
-                        void handleRunKernelPass(opt.id);
-                      }}
-                      className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
-                        kernelMode === opt.id
-                          ? 'bg-[#FF5516] text-white font-medium'
-                          : 'text-[#9499A8] hover:text-white'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Live Execution Telemetry */}
-                {kernelBenchmark && (
-                  <div className="mt-3.5 grid grid-cols-2 divide-y divide-white/[0.06] border-y border-white/[0.08] py-2.5 font-mono text-xs tabular-nums sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                    <div className="py-1 sm:pr-3">
-                      <div className="text-[10.5px] text-[#8C919F]">Exec Path</div>
-                      <div className="mt-0.5 text-emerald-400">
-                        {kernelBenchmark.executionPath === 'webgpu_hardware' ? 'WebGPU Native' : 'SIMD128 Parity'}
-                      </div>
-                    </div>
-                    <div className="py-1 sm:px-3">
-                      <div className="text-[10.5px] text-[#8C919F]">Dispatch / Est GPU</div>
-                      <div className="mt-0.5 text-white">
-                        {kernelBenchmark.dispatchLatencyUs} µs · {kernelBenchmark.gpuTimestampNs} ns
-                      </div>
-                    </div>
-                    <div className="py-1 sm:px-3">
-                      <div className="text-[10.5px] text-[#8C919F]">Compaction Gain</div>
-                      <div className="mt-0.5 text-[#FF5516]">
-                        {kernelBenchmark.throughputMultiplier}× ({kernelBenchmark.compactedSpikes}/{kernelBenchmark.suppressedTiles + kernelBenchmark.compactedSpikes})
-                      </div>
-                    </div>
-                    <div className="py-1 sm:pl-3">
-                      <div className="text-[10.5px] text-[#8C919F]">Output Digest</div>
-                      <div className="mt-0.5 text-white">{kernelBenchmark.verifiedDigestHex}</div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Adapter & Tint IR Metadata (Clean Unboxed Inline Text) */}
-                {dawnCaps && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10.5px] text-[#9499A8]">
-                    <span className="text-[#D4D6DF]">Adapter: {dawnCaps.adapterVendor}</span>
-                    {dawnCaps.tintIrPasses.slice(0, 3).map((p) => (
-                      <React.Fragment key={p.passName}>
-                        <span aria-hidden="true">·</span>
-                        <span
-                          title={p.detail}
-                          className={
-                            p.status === 'native' || p.status === 'verified'
-                              ? 'text-emerald-400'
-                              : 'text-amber-400'
-                          }
-                        >
-                          {p.passName.replace('tint::ir::', '')}: {p.status}
-                        </span>
-                      </React.Fragment>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* WGSL Source + Mode-Matched Rust #[repr(C)] ABI Table */}
-              <div className="mt-3.5 grid grid-cols-1 gap-3 xl:grid-cols-12">
-                <pre className="max-h-[180px] overflow-auto rounded-lg border border-white/[0.08] bg-[#111319] p-3 font-mono text-[10.5px] leading-relaxed text-[#D4D6DF] xl:col-span-7">
-                  {kernelWgslCode}
-                </pre>
-                <div className="rounded-lg border border-white/[0.08] bg-[#111319] p-3 font-mono text-[10.5px] tabular-nums xl:col-span-5">
-                  <div className="mb-2 text-[#8C919F]">
-                    #[repr(C)] {kernelAbi.structName} ({kernelAbi.strideBytes}B)
-                  </div>
-                  <div className="space-y-1.5">
-                    {kernelAbi.fields.map((f) => (
-                      <div
-                        key={f.field}
-                        className="flex items-center justify-between gap-2 border-b border-white/[0.05] pb-1 last:border-b-0 last:pb-0"
-                      >
-                        <span className="truncate text-white" title={`${f.field} (${f.rustType})`}>
-                          +{f.offsetBytes}B {f.field}
-                        </span>
-                        <span className="shrink-0 text-emerald-400">{f.wgslType}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </section>
+            </Panel>
           </div>
+        )}
 
-              {/* JEPA Quantum World Model */}
-              <JepaWorldModelSection
-                jepaConfig={jepaConfig}
-                jepaState={jepaState}
-                envelope={envelope}
-                onUpdateConfig={onUpdateJepaConfig}
-                onStepRollout={onStepJepaRollout}
-                onInjectPerturbation={onInjectJepaPerturbation}
-                onResetEncoders={onResetJepaEncoders}
-                onSelectJepaKernel={() => {
-                  setKernelMode('jepa_latent_q15');
-                  void handleRunKernelPass('jepa_latent_q15');
-                  kernelLabRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }}
-              />
-            </>
-          )}
-
-          {predictorSubMode === 'guardrails' && (
-            <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
-              <section className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-5 lg:col-span-6">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Zap className="h-4 w-4 text-[#FF5516]" />
-                    <h2 className="font-display text-base font-semibold text-white">
-                      TorchLean IBP &amp; Worst-Case evaluatetile4d
-                    </h2>
+        {/* ================================================================= */}
+        {/* GUARDRAILS                                                        */}
+        {/* ================================================================= */}
+        {activeWorkspace === 'guardrails' && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#181A21]/92 px-5 py-3.5">
+              <div className="flex items-center gap-3">
+                {leanSuite.allPassed && analysis.torchLean.soundnessCertified ? (
+                  <ShieldCheck className="h-5 w-5 text-emerald-400" />
+                ) : (
+                  <ShieldAlert className="h-5 w-5 text-amber-400" />
+                )}
+                <div>
+                  <div className="text-sm font-semibold text-white">
+                    {leanSuite.allPassed && analysis.torchLean.soundnessCertified
+                      ? 'All guardrails hold'
+                      : 'Running on the bounded fallback'}
                   </div>
-                  <span className="font-mono text-[11px] text-emerald-400 tabular-nums">
-                    {analysis.eval4d.decoderLatencyNs} ns / 1,000 ns
-                  </span>
+                  <div className="font-mono text-[11.5px] tabular-nums text-[#9499A8]">
+                    {leanSuite.passedCount}/{leanSuite.totalCount} Lean proofs · {leanSuite.sorryAxCount} sorryAx ·{' '}
+                    {analysis.torchLean.soundnessCertified ? 'Q15 overflow-free' : 'margin tight, resync armed'}
+                  </div>
                 </div>
+              </div>
+              <Button onClick={openProofs}>
+                Open proof verifier
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
 
-                <div className="mt-3.5 border-y border-white/[0.07] py-2.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[#D4D4DC]">TorchLean Perturbation Radius ε</span>
-                    <span className="font-mono text-[#FF5516] tabular-nums">ε={epsilonRadius.toFixed(2)}</span>
-                  </div>
-                  <input
-                    type="range"
+            <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+              {/* TorchLean robustness */}
+              <Panel>
+                <PanelHeader
+                  icon={<Gauge className="h-4 w-4" />}
+                  title="Robustness bounds"
+                  description="How far can inputs be nudged before the model's answer could change? Widen ε to stress it."
+                  actions={
+                    <StatusPill tone={analysis.torchLean.soundnessCertified ? 'positive' : 'warning'}>
+                      {analysis.torchLean.soundnessCertified ? 'Certified' : 'Tight margin'}
+                    </StatusPill>
+                  }
+                />
+                <div className="mt-4">
+                  <SliderField
+                    label="Perturbation radius ε"
+                    valueLabel={`ε = ${epsilonRadius.toFixed(2)}`}
                     min={0.01}
                     max={0.2}
                     step={0.01}
                     value={epsilonRadius}
-                    onChange={(e) => setEpsilonRadius(Number(e.target.value))}
-                    aria-label="TorchLean perturbation epsilon radius"
-                    className="mt-1.5 w-full accent-[#FF5516]"
+                    onChange={setEpsilonRadius}
+                    ariaLabel="TorchLean perturbation epsilon radius"
                   />
                 </div>
-
-                <div className="mt-4 grid grid-cols-2 gap-4 font-mono text-xs tabular-nums">
-                  <div className="space-y-1.5 border-r border-white/[0.06] pr-3">
-                    <div className="text-[11px] text-[#8E8E98]">TorchLean IBP / CROWN</div>
-                    <div className="text-white">
-                      Margin [{analysis.torchLean.ibpLowerMarginQ15}, {analysis.torchLean.ibpUpperMarginQ15}] Q15
-                    </div>
-                    <div className="text-[#FF5516]">
-                      CROWN tightness {analysis.torchLean.crownTightnessPct}%
-                    </div>
-                    <div className={analysis.torchLean.soundnessCertified ? 'text-emerald-400' : 'text-amber-400'}>
-                      {analysis.torchLean.soundnessCertified ? 'Q15 Overflow-Free Certified' : 'Margin Tight — Resync Armed'}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] text-[#8E8E98]">
-                      Worst Tile (#{analysis.eval4d.tileId} of {analysis.eval4d.scannedTileCount})
-                    </div>
-                    <div className="text-white">
-                      combined_q15 = {analysis.eval4d.combinedQ15}
-                    </div>
-                    <div className="text-[#D4D4DC]">
-                      steps = {analysis.eval4d.stepsInSlab}/{envelope.maxResyncTicks} · {analysis.eval4d.divergentTileCount} divergent
-                    </div>
-                    <div className={analysis.eval4d.needsExactOrResync ? 'text-amber-400' : 'text-emerald-400'}>
-                      {analysis.eval4d.needsExactOrResync ? 'Exact Resync Triggered' : 'Fast Neural Advance'}
-                    </div>
-                  </div>
+                <div className="mt-5">
+                  <StatRow>
+                    <Stat
+                      label="IBP margin"
+                      value={`${analysis.torchLean.ibpLowerMarginQ15}…${analysis.torchLean.ibpUpperMarginQ15}`}
+                      hint="Q15 lower…upper"
+                    />
+                    <Stat label="CROWN tightness" value={`${analysis.torchLean.crownTightnessPct}%`} />
+                    <Stat
+                      label={`Worst tile #${analysis.eval4d.tileId}`}
+                      value={analysis.eval4d.combinedQ15}
+                      hint={`steps ${analysis.eval4d.stepsInSlab}/${envelope.maxResyncTicks}`}
+                      tone={analysis.eval4d.needsExactOrResync ? 'warning' : 'positive'}
+                    />
+                    <Stat
+                      label="Decoder"
+                      value={`${analysis.eval4d.decoderLatencyNs} ns`}
+                      hint={analysis.eval4d.needsExactOrResync ? 'exact resync' : 'fast advance'}
+                    />
+                  </StatRow>
                 </div>
 
-                <div className="mt-4 border-t border-white/[0.07] pt-3 font-mono text-[11px] text-[#9499A8]">
-                  <div className="flex items-center justify-between text-xs font-sans">
-                    <span className="font-medium text-white">Quantum Hoare Logic Pre/Post Guard</span>
-                    <span className={leanSuite.allPassed && analysis.torchLean.soundnessCertified ? 'font-mono text-[11px] text-emerald-400' : 'font-mono text-[11px] text-amber-400'}>
-                      {leanSuite.allPassed && analysis.torchLean.soundnessCertified ? 'Certified' : 'Bounded Fallback'}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 break-all">Pre: {analysis.formalQhl.precondition}</div>
-                  <div className="mt-0.5 break-all">Post: {analysis.formalQhl.postcondition}</div>
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3.5">
-                  <div>
-                    <div className="text-xs font-medium text-white">Quantum Speculative Decoding (Top-K)</div>
-                    <div className="font-mono text-[11px] text-[#8E8E98] tabular-nums">
-                      Hit rate {analysis.speculativeHitRatePct}% · {analysis.qpuRoundtripHiddenMs} ms hidden
+                <div className="mt-5">
+                  <Disclosure
+                    title="Hoare-logic pre/post conditions"
+                    summary={leanSuite.allPassed && analysis.torchLean.soundnessCertified ? 'certified' : 'bounded fallback'}
+                  >
+                    <div className="space-y-1.5 break-all font-mono text-[11px] text-[#9499A8]">
+                      <div>
+                        <span className="text-[#6E7382]">Pre </span>
+                        {analysis.formalQhl.precondition}
+                      </div>
+                      <div>
+                        <span className="text-[#6E7382]">Post </span>
+                        {analysis.formalQhl.postcondition}
+                      </div>
                     </div>
-                  </div>
-                  <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5 font-mono text-[11px]">
-                    {([2, 4, 8, 16] as const).map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setSpeculativeK(k)}
-                        className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap ${
-                          speculativeK === k ? 'bg-[#FF5516] text-white font-medium' : 'text-[#8E8E98] hover:text-white'
-                        }`}
-                      >
-                        K={k}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </section>
-
-              <section className="wb-studio-panel flex flex-col justify-between rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-5 lg:col-span-6">
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Lock className="h-4 w-4 text-[#FF5516]" />
-                      <h2 className="font-display text-base font-semibold text-white">
-                        ZK-Gating Commitment &amp; QuantumTwin
-                      </h2>
+                  </Disclosure>
+                  <Disclosure
+                    title="Speculative decoding"
+                    summary={`K=${speculativeK} · ${analysis.speculativeHitRatePct}% hits · ${analysis.qpuRoundtripHiddenMs} ms hidden`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-[12.5px] text-[#9499A8]">
+                        Guess the next K results while the QPU round-trip is in flight.
+                      </p>
+                      <Segmented
+                        ariaLabel="Speculative decoding top-K"
+                        mono
+                        size="sm"
+                        value={speculativeK}
+                        onChange={setSpeculativeK}
+                        options={([2, 4, 8, 16] as const).map((k) => ({ value: k, label: `K=${k}` }))}
+                      />
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleVerifyZk}
-                      className="rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-1.5 text-xs font-medium text-white hover:border-[#FF5516] whitespace-nowrap"
+                  </Disclosure>
+                </div>
+              </Panel>
+
+              {/* ZK receipt + QuantumTwin */}
+              <Panel>
+                <PanelHeader
+                  icon={<Lock className="h-4 w-4" />}
+                  title="Zero-knowledge receipt"
+                  description="A ~1.8 KB proof that skipped QPU calls were safe to skip. Verify it locally."
+                  actions={
+                    <Button variant="primary" onClick={handleVerifyZk}>
+                      {activeZkCheck ? (activeZkCheck.valid ? 'Verify again' : 'Retry verification') : 'Verify proof'}
+                    </Button>
+                  }
+                />
+
+                {activeZkCheck && (
+                  <div className="mt-3">
+                    <InlineNotice
+                      tone={activeZkCheck.valid ? 'positive' : 'danger'}
+                      icon={activeZkCheck.valid ? <CheckCircle2 className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
                     >
-                      {activeZkCheck
-                        ? activeZkCheck.valid
-                          ? 'Re-Verify Commitment'
-                          : 'Verification Failed — Retry'
-                        : 'Verify SNARK Commitment'}
-                    </button>
-                  </div>
-
-                  <div className="mt-4 grid grid-cols-2 gap-4 font-mono text-xs tabular-nums">
-                    <div className="space-y-1.5 border-r border-white/[0.06] pr-3">
-                      <div className="text-[11px] text-[#8E8E98]">Succinct Proof (~1.8 KB)</div>
-                      <div className="text-white">
-                        {analysis.zkReceipt.proofBytes} B · {activeZkCheck ? `${activeZkCheck.verifyMs} ms live` : `${analysis.zkReceipt.verifyMs} ms est`}
-                      </div>
-                      <div className="break-all text-[10.5px] text-[#FF5516]">
-                        0x{analysis.zkReceipt.commitmentHex}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[11px] text-emerald-400">
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                        <span>{analysis.zkReceipt.skippedCalls} QPU skips attested</span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] text-[#8E8E98]">QuantumTwin ({analysis.quantumTwin.backendId})</div>
-                      <div className="text-white">
-                        T1 {analysis.quantumTwin.t1MedianUs} µs · T2 {analysis.quantumTwin.t2MedianUs} µs
-                      </div>
-                      <div className="text-[#D4D4DC]">
-                        2Q Error {analysis.quantumTwin.mean2QErrorPct}% · Health {analysis.quantumTwin.syncHealthPct}%
-                      </div>
-                      <div className="text-[11px] text-amber-400">
-                        Bypassed q[{analysis.selfHealing.bypassedQubits.join(', ')}] (-{analysis.selfHealing.cnotReductionPct}% CNOT)
-                      </div>
-                    </div>
-                  </div>
-
-                  {activeZkCheck && (
-                    <div
-                      className={`mt-3 rounded-lg border px-3 py-2 font-mono text-[11px] ${
-                        activeZkCheck.valid
-                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                          : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                      }`}
-                    >
-                      {activeZkCheck.valid ? 'VERIFIED: ' : 'REJECTED: '}
+                      <span className="font-semibold">{activeZkCheck.valid ? 'Verified. ' : 'Rejected. '}</span>
                       {activeZkCheck.reason}
-                    </div>
-                  )}
+                    </InlineNotice>
+                  </div>
+                )}
+
+                <div className="mt-5">
+                  <StatRow>
+                    <Stat
+                      label="Proof size"
+                      value={`${analysis.zkReceipt.proofBytes} B`}
+                      hint={activeZkCheck ? `${activeZkCheck.verifyMs} ms live` : `${analysis.zkReceipt.verifyMs} ms est.`}
+                    />
+                    <Stat label="QPU calls skipped" value={analysis.zkReceipt.skippedCalls} hint="attested" tone="positive" />
+                    <Stat
+                      label={`Twin · ${analysis.quantumTwin.backendId}`}
+                      value={`${analysis.quantumTwin.syncHealthPct}%`}
+                      hint={`T1 ${analysis.quantumTwin.t1MedianUs} µs · T2 ${analysis.quantumTwin.t2MedianUs} µs`}
+                    />
+                    <Stat
+                      label="2-qubit error"
+                      value={`${analysis.quantumTwin.mean2QErrorPct}%`}
+                      hint={`bypass q[${analysis.selfHealing.bypassedQubits.join(', ')}] −${analysis.selfHealing.cnotReductionPct}% CNOT`}
+                      tone="warning"
+                    />
+                  </StatRow>
+                </div>
+                <div className="mt-3 truncate font-mono text-[10.5px] text-[#6E7382]" title={`0x${analysis.zkReceipt.commitmentHex}`}>
+                  commitment 0x{analysis.zkReceipt.commitmentHex}
                 </div>
 
-                <div className="mt-5 border-t border-white/[0.08] pt-4">
-                  <h3 className="text-xs font-semibold text-white">Five Physical Noise Mitigators (p &lt; p_th)</h3>
-                  <div className="mt-2.5 overflow-x-auto">
-                    <table className="w-full text-left font-mono text-[11px] tabular-nums">
-                      <thead>
-                        <tr className="border-b border-white/[0.08] text-[#8E8E98]">
-                          <th className="py-1.5 pr-3 font-medium">Challenge</th>
-                          <th className="py-1.5 pr-3 font-medium">Mechanism</th>
-                          <th className="py-1.5 text-right font-medium">Telemetry</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/[0.06]">
-                        {analysis.noiseMitigators.map((row) => (
-                          <tr key={row.challenge}>
-                            <td className="py-2 pr-3 align-top text-white">{row.challenge}</td>
-                            <td className="py-2 pr-3 align-top text-[#8E8E98]">{row.mechanism}</td>
-                            <td
-                              className={`py-2 text-right align-top ${
-                                row.status === 'critical'
-                                  ? 'text-rose-400'
-                                  : row.status === 'advisory'
-                                  ? 'text-amber-400'
-                                  : 'text-emerald-400'
-                              }`}
-                            >
-                              {row.liveMetric}
-                            </td>
+                <div className="mt-4">
+                  <Disclosure
+                    title="Noise mitigators"
+                    summary={`${analysis.noiseMitigators.filter((r) => r.status !== 'critical' && r.status !== 'advisory').length}/${analysis.noiseMitigators.length} nominal`}
+                  >
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left font-mono text-[11px] tabular-nums">
+                        <thead>
+                          <tr className="border-b border-white/[0.08] text-[#8E8E98]">
+                            <th className="py-1.5 pr-3 font-medium">Challenge</th>
+                            <th className="py-1.5 pr-3 font-medium">Mechanism</th>
+                            <th className="py-1.5 text-right font-medium">Live</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.06]">
+                          {analysis.noiseMitigators.map((row) => (
+                            <tr key={row.challenge}>
+                              <td className="py-2 pr-3 align-top text-white">{row.challenge}</td>
+                              <td className="py-2 pr-3 align-top text-[#8E8E98]">{row.mechanism}</td>
+                              <td
+                                className={`py-2 text-right align-top ${
+                                  row.status === 'critical'
+                                    ? 'text-rose-400'
+                                    : row.status === 'advisory'
+                                    ? 'text-amber-400'
+                                    : 'text-emerald-400'
+                                }`}
+                              >
+                                {row.liveMetric}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Disclosure>
                 </div>
-              </section>
+              </Panel>
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
-      {/* =================================================================== */}
-      {/* WORKSPACE 2: QUANTUMLIB & COMPILERS                                 */}
-      {/* =================================================================== */}
-      {activeWorkspace === 'quantumlib' && (
-        <div className="space-y-6">
-          {/* Row 1: SimSelect + qsim Gate Fusion & NeuralSim / TensorMind / QuantumMemory */}
-          <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
-            <section className="rounded-xl border border-white/[0.09] bg-[#181A21]/92 p-5 lg:col-span-7">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-white">
-                    SimSelect Router &amp; Google qsim Gate Fusion
-                  </h2>
-                  <p className="mt-0.5 text-xs text-[#9499A8]">
-                    Click any feasible strategy row to test an override. Adjust virtual width to inspect exact statevector VRAM limits.
-                  </p>
-                </div>
-                <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5 font-mono text-[11px]">
-                  {([2, 3, 4] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setQsimMaxFuseSize(k)}
-                      className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap ${
-                        qsimMaxFuseSize === k ? 'bg-[#FF5516] text-white font-medium' : 'text-[#8E8E98] hover:text-white'
-                      }`}
-                    >
-                      fuse={k}Q
-                    </button>
-                  ))}
-                </div>
-              </div>
+        {/* ================================================================= */}
+        {/* SIMULATE                                                          */}
+        {/* ================================================================= */}
+        {activeWorkspace === 'simulate' && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+              {/* SimSelect */}
+              <Panel className="xl:col-span-7">
+                <PanelHeader
+                  step={1}
+                  title="Pick a simulator"
+                  description="The router scores every strategy for your circuit. Click a row to pin one, or let it choose."
+                />
 
-              {/* Colocated Virtual Circuit Width Control */}
-              <div className="mt-4 flex flex-wrap items-center gap-4 border-y border-white/[0.07] py-3">
-                <div className="min-w-[200px] flex-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#D4D4DC]">Virtual Circuit Width</span>
-                    <span className="font-mono text-[#FF5516] tabular-nums">
-                      {effectiveQubitWidth}Q {targetQubitsOverride !== null ? '(override)' : '(synced)'}
-                    </span>
+                {recommendedSim && (
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line-strong bg-tint p-3.5">
+                    <div className="min-w-0">
+                      <div className="text-[11.5px] text-[#8E94A4]">
+                        {simMethodOverride === recommendedSim.id ? 'Pinned' : 'Recommended'}
+                      </div>
+                      <div className="text-[15px] font-semibold text-white">{recommendedSim.label}</div>
+                      <div className="font-mono text-[11.5px] tabular-nums text-[#9499A8]">
+                        {recommendedSim.estLatencyMs} ms · {recommendedSim.estMemoryLabel} · {recommendedSim.fidelityPct}% fidelity
+                      </div>
+                    </div>
+                    {simMethodOverride !== null && (
+                      <Button size="sm" onClick={() => setSimMethodOverride(null)}>
+                        Back to auto
+                      </Button>
+                    )}
                   </div>
-                  <input
-                    type="range"
+                )}
+
+                <div className="mt-4">
+                  <SliderField
+                    label="Circuit width"
+                    valueLabel={`${effectiveQubitWidth} qubits ${targetQubitsOverride !== null ? '(what-if)' : '(from circuit)'}`}
+                    hint="Drag to see when exact simulation stops fitting in memory."
                     min={2}
                     max={72}
                     step={1}
                     value={Math.max(2, Math.min(72, effectiveQubitWidth))}
-                    onChange={(e) => setTargetQubitsOverride(Number(e.target.value))}
-                    aria-label="Virtual circuit width in qubits"
-                    className="mt-1.5 w-full accent-[#FF5516]"
+                    onChange={setTargetQubitsOverride}
+                    ariaLabel="Virtual circuit width in qubits"
                   />
-                </div>
-                <div className="flex items-center gap-2">
                   {targetQubitsOverride !== null && (
-                    <button
-                      type="button"
-                      onClick={() => setTargetQubitsOverride(null)}
-                      className="rounded-lg border border-white/[0.12] bg-[#111319] px-2.5 py-1.5 font-mono text-[11px] text-[#D4D6DF] hover:border-[#FF5516]/60 hover:text-white whitespace-nowrap"
-                    >
-                      Sync to Circuit ({solverResult.numQubits}Q)
-                    </button>
-                  )}
-                  {simMethodOverride !== null && analysis.simSelect.recommendedMethod === simMethodOverride && (
-                    <button
-                      type="button"
-                      onClick={() => setSimMethodOverride(null)}
-                      className="rounded-lg border border-white/[0.12] bg-[#111319] px-2.5 py-1.5 font-mono text-[11px] text-[#D4D6DF] hover:border-[#FF5516]/60 hover:text-white whitespace-nowrap"
-                    >
-                      Auto Route
-                    </button>
+                    <div className="mt-2">
+                      <Button size="sm" variant="ghost" icon={<RotateCcw className="h-3 w-3" />} onClick={() => setTargetQubitsOverride(null)}>
+                        Sync to circuit ({solverResult.numQubits} qubits)
+                      </Button>
+                    </div>
                   )}
                 </div>
-              </div>
 
-              <div className="mt-3 overflow-x-auto">
-                <table className="w-full text-left font-mono text-xs tabular-nums">
-                  <thead>
-                    <tr className="border-b border-white/[0.08] text-[#8E8E98]">
-                      <th className="py-2 pr-3 font-medium">Simulation Strategy</th>
-                      <th className="py-2 pr-3 text-right font-medium">Latency</th>
-                      <th className="py-2 pr-3 text-right font-medium">Memory</th>
-                      <th className="py-2 pr-3 text-right font-medium">Fidelity</th>
-                      <th className="py-2 text-right font-medium">Selection</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.06]">
-                    {analysis.simSelect.methodScores.map((m) => {
-                      const chosen = m.id === analysis.simSelect.recommendedMethod;
-                      const isPinned = chosen && simMethodOverride === m.id;
-                      return (
-                        <tr
-                          key={m.id}
-                          onClick={() => {
-                            if (m.feasible) setSimMethodOverride(isPinned ? null : m.id);
-                          }}
-                          className={`transition-colors ${
-                            chosen
-                              ? 'bg-[#FF5516]/[0.08]'
-                              : m.feasible
-                              ? 'cursor-pointer hover:bg-white/[0.03]'
-                              : 'opacity-60'
-                          }`}
-                        >
-                          <td className="py-2.5 pr-3 text-white whitespace-nowrap">{m.label}</td>
-                          <td className="py-2.5 pr-3 text-right text-[#D4D4DC] whitespace-nowrap">
-                            {m.feasible ? `${m.estLatencyMs} ms` : 'Infeasible'}
-                          </td>
-                          <td className="py-2.5 pr-3 text-right text-[#8E8E98] whitespace-nowrap">{m.estMemoryLabel}</td>
-                          <td className="py-2.5 pr-3 text-right text-emerald-400 whitespace-nowrap">{m.fidelityPct}%</td>
-                          <td className="py-2.5 text-right whitespace-nowrap">
-                            {m.feasible ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSimMethodOverride(isPinned ? null : m.id);
-                                }}
-                                className={`rounded px-1.5 py-0.5 text-xs transition-colors ${
-                                  chosen
-                                    ? 'font-semibold text-[#FF5516]'
-                                    : 'text-[#8E8E98] hover:text-white'
-                                }`}
-                              >
-                                {chosen ? (isPinned ? 'Pinned' : 'Auto Active') : 'Select'}
-                              </button>
-                            ) : (
-                              <span className="text-[#787D8C]">Blocked</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs tabular-nums">
+                    <thead>
+                      <tr className="border-b border-white/[0.08] text-[11.5px] text-[#8E8E98]">
+                        <th className="py-2 pr-3 font-medium">Strategy</th>
+                        <th className="py-2 pr-3 text-right font-medium">Latency</th>
+                        <th className="py-2 pr-3 text-right font-medium">Memory</th>
+                        <th className="py-2 pr-3 text-right font-medium">Fidelity</th>
+                        <th className="py-2 text-right font-medium" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06] font-mono">
+                      {analysis.simSelect.methodScores.map((m) => {
+                        const chosen = m.id === analysis.simSelect.recommendedMethod;
+                        const isPinned = chosen && simMethodOverride === m.id;
+                        return (
+                          <tr
+                            key={m.id}
+                            onClick={() => {
+                              if (m.feasible) setSimMethodOverride(isPinned ? null : m.id);
+                            }}
+                            className={`transition-colors ${
+                              chosen ? 'bg-tint' : m.feasible ? 'cursor-pointer hover:bg-white/[0.03]' : 'opacity-50'
+                            }`}
+                          >
+                            <td className="py-2.5 pr-3 pl-2 whitespace-nowrap text-white">{m.label}</td>
+                            <td className="py-2.5 pr-3 text-right whitespace-nowrap text-[#D4D4DC]">
+                              {m.feasible ? `${m.estLatencyMs} ms` : 'Too big'}
+                            </td>
+                            <td className="py-2.5 pr-3 text-right whitespace-nowrap text-[#8E8E98]">{m.estMemoryLabel}</td>
+                            <td className="py-2.5 pr-3 text-right whitespace-nowrap text-[#D4D4DC]">{m.fidelityPct}%</td>
+                            <td className="py-2.5 pr-2 text-right whitespace-nowrap">
+                              {m.feasible ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSimMethodOverride(isPinned ? null : m.id);
+                                  }}
+                                  className={`rounded px-1.5 py-0.5 font-sans text-xs transition-colors hover:text-accent ${
+                                    chosen ? 'font-semibold text-white' : 'text-[#8E8E98]'
+                                  }`}
+                                >
+                                  {chosen ? (isPinned ? 'Pinned' : 'Active') : 'Use'}
+                                </button>
+                              ) : (
+                                <span className="font-sans text-[#6E7382]">Blocked</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2.5 text-[12px] leading-relaxed text-[#8E8E98]">{analysis.simSelect.infeasibilityReason}</p>
 
-              <div className="mt-4 grid grid-cols-1 divide-y divide-white/[0.06] border-t border-white/[0.07] pt-3 font-mono text-[11px] tabular-nums sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                <div className="py-1 sm:pr-3">
-                  <div className="text-[#8E8E98]">qsim Gate Compression</div>
-                  <div className="mt-0.5 text-white">
-                    {analysis.qsimFusion.originalGateCount} → {analysis.qsimFusion.fusedBlockCount} blocks (-{analysis.qsimFusion.compressionPct}%)
-                  </div>
-                </div>
-                <div className="py-1 sm:px-3">
-                  <div className="text-[#8E8E98]">SIMD / WGSL Speedup</div>
-                  <div className="mt-0.5 text-[#FF5516]">{analysis.qsimFusion.avxWgslSpeedupX}×</div>
-                </div>
-                <div className="py-1 sm:pl-3">
-                  <div className="text-[#8E8E98]">Fused Preview</div>
-                  <div
-                    className="mt-0.5 truncate text-[#D4D4DC]"
-                    title={analysis.qsimFusion.previewBlocks.join(' · ')}
+                <div className="mt-3">
+                  <Disclosure
+                    title="Gate fusion (qsim)"
+                    summary={`${analysis.qsimFusion.originalGateCount} → ${analysis.qsimFusion.fusedBlockCount} blocks · ${analysis.qsimFusion.avxWgslSpeedupX}×`}
                   >
-                    {analysis.qsimFusion.previewBlocks.slice(0, 2).join(' · ') || 'Empty circuit'}
-                  </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-[12.5px] text-[#9499A8]">Largest fused block</span>
+                      <Segmented
+                        ariaLabel="qsim max fuse size"
+                        mono
+                        size="sm"
+                        value={qsimMaxFuseSize}
+                        onChange={setQsimMaxFuseSize}
+                        options={([2, 3, 4] as const).map((k) => ({ value: k, label: `${k} qubits` }))}
+                      />
+                    </div>
+                    <div className="mt-4">
+                      <StatRow cols={3}>
+                        <Stat
+                          label="Compression"
+                          value={`−${analysis.qsimFusion.compressionPct}%`}
+                          hint={`${analysis.qsimFusion.originalGateCount} → ${analysis.qsimFusion.fusedBlockCount} blocks`}
+                        />
+                        <Stat label="SIMD / WGSL speed-up" value={`${analysis.qsimFusion.avxWgslSpeedupX}×`} />
+                        <Stat
+                          label="Preview"
+                          value={analysis.qsimFusion.previewBlocks[0] ?? 'Empty circuit'}
+                          hint={analysis.qsimFusion.previewBlocks.slice(1, 3).join(' · ')}
+                        />
+                      </StatRow>
+                    </div>
+                  </Disclosure>
                 </div>
-              </div>
+              </Panel>
 
-              <p className="mt-2.5 text-xs leading-relaxed text-[#8E8E98]">
-                {analysis.simSelect.infeasibilityReason}
-              </p>
-            </section>
-
-            {/* NeuralSim, TensorMind & QuantumMemory with Colocated Bond Cap Slider */}
-            <section className="flex flex-col justify-between rounded-xl border border-white/[0.09] bg-[#181A21]/92 p-5 lg:col-span-5">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-display text-base font-semibold text-white">
-                    NeuralSim, TensorMind &amp; QuantumMemory
-                  </h2>
-                  <span className="font-mono text-[11px] text-emerald-400">
-                    {analysis.neuralSim.activeStrategy}
-                  </span>
+              {/* Memory & tensor networks */}
+              <Panel className="xl:col-span-5">
+                <PanelHeader
+                  step={2}
+                  title="Memory & tensor networks"
+                  description="Will it fit, and how much structure can the neural simulator exploit?"
+                  actions={<StatusPill tone="neutral">{analysis.neuralSim.activeStrategy}</StatusPill>}
+                />
+                <div className="mt-4">
+                  <StatRow cols={2}>
+                    <Stat
+                      label="Exact statevector"
+                      value={analysis.quantumMemory.statevectorHuman}
+                      hint={analysis.quantumMemory.fitsStatevectorVram ? 'fits in VRAM' : 'does not fit'}
+                      tone={analysis.quantumMemory.fitsStatevectorVram ? 'positive' : 'danger'}
+                    />
+                    <Stat
+                      label="Sparse skips"
+                      value={`${analysis.neuralSim.q15GatedSkipPct}%`}
+                      hint={`${analysis.neuralSim.approxSpeedupX}× faster`}
+                    />
+                  </StatRow>
                 </div>
-
-                <div className="mt-3.5 border-y border-white/[0.07] py-3">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[#D4D4DC]">TensorMind Bond Cap χ</span>
-                    <span className="font-mono text-[#FF5516] tabular-nums">χ={bondCapChi}</span>
-                  </div>
-                  <input
-                    type="range"
+                <div className="mt-4">
+                  <SliderField
+                    label="Bond cap χ"
+                    valueLabel={`χ = ${bondCapChi}`}
+                    hint="Higher keeps more entanglement, costs more memory."
                     min={8}
                     max={128}
                     step={8}
                     value={bondCapChi}
-                    onChange={(e) => setBondCapChi(Number(e.target.value))}
-                    aria-label="TensorMind MPS bond dimension cap"
-                    className="mt-1.5 w-full accent-[#FF5516]"
+                    onChange={setBondCapChi}
+                    ariaLabel="TensorMind MPS bond dimension cap"
                   />
                 </div>
-
-                <div className="mt-4 space-y-2.5 font-mono text-[11.5px] tabular-nums">
-                  <div className="flex justify-between gap-3 border-b border-white/[0.06] pb-2">
-                    <span className="text-[#8E8E98]">Exploitable Structure</span>
-                    <span className="text-right text-white">{analysis.neuralSim.exploitableStructure}</span>
-                  </div>
-                  <div className="flex justify-between gap-3 border-b border-white/[0.06] pb-2">
-                    <span className="text-[#8E8E98]">Q15 Sparse Gated Skips</span>
-                    <span className="text-[#FF5516]">
-                      {analysis.neuralSim.q15GatedSkipPct}% ({analysis.neuralSim.approxSpeedupX}×)
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-3 border-b border-white/[0.06] pb-2">
-                    <span className="text-[#8E8E98]">Contraction FLOPs</span>
-                    <span className="text-right text-white">
-                      {analysis.tensorMind.neuralFlopsLabel} vs {analysis.tensorMind.naiveFlopsLabel}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-3 border-b border-white/[0.06] pb-2">
-                    <span className="text-[#8E8E98]">Exact 2^N Statevector RAM</span>
-                    <span className={analysis.quantumMemory.fitsStatevectorVram ? 'text-emerald-400' : 'text-rose-400'}>
-                      {analysis.quantumMemory.statevectorHuman}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-3 border-b border-white/[0.06] pb-2">
-                    <span className="text-[#8E8E98]">MPS / WGSL Q15 Arena</span>
-                    <span className="text-white">
-                      {analysis.quantumMemory.mpsHuman} / {analysis.quantumMemory.wgslQ15Human}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-3">
-                    <span className="text-[#8E8E98]">Recommended Allocator</span>
-                    <span className="text-right text-emerald-400">{analysis.quantumMemory.recommendedAllocator}</span>
-                  </div>
+                <dl className="mt-4 space-y-2 text-[12px]">
+                  {[
+                    ['Structure', analysis.neuralSim.exploitableStructure],
+                    ['Contraction cost', `${analysis.tensorMind.neuralFlopsLabel} vs ${analysis.tensorMind.naiveFlopsLabel}`],
+                    ['MPS / WGSL arena', `${analysis.quantumMemory.mpsHuman} / ${analysis.quantumMemory.wgslQ15Human}`],
+                    ['Allocator', analysis.quantumMemory.recommendedAllocator],
+                  ].map(([k, v]) => (
+                    <div key={k} className="flex justify-between gap-3 border-b border-white/[0.05] pb-2 last:border-b-0">
+                      <dt className="shrink-0 text-[#8E94A4]">{k}</dt>
+                      <dd className="text-right font-mono text-[11.5px] text-white">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <div className="mt-2">
+                  <Disclosure title="Contraction path" summary={`${analysis.tensorMind.contractionOrderPreview.length} steps`}>
+                    <div className="font-mono text-[11px] text-[#9499A8]">
+                      {analysis.tensorMind.contractionOrderPreview.join(' → ')}
+                    </div>
+                  </Disclosure>
                 </div>
-              </div>
+              </Panel>
+            </div>
 
-              <div className="mt-4 border-t border-white/[0.07] pt-3 font-mono text-[11px] text-[#8E8E98]">
-                Contraction path: {analysis.tensorMind.contractionOrderPreview.join(' -> ')}
-              </div>
-            </section>
-          </div>
-
-          {/* Row 2: OpenFermion Hamiltonian Compiler + Qualtran Bloq & Mixed-Vendor Router */}
-          <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
-            {/* OpenFermion */}
-            <section className="flex flex-col justify-between rounded-xl border border-white/[0.09] bg-[#181A21]/92 p-5 lg:col-span-6">
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <FlaskConical className="h-4 w-4 text-[#FF5516]" />
-                    <h2 className="font-display text-base font-semibold text-white">
-                      OpenFermion Fermionic-to-Qubit Compiler
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleLoadOpenFermion}
-                    className="rounded-lg bg-[#FF5516] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#FF6A33] whitespace-nowrap"
-                  >
-                    {loadedMoleculeTag ? `Loaded ${loadedMoleculeTag}` : 'Load Trotter QASM in Composer'}
-                  </button>
+            <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+              {/* OpenFermion */}
+              <Panel>
+                <PanelHeader
+                  icon={<FlaskConical className="h-4 w-4" />}
+                  title="Chemistry to circuit"
+                  description="Pick a molecule and an encoding; get a ready-to-run Trotter circuit."
+                  actions={
+                    <Button
+                      variant="primary"
+                      icon={loadedMoleculeTag ? <Check className="h-3.5 w-3.5" /> : undefined}
+                      onClick={handleLoadOpenFermion}
+                    >
+                      {loadedMoleculeTag ? `Loaded ${loadedMoleculeTag}` : 'Open in Composer'}
+                    </Button>
+                  }
+                />
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <Segmented
+                    ariaLabel="Molecule"
+                    mono
+                    value={openFermionMolecule}
+                    onChange={setOpenFermionMolecule}
+                    options={MOLECULES.map((m) => ({ value: m, label: m }))}
+                  />
+                  <Segmented
+                    ariaLabel="Fermion-to-qubit encoding"
+                    size="sm"
+                    value={openFermionTransform}
+                    onChange={setOpenFermionTransform}
+                    options={TRANSFORMS.map((t) => ({ value: t.id, label: t.label }))}
+                  />
                 </div>
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5 text-xs">
-                    {MOLECULES.map((mol) => (
-                      <button
-                        key={mol}
-                        type="button"
-                        onClick={() => setOpenFermionMolecule(mol)}
-                        className={`rounded-md px-2.5 py-1 font-mono transition-colors whitespace-nowrap ${
-                          openFermionMolecule === mol
-                            ? 'bg-[#FF5516] text-white font-medium'
-                            : 'text-[#8E8E98] hover:text-white'
-                        }`}
-                      >
-                        {mol}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5 text-[11px]">
-                    {TRANSFORMS.map((tr) => (
-                      <button
-                        key={tr.id}
-                        type="button"
-                        onClick={() => setOpenFermionTransform(tr.id)}
-                        className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
-                          openFermionTransform === tr.id
-                            ? 'bg-[#FF5516] text-white font-medium'
-                            : 'text-[#8E8E98] hover:text-white'
-                        }`}
-                      >
-                        {tr.label}
-                      </button>
-                    ))}
-                  </div>
+                <div className="mt-5">
+                  <StatRow>
+                    <Stat label="Qubits" value={analysis.openFermion.qubitsRequired} />
+                    <Stat label="Pauli terms" value={analysis.openFermion.pauliTerms} />
+                    <Stat label="Max weight" value={`k=${analysis.openFermion.maxPauliWeight}`} />
+                    <Stat label="HF energy" value={`${analysis.openFermion.hartreeFockEnergyHa}`} hint="Hartree" />
+                  </StatRow>
                 </div>
-
-                <div className="mt-4 grid grid-cols-2 divide-y divide-white/[0.06] border-y border-white/[0.07] py-3 font-mono text-xs tabular-nums sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                  <div className="py-1 sm:pr-3">
-                    <div className="text-[11px] text-[#8E8E98]">Qubits Required</div>
-                    <div className="mt-0.5 text-white">{analysis.openFermion.qubitsRequired}Q</div>
-                  </div>
-                  <div className="py-1 sm:px-3">
-                    <div className="text-[11px] text-[#8E8E98]">Pauli Terms</div>
-                    <div className="mt-0.5 text-[#FF5516]">{analysis.openFermion.pauliTerms}</div>
-                  </div>
-                  <div className="py-1 sm:px-3">
-                    <div className="text-[11px] text-[#8E8E98]">Max Weight</div>
-                    <div className="mt-0.5 text-white">k={analysis.openFermion.maxPauliWeight}</div>
-                  </div>
-                  <div className="py-1 sm:pl-3">
-                    <div className="text-[11px] text-[#8E8E98]">HF Reference</div>
-                    <div className="mt-0.5 text-emerald-400">{analysis.openFermion.hartreeFockEnergyHa} Ha</div>
-                  </div>
+                <div className="mt-4">
+                  <Disclosure title="Trotter QASM" summary="OpenQASM 3">
+                    <CodeBlock maxHeight={240}>{analysis.openFermion.trotterQasm}</CodeBlock>
+                  </Disclosure>
                 </div>
-              </div>
+              </Panel>
 
-              <pre className="mt-3 max-h-[195px] overflow-auto rounded-lg border border-white/[0.07] bg-[#111319] p-3 font-mono text-[11px] leading-relaxed text-[#D4D4DC]">
-                {analysis.openFermion.trotterQasm}
-              </pre>
-            </section>
-
-            {/* Qualtran Bloq FTQC Estimator + Live Fleet Mixed-Vendor Router */}
-            <section className="flex flex-col justify-between rounded-xl border border-white/[0.09] bg-[#181A21]/92 p-5 lg:col-span-6">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Layers className="h-4 w-4 text-[#FF5516]" />
-                    <h2 className="font-display text-base font-semibold text-white">
-                      Qualtran Bloq FTQC Estimator
-                    </h2>
-                  </div>
-                  <span className="font-mono text-[11px] text-[#8E8E98]">Surface Code 2d²</span>
-                </div>
-
-                {/* Colocated Surface Code Distance Slider */}
-                <div className="mt-3 border-y border-white/[0.07] py-2.5">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-[#D4D4DC]">Surface Code Distance d</span>
-                    <span className="font-mono text-[#FF5516] tabular-nums">
-                      d={analysis.qualtranBloq.codeDistance} ({analysis.qualtranBloq.physicalQubitsPerLogical} phys/logical)
-                    </span>
-                  </div>
-                  <input
-                    type="range"
+              {/* Qualtran */}
+              <Panel>
+                <PanelHeader
+                  icon={<Layers className="h-4 w-4" />}
+                  title="Fault-tolerant estimate"
+                  description="What it would take to run this circuit on an error-corrected surface-code machine."
+                />
+                <div className="mt-4">
+                  <SliderField
+                    label="Code distance d"
+                    valueLabel={`d = ${analysis.qualtranBloq.codeDistance} · ${analysis.qualtranBloq.physicalQubitsPerLogical} phys/logical`}
                     min={5}
                     max={25}
                     step={2}
                     value={qualtranDistance}
-                    onChange={(e) => setQualtranDistance(Number(e.target.value))}
-                    aria-label="Surface code distance d"
-                    className="mt-1.5 w-full accent-[#FF5516]"
+                    onChange={setQualtranDistance}
+                    ariaLabel="Surface code distance d"
                   />
                 </div>
-
-                <div className="mt-3 grid grid-cols-3 divide-x divide-white/[0.06] font-mono text-xs tabular-nums">
-                  <div className="pr-3">
-                    <div className="text-[11px] text-[#8E8E98]">T-Gate Count</div>
-                    <div className="mt-0.5 text-base font-semibold text-white">{analysis.qualtranBloq.tGateCount}</div>
-                    <div className="text-[10.5px] text-[#787D8C]">
-                      +{analysis.qualtranBloq.rotationSynthesisOverhead} Rot · {analysis.qualtranBloq.toffoliAndBloqs} And
-                    </div>
-                  </div>
-                  <div className="px-3">
-                    <div className="text-[11px] text-[#8E8E98]">Logical Qubits</div>
-                    <div className="mt-0.5 text-base font-semibold text-[#FF5516]">
-                      {analysis.qualtranBloq.totalLogicalQubits}L
-                    </div>
-                    <div className="text-[10.5px] text-[#787D8C]">
-                      {analysis.qualtranBloq.logicalDataQubits} data + {analysis.qualtranBloq.tFactoryAncillas} T-fac
-                    </div>
-                  </div>
-                  <div className="pl-3">
-                    <div className="text-[11px] text-[#8E8E98]">Physical Qubits</div>
-                    <div className="mt-0.5 text-base font-semibold text-emerald-400">
-                      {analysis.qualtranBloq.totalPhysicalQubits.toLocaleString()}
-                    </div>
-                    <div className="text-[10.5px] text-[#787D8C]">
-                      {analysis.qualtranBloq.distillationCycles} cycles
-                    </div>
-                  </div>
+                <div className="mt-5">
+                  <StatRow cols={3}>
+                    <Stat
+                      label="T gates"
+                      value={analysis.qualtranBloq.tGateCount}
+                      hint={`+${analysis.qualtranBloq.rotationSynthesisOverhead} rot · ${analysis.qualtranBloq.toffoliAndBloqs} And`}
+                    />
+                    <Stat
+                      label="Logical qubits"
+                      value={analysis.qualtranBloq.totalLogicalQubits}
+                      hint={`${analysis.qualtranBloq.logicalDataQubits} data + ${analysis.qualtranBloq.tFactoryAncillas} factory`}
+                    />
+                    <Stat
+                      label="Physical qubits"
+                      value={analysis.qualtranBloq.totalPhysicalQubits.toLocaleString()}
+                      hint={`${analysis.qualtranBloq.distillationCycles} cycles`}
+                    />
+                  </StatRow>
                 </div>
-              </div>
-
-              {/* Mixed-Vendor Multi-QPU Router (Wired to Live Fleet Nodes) */}
-              <div className="mt-5 border-t border-white/[0.08] pt-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Network className="h-3.5 w-3.5 text-[#FF5516]" />
-                    <h3 className="text-xs font-semibold text-white">Mixed-Vendor Multi-QPU Router</h3>
-                  </div>
-                  <span className="font-mono text-[10.5px] text-[#8E8E98]">
-                    {fleetNodes.filter((n) => n.status === 'synced').length} synced fleet nodes
-                  </span>
+                <div className="mt-4">
+                  <Disclosure
+                    title={
+                      <span className="inline-flex items-center gap-1.5">
+                        <Network className="h-3.5 w-3.5 text-[#8E94A4]" />
+                        Multi-QPU routing
+                      </span>
+                    }
+                    summary={`${analysis.mixedVendorRoutes.length} subcircuits · ${syncedFleet} synced nodes`}
+                  >
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left font-mono text-[11px] tabular-nums">
+                        <thead>
+                          <tr className="border-b border-white/[0.08] text-[#8E8E98]">
+                            <th className="py-1.5 pr-3 font-medium">Subcircuit</th>
+                            <th className="py-1.5 pr-3 font-medium">Target</th>
+                            <th className="py-1.5 pr-3 text-right font-medium">Fidelity</th>
+                            <th className="py-1.5 text-right font-medium">Link</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.06]">
+                          {analysis.mixedVendorRoutes.map((r) => (
+                            <tr key={r.subcircuitLabel}>
+                              <td className="py-2 pr-3 text-white">{r.subcircuitLabel}</td>
+                              <td className="py-2 pr-3 text-[#D4D4DC]">{r.assignedModality}</td>
+                              <td className="py-2 pr-3 text-right text-[#D4D4DC]">{r.estFidelityPct}%</td>
+                              <td className="py-2 text-right whitespace-nowrap text-[#8E8E98]">{r.interconnectLatencyNs} ns</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {syncedFleet === 0 && (
+                      <p className="mt-2 text-[11.5px] text-[#7E8494]">
+                        No fleet nodes are synced, so routes use baseline targets. Connect QPUs in Quantum Compute to route live.
+                      </p>
+                    )}
+                  </Disclosure>
                 </div>
-                <div className="mt-2.5 overflow-x-auto">
-                  <table className="w-full text-left font-mono text-[11px] tabular-nums">
-                    <thead>
-                      <tr className="border-b border-white/[0.08] text-[#8E8E98]">
-                        <th className="py-1.5 pr-3 font-medium">Subcircuit</th>
-                        <th className="py-1.5 pr-3 font-medium">Target</th>
-                        <th className="py-1.5 pr-3 text-right font-medium">Fidelity</th>
-                        <th className="py-1.5 text-right font-medium">Link</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.06]">
-                      {analysis.mixedVendorRoutes.map((r) => (
-                        <tr key={r.subcircuitLabel}>
-                          <td className="py-2 pr-3 text-white">{r.subcircuitLabel}</td>
-                          <td className="py-2 pr-3 text-[#D4D4DC]">{r.assignedModality}</td>
-                          <td className="py-2 pr-3 text-right text-emerald-400">{r.estFidelityPct}%</td>
-                          <td className="py-2 text-right whitespace-nowrap text-[#8E8E98]">{r.interconnectLatencyNs} ns</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </section>
+              </Panel>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+    </div>
+  );
+};
 
-      {activeWorkspace === 'agent_fabric' && (
-        <AgentJepaCommandCenter
-          fabric={agentJepaFabric}
-          envelope={envelope}
-          onRunFlywheelRound={onRunAgentJepaFlywheel}
-          onSelectDomain={onSelectUniversalDomain}
-          onImportCustomTrajectory={onImportCustomTrajectory}
-          onDispatchShardApi={onDispatchJepaShardWindow}
-          onVerifyReceiptReplay={onVerifyFabricReceiptReplay}
-          onResetGenesis={onResetAgentJepaGenesis}
-          onApplyAgentEnvelope={onApplyAgentProposedEnvelope}
-        />
+/* Recent spikes: the newest few are always visible, the rest one click away. */
+const SpikeList: React.FC<{ spikes: FreeWillLearnerState['recentSpikes'] }> = ({ spikes }) => {
+  const shown = spikes.slice(0, 4);
+  const rest = spikes.slice(4, 12);
+  const row = (sp: FreeWillLearnerState['recentSpikes'][number]) => (
+    <div key={sp.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+      <div className="flex flex-wrap items-center gap-2 text-white">
+        <span className="text-[#8E94A4]">T{sp.tick}</span>
+        <span>tile {sp.tileId}</span>
+        <span className="text-[#7E8494]">
+          {sp.predQ15} → {sp.actualQ15}
+        </span>
+      </div>
+      <div className="flex items-center gap-2.5">
+        <span className="text-[#D4D6DF]">Δ {sp.surpriseDeltaQ15 > 0 ? `+${sp.surpriseDeltaQ15}` : sp.surpriseDeltaQ15}</span>
+        <span
+          className={
+            sp.disposition === 'lean_clamped'
+              ? 'text-amber-400'
+              : sp.disposition === 'fisher_damped'
+              ? 'text-[#9499A8]'
+              : 'text-emerald-400'
+          }
+        >
+          {sp.disposition.replace(/_/g, ' ')} · {sp.wireBytes}B
+        </span>
+      </div>
+    </div>
+  );
+  return (
+    <div className="mt-2 rounded-lg border border-white/[0.07] bg-[#111319] px-3 font-mono text-[11px] tabular-nums">
+      <div className="divide-y divide-white/[0.06]">{shown.map(row)}</div>
+      {rest.length > 0 && (
+        <Disclosure title={<span className="font-sans text-[12px]">{rest.length} more</span>}>
+          <div className="divide-y divide-white/[0.06]">{rest.map(row)}</div>
+        </Disclosure>
       )}
     </div>
   );
