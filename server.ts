@@ -19,6 +19,10 @@ import { createKernelsRouter, createMemoryKernelStore, seedKernels } from './ser
 import { createDurableKernelStore } from './server/kernelsFirestore.ts';
 import { createQpuMarketRouter } from './server/qpuMarketRouter.ts';
 import { createQpuRouter } from './server/qpuProxy.ts';
+import { createPayPalClient, readPayPalConfig } from './server/payments/paypalClient.ts';
+import { createPaymentsRouter, createPayPalWebhookHandler } from './server/payments/paymentsRouter.ts';
+import { createPaymentsService } from './server/payments/service.ts';
+import { createDurablePayStore, createMemoryPayStore } from './server/payments/store.ts';
 import { createResearchRouter } from './server/researchRouter.ts';
 import { createOpenAiMathRouter } from './server/openAiMathRouter.ts';
 import { authenticateRequest, getFirebaseUser, isAdminUser, requireFirebaseUser } from './server/firebaseAuth.ts';
@@ -87,6 +91,31 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(applySecurityHeaders);
+
+  // Payments (PayPal). Off (preview mode) until PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are set
+  // as secrets; PAYPAL_ENV=live switches from the sandbox to real money. See docs/PAYMENTS.md.
+  const paypalConfig = readPayPalConfig();
+  const paypal = paypalConfig ? createPayPalClient(paypalConfig) : null;
+  const payStoreMode = process.env.PAYMENTS_STORE?.trim() || (isProduction ? 'firestore' : 'memory');
+  const payStore =
+    payStoreMode === 'firestore' ? createDurablePayStore({ requireDurable: Boolean(paypal) && isProduction }) : createMemoryPayStore();
+  // The kernel registry is created below; payments reads it through this late-bound handle.
+  const kernelStoreRef: { current: import('./server/kernelsRouter.ts').KernelStore | null } = { current: null };
+  const payments = createPaymentsService({
+    store: payStore,
+    paypal,
+    kernels: {
+      list: async () => kernelStoreRef.current?.list() ?? [],
+      get: async (id) => kernelStoreRef.current?.get(id) ?? null,
+      put: async (k) => kernelStoreRef.current?.put(k),
+    },
+  });
+  if (paypalConfig) {
+    console.info(`Payments: PayPal ${paypalConfig.env} mode${paypalConfig.webhookId ? '' : ' (PAYPAL_WEBHOOK_ID not set: webhooks are refused)'}.`);
+  }
+  // The webhook needs the raw body for PayPal's signature check, so it is mounted before express.json().
+  app.post('/api/payments/webhook', express.raw({ type: '*/*', limit: '256kb' }), createPayPalWebhookHandler(payments, paypal));
+
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
@@ -102,6 +131,7 @@ async function startServer() {
   const zeptoRateLimiter = createRateLimiter(60, 60_000);
   const openAiMathRateLimiter = createRateLimiter(60, 60_000);
   const kernelsRateLimiter = createRateLimiter(30, 60_000);
+  const paymentsRateLimiter = createRateLimiter(40, 60_000);
 
   const jepaEvolution = createJepaEvolutionSubsystem(evolutionReadLimiter, evolutionCycleLimiter);
   app.use(jepaEvolution.telemetryMiddleware);
@@ -134,16 +164,41 @@ async function startServer() {
   app.use('/api/zepto', createZeptoRouter(zeptoProver, zeptoRateLimiter));
   // Kernels of Truth: solves are re-verified with the same Groth16 verifier. Bounties are pledges
   // only; no payment provider is integrated.
+  const kernelStore =
+    (process.env.KERNELS_STORE?.trim() || (isProduction ? 'firestore' : 'memory')) === 'firestore'
+      ? createDurableKernelStore(seedKernels(Date.now()), process.env.KERNELS_STORE_PATH?.trim() || undefined)
+      : createMemoryKernelStore(seedKernels(Date.now()), process.env.KERNELS_STORE_PATH?.trim() || undefined);
+  kernelStoreRef.current = kernelStore;
+  app.use(
+    '/api/payments',
+    createPaymentsRouter({
+      service: payments,
+      paypal,
+      identify: async (req) => {
+        const user = await authenticateRequest(req);
+        return user ? { uid: user.uid, isAdmin: isAdminUser(user) } : null;
+      },
+      limiter: paymentsRateLimiter,
+      cronSecret: process.env.PAYMENTS_CRON_SECRET?.trim() || null,
+    }),
+  );
+  if (paypal) {
+    // Renewals, lapsed-bounty refunds and stale checkouts. Idempotent, so every instance may run
+    // it; Cloud Scheduler can also POST /api/payments/sweep with PAYMENTS_CRON_SECRET.
+    const sweepTimer = setInterval(() => {
+      payments.sweep().catch((e) => console.warn('Payments sweep failed:', e instanceof Error ? e.message : e));
+    }, 15 * 60_000);
+    sweepTimer.unref();
+  }
   app.use(
     '/api/kernels',
     createKernelsRouter({
       // Firestore in production (survives redeploys); memory or KERNELS_STORE_PATH locally.
       // KERNELS_STORE=memory forces memory, KERNELS_STORE=firestore forces Firestore anywhere.
-      store:
-        (process.env.KERNELS_STORE?.trim() || (isProduction ? 'firestore' : 'memory')) === 'firestore'
-          ? createDurableKernelStore(seedKernels(Date.now()), process.env.KERNELS_STORE_PATH?.trim() || undefined)
-          : createMemoryKernelStore(seedKernels(Date.now()), process.env.KERNELS_STORE_PATH?.trim() || undefined),
+      store: kernelStore,
       verifier: zeptoProver,
+      // A verified SNARK solve releases the kernel's paid bounties to the solver (90/10 split).
+      onSolved: (k) => payments.settleSolvedKernel(k.id).then(() => undefined),
       identify: async (req) => {
         const user = await authenticateRequest(req);
         return user ? { uid: user.uid } : null;
@@ -156,6 +211,9 @@ async function startServer() {
   app.use(
     '/api/qpu/market',
     createQpuMarketRouter({
+      // With card payments on, the book also shows paid listings (shots owned on the server
+      // ledger) and simulated fills are refused: buyers pay through /api/payments.
+      paid: paypal ? { listingsFor: (systemId) => payments.listingsFor(systemId) } : undefined,
       identify: async (req) => {
         const user = await authenticateRequest(req);
         return user ? { uid: user.uid } : null;
@@ -502,7 +560,9 @@ export default {};
     app.use(vite.middlewares);
   } else {
     const assetsPath = path.join(distPath, 'assets');
-    app.use('/assets', express.static(assetsPath, { maxAge: '1y', immutable: true }));
+    // fallthrough:false makes a missing hashed chunk a real 404 instead of the SPA
+    // index.html (served as text/html, which hides the stale-chunk cause).
+    app.use('/assets', express.static(assetsPath, { maxAge: '1y', immutable: true, fallthrough: false }));
     app.use(
       express.static(distPath, {
         maxAge: '1h',
