@@ -1,0 +1,182 @@
+import crypto from 'crypto';
+import type express from 'express';
+
+const EPHEMERAL_BOOT_SIGNING_KEY = crypto.randomBytes(32);
+
+export function hasConfiguredSigningSecret(): boolean {
+  const configured = process.env.WORKBENCH_SIGNING_SECRET?.trim();
+  return Boolean(configured && configured.length >= 32);
+}
+
+function getSigningKey(): Buffer {
+  const configured = process.env.WORKBENCH_SIGNING_SECRET?.trim();
+  if (configured && configured.length >= 32) {
+    return crypto.createHash('sha256').update(configured, 'utf8').digest();
+  }
+  return EPHEMERAL_BOOT_SIGNING_KEY;
+}
+
+export function getSessionScope(req: express.Request): string {
+  const raw = req.header('x-wb-session-id')?.trim() ?? '';
+  return /^[a-zA-Z0-9_-]{8,64}$/.test(raw) ? raw : 'anon';
+}
+
+export function isSafeHttpUrl(candidate: unknown): candidate is string {
+  if (typeof candidate !== 'string') return false;
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+const PAYPAL_HOSTS = 'https://www.paypal.com https://www.sandbox.paypal.com https://*.paypal.com https://*.paypalobjects.com';
+
+const DEFAULT_FRAME_ANCESTORS = "'self' https://aistudio.google.com";
+
+/**
+ * Content-Security-Policy for the production build. Allows only this origin plus the Google /
+ * Firebase endpoints the Auth + Firestore SDKs need, Google Fonts, WebAssembly compilation, and
+ * PayPal's hosted card fields (script, iframes, 3-D Secure challenge frames and API calls).
+ * Override framing with CSP_FRAME_ANCESTORS; set CSP_REPORT_ONLY=1 to observe before enforcing.
+ */
+export function buildContentSecurityPolicy(): string {
+  const frameAncestors = process.env.CSP_FRAME_ANCESTORS?.trim() || DEFAULT_FRAME_ANCESTORS;
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ ${PAYPAL_HOSTS}`,
+    `connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com ${PAYPAL_HOSTS}`,
+    `frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com/recaptcha/ ${PAYPAL_HOSTS} https://*.cardinalcommerce.com`,
+    "img-src 'self' data: blob: https:",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self' https://github.com",
+    `frame-ancestors ${frameAncestors}`,
+  ].join('; ');
+}
+
+export function applySecurityHeaders(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // Camera stays allowed for this origin only (planned presence check); everything else off.
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(self), payment=(self "https://www.paypal.com" "https://www.sandbox.paypal.com"), usb=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (process.env.NODE_ENV === 'production') {
+    const header =
+      process.env.CSP_REPORT_ONLY === '1'
+        ? 'Content-Security-Policy-Report-Only'
+        : 'Content-Security-Policy';
+    res.setHeader(header, buildContentSecurityPolicy());
+    if (req.secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+  }
+  next();
+}
+
+export function applyScopedCors(req: express.Request, res: express.Response): void {
+  const origin = req.header('origin');
+  const allowedOrigins = new Set<string>([
+    'https://workbenchq-428459039673.us-east1.run.app',
+    'http://127.0.0.1:3000',
+    'http://localhost:3000',
+  ]);
+  const configuredAppUrl = process.env.APP_URL?.trim().replace(/\/+$/, '');
+  if (configuredAppUrl) allowedOrigins.add(configuredAppUrl);
+
+  if (origin && allowedOrigins.has(origin.replace(/\/+$/, ''))) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-WB-Session-Id');
+  }
+}
+
+const MAX_RATE_BUCKETS = 20_000;
+
+interface RateEntry {
+  timestamps: number[];
+}
+
+export function createRateLimiter(maxRequests: number, windowMs: number): express.RequestHandler {
+  const buckets = new Map<string, RateEntry>();
+
+  const cleanupTimer = setInterval(() => {
+    const cutoff = Date.now() - windowMs;
+    for (const [key, entry] of buckets.entries()) {
+      const active = entry.timestamps.filter((t) => t > cutoff);
+      if (active.length === 0) {
+        buckets.delete(key);
+      } else {
+        entry.timestamps = active;
+      }
+    }
+  }, Math.max(30_000, windowMs));
+  cleanupTimer.unref();
+
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const key = req.ip || req.socket.remoteAddress || 'local';
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const entry = buckets.get(key) ?? { timestamps: [] };
+    entry.timestamps = entry.timestamps.filter((t) => t > cutoff);
+
+    if (entry.timestamps.length >= maxRequests) {
+      res.status(429).json({
+        error: 'Rate limit exceeded. Please wait briefly before sending another request.',
+      });
+      return;
+    }
+
+    entry.timestamps.push(now);
+    buckets.delete(key);
+    buckets.set(key, entry); // re-insert so Map order tracks recency
+    if (buckets.size > 2000) {
+      for (const [k, v] of buckets.entries()) {
+        if (v.timestamps.length === 0 || v.timestamps[v.timestamps.length - 1] < cutoff) {
+          buckets.delete(k);
+        }
+      }
+      // Hard cap so IP rotation (e.g. large IPv6 ranges) cannot grow memory without bound.
+      while (buckets.size > MAX_RATE_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest === undefined) break;
+        buckets.delete(oldest);
+      }
+    }
+    next();
+  };
+}
+
+/** HMAC-SHA256 (base64url) of an arbitrary string under the server signing key. */
+export function hmacSign(data: string): string {
+  return crypto.createHmac('sha256', getSigningKey()).update(data, 'utf8').digest('base64url');
+}
+
+export function signSandboxPayload(payload: Record<string, unknown>): string {
+  const serialized = JSON.stringify(payload);
+  return crypto
+    .createHmac('sha256', getSigningKey())
+    .update(serialized, 'utf8')
+    .digest('base64url');
+}
+
+export function verifySandboxSignature(
+  payload: Record<string, unknown>,
+  signature: string,
+): boolean {
+  if (!signature || typeof signature !== 'string') return false;
+  const expected = signSandboxPayload(payload);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}

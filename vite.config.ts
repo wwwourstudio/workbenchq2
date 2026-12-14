@@ -35,6 +35,7 @@ export default defineConfig(() => {
       },
     },
     optimizeDeps: {
+      entries: ['index.html', 'src/**/*.{ts,tsx}'],
       holdUntilCrawlEnd: true,
       include: [
         'react',
@@ -47,9 +48,13 @@ export default defineConfig(() => {
         'firebase/firestore',
         'lucide-react',
         'd3',
+        'recharts',
         'three',
         'three/examples/jsm/controls/OrbitControls.js',
         'three/examples/jsm/environments/RoomEnvironment.js',
+        '@simplewebauthn/browser',
+        '@mediapipe/tasks-vision',
+        '@mlc-ai/web-llm',
       ],
     },
     build: {
