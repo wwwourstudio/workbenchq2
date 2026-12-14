@@ -1,49 +1,63 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LocalModelAnswer, LocalModelToggle } from './chat/LocalModelChatBits';
 import {
   Activity,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
   Code2,
   Command,
+  Compass,
   Copy,
   Cpu,
+  ExternalLink,
+  FileCode2,
   FolderOpen,
+  Github,
   Loader2,
   Menu,
   MessageSquare,
   Pencil,
+  Play,
   Plus,
   RotateCcw,
   Save,
   Search,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Square,
   Swords,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
   ChatAxiomAttackPrompt,
   ChatAxiomVerificationReport,
+  ChatKnowledgeAttachment,
+  ChatResearchCardRef,
   ChatThreadDoc,
   ChatToolTraceItem,
   ComputeBackendKind,
   ConnectedQpuNode,
   CouplingRegime,
+  KnowledgeStudioStage,
   ModalityKind,
   NavTab,
   QuantumMeshDoc,
   QuantumWorkspaceDoc,
+  SavedResearchReport,
   StepBatchReport,
   SubscriptionTier,
   UserProfileDoc,
   VerifiedQuantumRunDoc,
   WgpuAdapterDiagnostics,
+  WikiPaperDoc,
 } from '../types/workbench';
 import {
   formatTokenCount,
@@ -54,7 +68,21 @@ import {
   TOKEN_FEE_SCHEDULE,
 } from '../config/tiers';
 import { shallowEqualObject, useSimSelector } from '../store/simulationStore';
+import {
+  parseChatResearchRef,
+  researchReportToAttachment,
+  stripChatResearchRef,
+  wikiPaperToAttachment,
+} from '../engine/knowledgeBridge';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import {
+  ACCEPTED_UPLOAD_EXTENSIONS,
+  ChatRunnableFileAttachment,
+  MAX_ATTACHED_FILES,
+  readLocalFilesForChat,
+} from '../types/chatAttachments';
+import { ChatWorkspacePickerModal } from './ChatWorkspacePickerModal';
+import { RotatingSearchSuggestions } from './RotatingSearchSuggestions';
 
 export interface ParsedWorkBenchAction {
   type:
@@ -85,6 +113,15 @@ export interface ChatAxiomAttackPayload {
   priorNeuralIssues?: string[];
 }
 
+export interface LocalChatMessageFileSummary {
+  id: string;
+  name: string;
+  source: 'upload' | 'github';
+  repoFullName?: string;
+  language: string;
+  lineCount: number;
+}
+
 export interface LocalChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -93,7 +130,17 @@ export interface LocalChatMessage {
   axiomReport?: ChatAxiomVerificationReport;
   toolTraces?: ChatToolTraceItem[];
   verifiedRuns?: VerifiedQuantumRunDoc[];
+  researchRef?: ChatResearchCardRef | null;
+  attachedFiles?: LocalChatMessageFileSummary[];
   error?: boolean;
+  /** Plain-language answer from the small model running on this device. `content` stays the engine answer. */
+  localModel?: {
+    modelId: string;
+    label: string;
+    text: string;
+    status: 'loading' | 'streaming' | 'done' | 'error';
+    detail?: string;
+  };
 }
 
 interface ChatFirstViewProps {
@@ -114,6 +161,8 @@ interface ChatFirstViewProps {
     includeTelemetry: boolean,
     thinkingMode?: 'low' | 'medium' | 'high',
     axiomAttack?: ChatAxiomAttackPayload,
+    knowledgeContext?: ChatKnowledgeAttachment[],
+    fileAttachments?: ChatRunnableFileAttachment[],
   ) => Promise<void>;
   onStopStreaming: () => void;
   streaming: boolean;
@@ -136,48 +185,26 @@ interface ChatFirstViewProps {
   wgpuDiagnostics?: WgpuAdapterDiagnostics | null;
   onOpenCommandPalette: () => void;
   defaultIncludeTelemetry?: boolean;
+  // Seamless Knowledge Studio integration
+  wikiPapers?: WikiPaperDoc[];
+  savedReports?: SavedResearchReport[];
+  attachedKnowledge?: ChatKnowledgeAttachment[];
+  onChangeAttachedKnowledge?: (next: ChatKnowledgeAttachment[]) => void;
+  prefillDraft?: { text: string; seq: number } | null;
+  onRunInlineResearch?: (prompt: string) => Promise<void>;
+  onOpenKnowledgeStudio?: (opts: {
+    stage?: KnowledgeStudioStage;
+    reportId?: string;
+    paperId?: string;
+    prefillPrompt?: string;
+  }) => void;
+  onFormalizeToWiki?: (source: {
+    title: string;
+    prompt: string;
+    markdown: string;
+    reportId?: string;
+  }) => Promise<void>;
 }
-
-const PRE_CONNECT_SUGGESTIONS = [
-  {
-    icon: ShieldCheck,
-    title: 'Solve Cancer',
-    label: 'JEPA clonal world model + Quantum Mesh drug binding',
-    prompt:
-      'Solve cancer using our JEPA-powered quantum computer mesh super-agent: map clonal resistance forecasting, undruggable molecular targets, and formal safety bounds.',
-  },
-  {
-    icon: Cpu,
-    title: 'Compile & Verify 6Q QAOA',
-    label: 'Run live QIR unrolling + exact statevector',
-    prompt:
-      'Design a 6-qubit QAOA MaxCut OpenQASM 3.0 circuit, compile and simulate it live through QIR loop unrolling, and inspect our linked quantum computers.',
-  },
-];
-
-const CONNECTED_SUGGESTIONS = [
-  {
-    icon: ShieldCheck,
-    title: 'Solve Cancer',
-    label: 'Clonal escape forecasting & quantum binding',
-    prompt:
-      'Solve cancer using our JEPA-powered quantum computer mesh super-agent: map clonal resistance forecasting, undruggable molecular targets, and formal safety bounds.',
-  },
-  {
-    icon: Cpu,
-    title: 'Inspect 6Q QAOA',
-    label: 'Load ring & run QIR optimization',
-    prompt:
-      'Load the QAOA MaxCut 6Q circuit, explain its entanglement structure, and open the Compiler.',
-  },
-  {
-    icon: Sliders,
-    title: 'Tighten GateEnvelope',
-    label: 'Set eps_q15 = 64 & check savings',
-    prompt:
-      'Tighten eps_q15 to 64 in the live GateEnvelope and analyze our current QPU savings vs RMSE drift.',
-  },
-];
 
 const DEPTH_OPTIONS: Array<{
   id: 'low' | 'medium' | 'high';
@@ -203,8 +230,17 @@ function formatRelativeTime(ms?: number): string {
   return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-function deriveFollowupPrompts(lastContent: string, hasConnectedQpu: boolean): string[] {
-  const lower = lastContent.toLowerCase();
+/**
+ * Topic-matched follow-ups. The question decides the topic: answers carry boilerplate
+ * (hardware names, Lean, Q15) that would otherwise pick the same set every time.
+ */
+function deriveFollowupPrompts(question: string, answer: string, hasConnectedQpu: boolean): string[] {
+  const fromQuestion = followupsFor(question.toLowerCase());
+  if (fromQuestion) return fromQuestion;
+  return followupsFor(answer.slice(0, 600).toLowerCase()) ?? genericFollowups(hasConnectedQpu);
+}
+
+function followupsFor(lower: string): string[] | null {
   if (lower.includes('cancer') || lower.includes('kras') || lower.includes('neoantigen') || lower.includes('oncology')) {
     return [
       'Design a VQE active-space circuit for KRAS G12D covalent pocket binding',
@@ -233,6 +269,10 @@ function deriveFollowupPrompts(lastContent: string, hasConnectedQpu: boolean): s
       'Show how 64-round Freivalds parity locks WebGPU and CPU weights',
     ];
   }
+  return null;
+}
+
+function genericFollowups(hasConnectedQpu: boolean): string[] {
   return hasConnectedQpu
     ? [
         'Tighten eps_q15 to 64 and measure projected QPU shot savings',
@@ -448,78 +488,120 @@ const ChatAxiomVerificationPanel: React.FC<ChatAxiomVerificationPanelProps> = me
     return (
       <div className="mb-3.5">
         {/* Clean Single-Surface Thinking -> Planning -> Solving Strip */}
-        <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#111319]/90 transition-colors">
+        <div
+          className={`overflow-hidden rounded-xl border transition-colors duration-500 ${
+            isWorking
+              ? 'border-white/[0.08] bg-[#111319]/90'
+              : isPerfect
+                ? 'border-emerald-400/20 bg-emerald-400/[0.035]'
+                : isPass
+                  ? 'border-amber-300/15 bg-[#111319]/90'
+                  : 'border-rose-400/25 bg-rose-500/[0.05]'
+          }`}
+        >
           {isWorking ? (
-            <div className="px-3 py-2.5 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 text-[11.5px]">
-                {phases.map((phase, idx) => (
-                  <React.Fragment key={phase.id}>
-                    <div className="flex items-center gap-1.5">
-                      {phase.state === 'active' ? (
-                        <Loader2 className="h-3 w-3 animate-spin text-[#FF5516]" />
-                      ) : phase.state === 'done' ? (
-                        <Check className="h-3 w-3 text-emerald-400" />
-                      ) : (
-                        <span className="h-1.5 w-1.5 rounded-full bg-white/20" />
-                      )}
-                      <span
-                        className={
-                          phase.state === 'active'
-                            ? 'font-medium text-white'
-                            : phase.state === 'done'
+            <div className="px-3.5 py-3" role="status" aria-live="polite">
+              {/* Three-step progress: each segment fills as its phase finishes. */}
+              <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
+                {phases.map((phase) => (
+                  <div key={phase.id} className="relative h-1 overflow-hidden rounded-full bg-white/[0.07]">
+                    <div
+                      className={`absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-700 ease-[cubic-bezier(.2,.8,.2,1)] ${
+                        phase.state === 'done'
+                          ? 'w-full bg-emerald-400'
+                          : phase.state === 'active'
+                            ? 'w-full bg-tint'
+                            : 'w-0 bg-transparent'
+                      }`}
+                    />
+                    {phase.state === 'active' && <div className="wb-phase-sweep absolute inset-y-0 w-1/2 rounded-full" />}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-1.5 text-[11.5px]">
+                {phases.map((phase) => (
+                  <div key={phase.id} className="flex min-w-0 items-center gap-1.5">
+                    {phase.state === 'done' ? (
+                      <Check className="wb-pop-in h-3 w-3 shrink-0 text-emerald-400" strokeWidth={3} />
+                    ) : phase.state === 'active' ? (
+                      <span className="relative flex h-2 w-2 shrink-0">
+                        <span className="absolute inset-0 rounded-full bg-accent-muted opacity-60 motion-safe:animate-ping" />
+                        <span className="relative h-2 w-2 rounded-full bg-accent-muted" />
+                      </span>
+                    ) : (
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white/20" />
+                    )}
+                    <span
+                      className={`truncate ${
+                        phase.state === 'active'
+                          ? 'font-medium text-white'
+                          : phase.state === 'done'
                             ? 'text-[#B5BBC9]'
                             : 'text-[#666C7C]'
-                        }
-                      >
-                        {phase.label}
-                      </span>
-                    </div>
-                    {idx < phases.length - 1 && (
-                      <span aria-hidden="true" className="text-white/15">→</span>
-                    )}
-                  </React.Fragment>
+                      }`}
+                    >
+                      {phase.label.replace(/^\d\.\s*/, '')}
+                    </span>
+                  </div>
                 ))}
               </div>
               {activeStageStatusText && (
-                <div
-                  key={activeStageStatusText}
-                  className="wb-phase-status-fade truncate text-[11.5px] text-[#8E94A4]"
-                >
-                  {activeStageStatusText}
+                <div key={activeStageStatusText} className="wb-phase-status-fade mt-2 truncate text-[12px]">
+                  <span className="wb-text-shimmer">{activeStageStatusText}</span>
                 </div>
               )}
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 sm:px-2.5">
               <button
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] text-[#B8BECB] transition-colors hover:text-white"
+                aria-expanded={expanded}
+                className="group flex min-h-[36px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 text-left transition-colors hover:bg-white/[0.03]"
               >
-                {isPass ? (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                ) : (
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                )}
-                <span className="font-medium text-[#E8EAF0] whitespace-nowrap">
-                  {isPerfect
-                    ? 'Thinking · Planning · Solved'
-                    : hasAssumptions
-                    ? 'Thinking · Planning · Solved'
-                    : 'Verification flagged'}
+                <span
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                    isPerfect
+                      ? 'bg-emerald-400/15 text-emerald-300'
+                      : isPass
+                        ? 'bg-amber-300/12 text-amber-200'
+                        : 'bg-rose-400/15 text-rose-300'
+                  }`}
+                  aria-hidden="true"
+                >
+                  {isPass ? <ShieldCheck className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
                 </span>
-                <span aria-hidden="true" className="text-white/20">·</span>
-                <span className="truncate font-mono text-[11px] text-[#8A90A0] tabular-nums">
-                  {isPerfect
-                    ? 'Lean 4 verified (0 assumptions)'
-                    : `Lean 4 verified (${totalOpenChecks} assumption${totalOpenChecks === 1 ? '' : 's'})`}
-                  {safeToolTraces.length > 0 ? ` · ${safeToolTraces.length} mesh run${safeToolTraces.length === 1 ? '' : 's'}` : ''}
+                <span className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-2.5">
+                  <span className="text-[12.5px] font-semibold text-[#ECEEF3] whitespace-nowrap">
+                    {isPerfect ? 'Proof checked' : isPass ? 'Proof checked, with open items' : 'Verification flagged'}
+                  </span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-1 text-[10.5px] tabular-nums">
+                    <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[#A9AFBD]">Lean 4</span>
+                    {remainingAssumptions.length > 0 && (
+                      <span className="rounded-md bg-amber-300/10 px-1.5 py-0.5 text-amber-200">
+                        {remainingAssumptions.length} assumption{remainingAssumptions.length === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {remainingNeuralIssues.length > 0 && (
+                      <span className="rounded-md bg-cyan-300/10 px-1.5 py-0.5 text-cyan-200">
+                        {remainingNeuralIssues.length} model check{remainingNeuralIssues.length === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {totalOpenChecks === 0 && isPass && (
+                      <span className="rounded-md bg-emerald-400/10 px-1.5 py-0.5 text-emerald-300">0 open</span>
+                    )}
+                    {safeToolTraces.length > 0 && (
+                      <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[#A9AFBD]">
+                        {safeToolTraces.length} mesh run{safeToolTraces.length === 1 ? '' : 's'}
+                      </span>
+                    )}
+                  </span>
                 </span>
-                {expanded ? (
-                  <ChevronDown className="ml-0.5 h-3.5 w-3.5 shrink-0 text-[#7D8394]" />
-                ) : (
-                  <ChevronRight className="ml-0.5 h-3.5 w-3.5 shrink-0 text-[#7D8394]" />
-                )}
+                <ChevronDown
+                  className={`ml-auto h-4 w-4 shrink-0 text-[#7D8394] transition-transform duration-300 group-hover:text-white ${
+                    expanded ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
 
               {totalOpenChecks > 0 && (
@@ -527,7 +609,8 @@ const ChatAxiomVerificationPanel: React.FC<ChatAxiomVerificationPanelProps> = me
                   type="button"
                   disabled={Boolean(attackRunningKey)}
                   onClick={() => void runInPlaceAttack('all', 'all')}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#181B23] px-2.5 py-1 text-[11px] font-medium text-[#FF8C5A] whitespace-nowrap transition-colors hover:border-[#FF5516]/55 hover:bg-[#FF5516]/12 hover:text-white disabled:opacity-50"
+                  title="Try to remove the open assumptions by finding counter-examples and repairing the proof"
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-tint px-2.5 text-[11.5px] font-medium text-emphasis whitespace-nowrap transition-colors hover:border-accent/60 hover:bg-accent/20 hover:text-white disabled:opacity-50"
                 >
                   {attackRunningKey === 'all' ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -589,7 +672,7 @@ const ChatAxiomVerificationPanel: React.FC<ChatAxiomVerificationPanelProps> = me
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-[11.5px] font-medium text-white">
-                        <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                        <span className="wb-green-dot-pulse h-1.5 w-1.5 rounded-full bg-emerald-400" />
                         <span>{phaseGroup.stepLabel}</span>
                       </div>
                       <span className="truncate text-[10.5px] text-[#7D8394]">
@@ -691,7 +774,7 @@ const ChatAxiomVerificationPanel: React.FC<ChatAxiomVerificationPanelProps> = me
                             type="button"
                             disabled={Boolean(attackRunningKey)}
                             onClick={() => void runInPlaceAttack(key, 'assumption', assumption)}
-                            className="inline-flex shrink-0 items-center justify-center gap-1 rounded border border-[#FF5516]/40 bg-[#FF5516]/10 px-2 py-1 font-mono text-[10.5px] font-medium text-[#FF9366] whitespace-nowrap transition-colors hover:bg-[#FF5516] hover:text-white disabled:opacity-50"
+                            className="inline-flex shrink-0 items-center justify-center gap-1 rounded border border-line-strong bg-tint px-2 py-1 font-mono text-[10.5px] font-medium text-emphasis whitespace-nowrap transition-colors hover:bg-accent hover:text-white disabled:opacity-50"
                           >
                             {running ? <Loader2 className="h-3 w-3 animate-spin" /> : <Swords className="h-3 w-3" />}
                             <span>{running ? 'Attacking…' : 'Isolate & Attack'}</span>
@@ -749,8 +832,8 @@ const ChatAxiomVerificationPanel: React.FC<ChatAxiomVerificationPanelProps> = me
 
               {/* Live Attack Progress */}
               {attackRunningKey && (
-                <div className="wb-axiom-slide-in flex items-center gap-2 rounded-md border border-[#FF5516]/35 bg-[#FF5516]/10 px-2.5 py-1.5 font-mono text-[11px] text-[#FFB08E]">
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#FF5516]" />
+                <div className="wb-axiom-slide-in flex items-center gap-2 rounded-md border border-line-strong bg-tint px-2.5 py-1.5 font-mono text-[11px] text-[#E7BBA3]">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emphasis" />
                   <span className="truncate">{attackStageLabel || 'Running counter-example search…'}</span>
                 </div>
               )}
@@ -760,7 +843,7 @@ const ChatAxiomVerificationPanel: React.FC<ChatAxiomVerificationPanelProps> = me
                 <div className="wb-axiom-slide-in rounded-md border border-emerald-500/25 bg-[#0A0C10] p-2.5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 font-mono text-[11px] font-medium text-emerald-300">
-                      <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                      <span className="wb-green-dot-pulse h-2 w-2 rounded-full bg-emerald-400" />
                       <span>
                         Eliminated {attackResult.counterExamples?.length ?? 0} counter-example
                         {(attackResult.counterExamples?.length ?? 0) === 1 ? '' : 's'} · 0 sorrys
@@ -847,7 +930,7 @@ const ChatAxiomVerificationPanel: React.FC<ChatAxiomVerificationPanelProps> = me
                       {ap.kind === 'attack_all' ? (
                         <ShieldCheck className="h-3 w-3 text-emerald-400" />
                       ) : (
-                        <Search className="h-3 w-3 text-[#FF8C5A]" />
+                        <Search className="h-3 w-3 text-emphasis" />
                       )}
                       <span>{ap.label}</span>
                     </button>
@@ -878,6 +961,25 @@ interface ChatMessageRowProps {
   onOpenQpuConnect: () => void;
   onNavigateTab: (tab: NavTab) => void;
   onLoadQasmToComposer?: (qasm: string, openBloch?: boolean) => void;
+  onRunInlineResearch?: (prompt: string) => Promise<void>;
+  onOpenKnowledgeStudio?: (opts: {
+    stage?: KnowledgeStudioStage;
+    reportId?: string;
+    paperId?: string;
+    prefillPrompt?: string;
+  }) => void;
+  onFormalizeToWiki?: (source: {
+    title: string;
+    prompt: string;
+    markdown: string;
+    reportId?: string;
+  }) => Promise<void>;
+}
+
+/** While a reply streams, close a half-received ``` block so it renders as code, not raw backticks. */
+function closeOpenFences(markdown: string): string {
+  const fences = markdown.match(/^```/gm)?.length ?? 0;
+  return fences % 2 === 1 ? `${markdown}\n\`\`\`` : markdown;
 }
 
 const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
@@ -896,23 +998,54 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
     onOpenQpuConnect,
     onNavigateTab,
     onLoadQasmToComposer,
+    onRunInlineResearch,
+    onOpenKnowledgeStudio,
+    onFormalizeToWiki,
   }) => {
+    const [formalizing, setFormalizing] = useState(false);
+
+    const parsedResearchRef = useMemo(
+      () => msg.researchRef ?? parseChatResearchRef(msg.content ?? ''),
+      [msg.researchRef, msg.content],
+    );
+
     const cleanMarkdown = useMemo(
-      () => (msg.content ?? '').replace(/\[\[WB_ACTION:[\s\S]*?\]\]/g, '').trim(),
+      () =>
+        stripChatResearchRef(
+          (msg.content ?? '').replace(/\[\[WB_ACTION:[\s\S]*?\]\]/g, ''),
+        ).trim(),
       [msg.content],
     );
 
     if (msg.role === 'user') {
       return (
         <div className="wb-chat-msg-enter group flex flex-col items-end">
-          <div className="max-w-[90%] sm:max-w-[82%] rounded-2xl rounded-tr-sm border border-white/[0.08] bg-[#161820] px-3.5 py-2 sm:px-4 sm:py-2.5 text-[13.5px] sm:text-[14.5px] leading-snug sm:leading-relaxed text-white break-words">
+          {msg.attachedFiles && msg.attachedFiles.length > 0 && (
+            <div className="mb-1.5 flex max-w-[92%] flex-wrap justify-end gap-1.5 sm:max-w-[82%]">
+              {msg.attachedFiles.map((file) => (
+                <span
+                  key={file.id}
+                  className="inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#141720] px-2.5 py-1 font-mono text-[11px] text-[#C6CBD8]"
+                >
+                  {file.source === 'github' ? (
+                    <Github className="h-3 w-3 shrink-0 text-[#989EAE]" />
+                  ) : (
+                    <FileCode2 className="h-3 w-3 shrink-0 text-emphasis" />
+                  )}
+                  <span className="truncate">{file.name}</span>
+                  <span className="shrink-0 text-[10px] text-[#787D8C]">{file.lineCount}L</span>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="max-w-[92%] sm:max-w-[80%] rounded-2xl rounded-tr-sm border border-white/[0.08] bg-[#1A1D26] px-4 py-2.5 text-[14px] sm:text-[15px] leading-relaxed text-white break-words">
             {msg.content}
           </div>
           {!streaming && (
             <button
               type="button"
               onClick={() => onEditUserPrompt(msg.content)}
-              className="mt-0.5 flex min-h-[28px] sm:min-h-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-[#787D8C] opacity-75 transition-opacity hover:text-white md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+              className="mt-1 flex min-h-[30px] sm:min-h-0 items-center gap-1 rounded px-2 py-0.5 font-mono text-[10.5px] text-[#787D8C] opacity-75 transition-opacity hover:text-white lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
               title="Edit in composer"
             >
               <Pencil className="h-3 w-3" />
@@ -927,7 +1060,15 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
       <div className="wb-chat-msg-enter flex flex-col items-start">
         <div className="w-full min-w-0">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-medium text-[#FF6B35]">
+            <span className="flex items-center gap-2 text-[11.5px] font-medium text-[#C9CDD8]">
+              <span
+                aria-hidden="true"
+                className={`flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-accent-muted to-accent-muted text-white shadow-[0_0_0_1px_rgba(255,255,255,0.08)] ${
+                  streaming && isLatestMessage ? 'wb-mark-breathe' : ''
+                }`}
+              >
+                <Sparkles className="h-3 w-3" />
+              </span>
               JEPA Quantum Mesh
             </span>
           </div>
@@ -961,7 +1102,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       {trace.status === 'running' ? (
-                        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#FF5516]" />
+                        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emphasis" />
                       ) : trace.status === 'error' ? (
                         <X className="h-3.5 w-3.5 shrink-0 text-rose-400" />
                       ) : (
@@ -975,10 +1116,32 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
               </div>
             )}
 
-            {cleanMarkdown ? (
-              <div className="wb-chat-prose-fade max-w-[68ch]">
+            {msg.localModel && !msg.error && (
+              <LocalModelAnswer
+                local={msg.localModel}
+                renderMarkdown={(md) => (
+                  <div className="wb-chat-prose-fade w-full">
+                    <MarkdownRenderer markdown={closeOpenFences(md)} onLoadQasmToComposer={onLoadQasmToComposer} />
+                  </div>
+                )}
+              />
+            )}
+
+            {cleanMarkdown && msg.localModel && !msg.error ? (
+              <details className="group" open={msg.localModel.status === 'error'}>
+                <summary className="cursor-pointer select-none font-mono text-[10.5px] text-[#8C919F] hover:text-white">
+                  Engine answer (verifier record)
+                </summary>
+                <div className="wb-chat-prose-fade mt-2 w-full">
+                  <MarkdownRenderer markdown={cleanMarkdown} onLoadQasmToComposer={onLoadQasmToComposer} />
+                </div>
+              </details>
+            ) : cleanMarkdown ? (
+              <div className="wb-chat-prose-fade w-full">
                 <MarkdownRenderer
-                  markdown={cleanMarkdown}
+                  markdown={
+                    streaming && isLatestMessage ? closeOpenFences(cleanMarkdown) : cleanMarkdown
+                  }
                   onLoadQasmToComposer={onLoadQasmToComposer}
                 />
                 {streaming && isLatestMessage && (
@@ -987,7 +1150,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
               </div>
             ) : !msg.axiomReport ? (
               <div className="wb-phase-status-fade flex items-center gap-2 text-[13px] text-[#8C919F]">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FF5516]" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-emphasis" />
                 <span>Thinking, planning, and solving…</span>
               </div>
             ) : null}
@@ -1006,7 +1169,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
                         <span className="text-[10px] text-emerald-300/90">Saved to Memory</span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] text-[#9A9AA6] tabular-nums">
-                        {run.backendId} · {run.numQubits}Q · {run.mitigatedFidelityPct}% fid · -{run.latencyReductionPct}% lat · ⟨Z⟩={run.expectationZ} · |{run.topBitstring}⟩
+                        {run.backendId} · {run.numQubits}Q · {run.mitigatedFidelityPct}% fid · -{run.latencyReductionPct}% lat · ⟨Z⟩={(Number(run.expectationZ) || 0).toFixed(3)} · |{run.topBitstring}⟩
                       </div>
                     </div>
                     {onLoadQasmToComposer && (
@@ -1016,7 +1179,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
                           onLoadQasmToComposer(run.qasmSource, true);
                           onNavigateTab('compiler');
                         }}
-                        className="shrink-0 rounded-md border border-white/15 bg-[#111319] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:border-[#FF5516]/60 hover:text-[#FF8C5A]"
+                        className="shrink-0 rounded-md border border-white/15 bg-[#111319] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:border-accent/60 hover:text-accent"
                       >
                         Load in Compiler
                       </button>
@@ -1031,7 +1194,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
                 <button
                   type="button"
                   onClick={() => onRetryPrompt(precedingUserPrompt)}
-                  className="flex items-center gap-1.5 rounded-md bg-[#FF5516] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#FF6A33]"
+                  className="flex items-center gap-1.5 rounded-md bg-control px-3 py-1.5 text-xs font-medium text-white hover:bg-accent"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Retry Prompt</span>
@@ -1042,7 +1205,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
             {msg.action && msg.action.type === 'auto_configure_mesh' ? (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5 text-[11.5px]">
                 <span className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-emerald-300/95">
-                  <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                  <span className="wb-green-dot-pulse h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
                   <span className="truncate">
                     JEPA tuned {msg.action.hardwareLabel || msg.action.modality} ×{' '}
                     {msg.action.activeTiles ?? 128} tiles
@@ -1076,7 +1239,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
                     <button
                       type="button"
                       onClick={onOpenQpuConnect}
-                      className="rounded-lg bg-[#FF5516] px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-[#FF6A33]"
+                      className="rounded-lg bg-control px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-accent"
                     >
                       Link QPU
                     </button>
@@ -1094,17 +1257,146 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
                 </div>
               )
             )}
+            {/* Inline Deep Research Card (persisted via [[WB_RESEARCH_REF:...]]) */}
+            {parsedResearchRef && (
+              <div className="mt-3 rounded-lg border border-white/[0.1] bg-[#111319] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    {parsedResearchRef.status === 'running' ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emphasis" />
+                    ) : (
+                      <Compass className="h-3.5 w-3.5 shrink-0 text-emphasis" />
+                    )}
+                    <span className="truncate text-[12.5px] font-semibold text-white">
+                      {parsedResearchRef.title}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[10.5px] text-[#8C919F] tabular-nums whitespace-nowrap">
+                    {parsedResearchRef.status === 'running'
+                      ? 'Synthesizing…'
+                      : parsedResearchRef.publishedPaperId
+                      ? 'Published to Wiki'
+                      : `${parsedResearchRef.citationsCount} citations`}
+                  </span>
+                </div>
+                {parsedResearchRef.theoremName && (
+                  <div className="mt-1 font-mono text-[11px] text-cyan-300">
+                    Theorem: {parsedResearchRef.theoremName}
+                  </div>
+                )}
+                {parsedResearchRef.summaryExcerpt && (
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-[#B6BCCB]">
+                    {parsedResearchRef.summaryExcerpt}
+                  </p>
+                )}
+                {parsedResearchRef.status === 'completed' && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-2.5">
+                    {onOpenKnowledgeStudio && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenKnowledgeStudio({
+                            stage: parsedResearchRef.publishedPaperId ? 'article' : 'research',
+                            reportId: parsedResearchRef.reportId,
+                            paperId: parsedResearchRef.publishedPaperId,
+                          })
+                        }
+                        className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#181B24] px-2.5 text-[11.5px] font-medium text-white whitespace-nowrap hover:border-accent/60"
+                      >
+                        <ExternalLink className="h-3 w-3 text-emphasis" />
+                        <span>
+                          {parsedResearchRef.publishedPaperId
+                            ? 'Open Verified Wiki Article'
+                            : 'Open in Knowledge Studio'}
+                        </span>
+                      </button>
+                    )}
+                    {!parsedResearchRef.publishedPaperId && onFormalizeToWiki && (
+                      <button
+                        type="button"
+                        disabled={formalizing}
+                        onClick={async () => {
+                          setFormalizing(true);
+                          try {
+                            await onFormalizeToWiki({
+                              title: parsedResearchRef.title,
+                              prompt: parsedResearchRef.prompt,
+                              markdown: cleanMarkdown || parsedResearchRef.summaryExcerpt,
+                              reportId: parsedResearchRef.reportId,
+                            });
+                          } finally {
+                            setFormalizing(false);
+                          }
+                        }}
+                        className="flex h-8 items-center gap-1.5 rounded-lg bg-control px-3 text-[11.5px] font-medium text-white whitespace-nowrap hover:bg-accent disabled:opacity-50"
+                      >
+                        {formalizing ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="h-3 w-3" />
+                        )}
+                        <span>{formalizing ? 'Verifying…' : 'Verify & Publish to Wiki'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Post Footer Actions: Regenerate & Copy cleanly at the bottom of the post */}
+          {/* Post Footer Actions: Deep Research, Formalize to Wiki, Regenerate & Copy */}
           {((precedingUserPrompt && !streaming && (msg.content || msg.error)) ||
             (cleanMarkdown && !msg.error)) && (
-            <div className="mt-1.5 flex items-center justify-end gap-1 px-0.5">
+            <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1 px-0.5">
+              {cleanMarkdown && !msg.error && !streaming && onRunInlineResearch && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onRunInlineResearch(
+                      precedingUserPrompt
+                        ? `Deep technical research and formal verification for: ${precedingUserPrompt}`
+                        : `Deep technical research on: ${cleanMarkdown.slice(0, 180)}`,
+                    )
+                  }
+                  className="flex min-h-[30px] sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] text-[#8E8E98] whitespace-nowrap transition-colors hover:bg-white/[0.05] hover:text-accent"
+                  title="Run Deep Research from this answer"
+                >
+                  <Compass className="h-3 w-3" />
+                  <span>Deep Research</span>
+                </button>
+              )}
+              {cleanMarkdown && !msg.error && !streaming && onFormalizeToWiki && !parsedResearchRef && (
+                <button
+                  type="button"
+                  disabled={formalizing}
+                  onClick={async () => {
+                    setFormalizing(true);
+                    try {
+                      await onFormalizeToWiki({
+                        title: (precedingUserPrompt || 'Chat Formal Verification Study').slice(0, 140),
+                        prompt: precedingUserPrompt || 'Chat formalization',
+                        markdown: cleanMarkdown,
+                      });
+                    } finally {
+                      setFormalizing(false);
+                    }
+                  }}
+                  className="flex min-h-[30px] sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] text-[#8E8E98] whitespace-nowrap transition-colors hover:bg-white/[0.05] hover:text-emerald-400 disabled:opacity-50"
+                  title="Lean 4 verify and publish to Knowledge Studio Wiki"
+                >
+                  {formalizing ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <BookOpen className="h-3 w-3" />
+                  )}
+                  <span>{formalizing ? 'Verifying…' : 'Formalize to Wiki'}</span>
+                </button>
+              )}
               {precedingUserPrompt && !streaming && (msg.content || msg.error) && (
                 <button
                   type="button"
                   onClick={() => onRetryPrompt(precedingUserPrompt)}
-                  className="flex min-h-[30px] sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] text-[#8E8E98] transition-colors hover:bg-white/[0.05] hover:text-white"
+                  className="flex min-h-[30px] sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] text-[#8E8E98] whitespace-nowrap transition-colors hover:bg-white/[0.05] hover:text-white"
                   title={msg.error ? 'Retry failed prompt' : 'Regenerate response'}
                 >
                   <RotateCcw className="h-3 w-3" />
@@ -1115,7 +1407,7 @@ const ChatMessageRow: React.FC<ChatMessageRowProps> = memo(
                 <button
                   type="button"
                   onClick={() => onCopy(msg.id, cleanMarkdown)}
-                  className="flex min-h-[30px] sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] text-[#8E8E98] transition-colors hover:bg-white/[0.05] hover:text-white"
+                  className="flex min-h-[30px] sm:min-h-0 items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] text-[#8E8E98] whitespace-nowrap transition-colors hover:bg-white/[0.05] hover:text-white"
                 >
                   {isCopied ? (
                     <Check className="h-3 w-3 text-emerald-400" />
@@ -1165,12 +1457,30 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
   onOpenQpuConnect,
   onOpenCommandPalette,
   defaultIncludeTelemetry = true,
+  wikiPapers = [],
+  savedReports = [],
+  attachedKnowledge = [],
+  onChangeAttachedKnowledge,
+  prefillDraft,
+  onRunInlineResearch,
+  onOpenKnowledgeStudio,
+  onFormalizeToWiki,
 }) => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [input, setInput] = useState('');
   const [includeTelemetry, setIncludeTelemetry] = useState(defaultIncludeTelemetry);
   const [thinkingMode, setThinkingMode] = useState<'low' | 'medium' | 'high'>('medium');
+  const [composerMode, setComposerMode] = useState<'chat' | 'research'>('chat');
+  const [citePickerOpen, setCitePickerOpen] = useState(false);
+  const [citeQuery, setCiteQuery] = useState('');
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [settingsPopoverOpen, setSettingsPopoverOpen] = useState(false);
+  const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
+  const [workspacePickerTab, setWorkspacePickerTab] = useState<'upload' | 'github'>('github');
+  const [attachedFiles, setAttachedFiles] = useState<ChatRunnableFileAttachment[]>([]);
+  const [composerDragOver, setComposerDragOver] = useState(false);
+  const [fileUploadNotice, setFileUploadNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [wsName, setWsName] = useState('');
   const [savingWs, setSavingWs] = useState(false);
@@ -1188,6 +1498,10 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
   const [workspaceNameDraft, setWorkspaceNameDraft] = useState('');
   const [renamingBusy, setRenamingBusy] = useState(false);
   const skipBlurCommitRef = useRef(false);
+  const citePopoverRef = useRef<HTMLDivElement | null>(null);
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
+  const settingsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const quickFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const copyTimerRef = useRef<number | null>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -1338,14 +1652,175 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
 
   const visibleWorkspaces = showAllWorkspaces ? workspaces : workspaces.slice(0, 5);
 
+  // Apply incoming prefill draft from Knowledge Studio handoff
+  useEffect(() => {
+    if (prefillDraft?.text) {
+      setInput(prefillDraft.text);
+      setComposerMode('chat');
+      inputRef.current?.focus();
+    }
+  }, [prefillDraft?.seq, prefillDraft?.text]);
+
+  // Dismiss composer popovers on outside click or Escape
+  useEffect(() => {
+    if (!citePickerOpen && !attachMenuOpen && !settingsPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (citePickerOpen && citePopoverRef.current && !citePopoverRef.current.contains(target)) {
+        setCitePickerOpen(false);
+      }
+      if (attachMenuOpen && attachMenuRef.current && !attachMenuRef.current.contains(target)) {
+        setAttachMenuOpen(false);
+      }
+      if (
+        settingsPopoverOpen &&
+        settingsPopoverRef.current &&
+        !settingsPopoverRef.current.contains(target)
+      ) {
+        setSettingsPopoverOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCitePickerOpen(false);
+        setAttachMenuOpen(false);
+        setSettingsPopoverOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [citePickerOpen, attachMenuOpen, settingsPopoverOpen]);
+
+  const handleAddRunnableFiles = useCallback((incoming: ChatRunnableFileAttachment[]) => {
+    if (incoming.length === 0) return;
+    setFileUploadNotice(null);
+    setAttachedFiles((prev) => {
+      const next = [...prev];
+      for (const item of incoming) {
+        if (next.length >= MAX_ATTACHED_FILES) break;
+        const dup = next.some(
+          (f) =>
+            f.source === item.source &&
+            f.name === item.name &&
+            f.repoFullName === item.repoFullName &&
+            f.path === item.path,
+        );
+        if (!dup) next.push(item);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRemoveRunnableFile = useCallback((id: string) => {
+    setAttachedFiles((prev) => prev.filter((f) => f.id !== id));
+  }, []);
+
+  const handleQuickLocalUpload = useCallback(
+    async (files: FileList | File[] | null) => {
+      if (!files || files.length === 0) return;
+      const { accepted, errors } = await readLocalFilesForChat(files, attachedFiles.length);
+      if (accepted.length > 0) handleAddRunnableFiles(accepted);
+      setFileUploadNotice(errors.length > 0 ? errors[0] : null);
+    },
+    [attachedFiles.length, handleAddRunnableFiles],
+  );
+
+  const knowledgePickerItems = useMemo<ChatKnowledgeAttachment[]>(() => {
+    const q = citeQuery.trim().toLowerCase();
+    const all: ChatKnowledgeAttachment[] = [
+      ...savedReports.map((r) => researchReportToAttachment(r)),
+      ...wikiPapers.map((p) => wikiPaperToAttachment(p)),
+    ];
+    if (!q) return all.slice(0, 24);
+    return all
+      .filter(
+        (item) =>
+          item.title.toLowerCase().includes(q) ||
+          (item.theoremName && item.theoremName.toLowerCase().includes(q)) ||
+          (item.domain && item.domain.toLowerCase().includes(q)),
+      )
+      .slice(0, 24);
+  }, [wikiPapers, savedReports, citeQuery]);
+
+  const toggleKnowledgeAttachment = useCallback(
+    (item: ChatKnowledgeAttachment) => {
+      if (!onChangeAttachedKnowledge) return;
+      const exists = attachedKnowledge.some((a) => a.kind === item.kind && a.id === item.id);
+      if (exists) {
+        onChangeAttachedKnowledge(
+          attachedKnowledge.filter((a) => !(a.kind === item.kind && a.id === item.id)),
+        );
+      } else {
+        onChangeAttachedKnowledge([...attachedKnowledge.slice(-3), item]);
+      }
+    },
+    [attachedKnowledge, onChangeAttachedKnowledge],
+  );
+
   const submitPrompt = useCallback(
-    async (overrideText?: string, axiomAttack?: ChatAxiomAttackPayload) => {
-      const txt = (overrideText ?? input).trim();
+    async (
+      overrideText?: string,
+      axiomAttack?: ChatAxiomAttackPayload,
+      overrideFiles?: ChatRunnableFileAttachment[],
+    ) => {
+      const filesToSend = overrideFiles ?? attachedFiles;
+      const rawText = (overrideText ?? input).trim();
+      const txt =
+        rawText ||
+        (filesToSend.length > 0
+          ? `Run and analyze ${filesToSend.map((f) => f.name).join(', ')}.`
+          : '');
       if (!txt || streaming) return;
       if (!overrideText) setInput('');
-      await onSendMessage(txt, includeTelemetry, thinkingMode, axiomAttack);
+      if (!overrideFiles && attachedFiles.length > 0) setAttachedFiles([]);
+      setFileUploadNotice(null);
+      setCitePickerOpen(false);
+      setAttachMenuOpen(false);
+      setSettingsPopoverOpen(false);
+      if (!overrideText && !axiomAttack && filesToSend.length === 0 && composerMode === 'research' && onRunInlineResearch) {
+        await onRunInlineResearch(txt);
+        return;
+      }
+      await onSendMessage(
+        txt,
+        includeTelemetry,
+        thinkingMode,
+        axiomAttack,
+        attachedKnowledge.length > 0 ? attachedKnowledge : undefined,
+        filesToSend.length > 0 ? filesToSend : undefined,
+      );
     },
-    [input, streaming, onSendMessage, includeTelemetry, thinkingMode],
+    [
+      attachedFiles,
+      input,
+      streaming,
+      composerMode,
+      onRunInlineResearch,
+      onSendMessage,
+      includeTelemetry,
+      thinkingMode,
+      attachedKnowledge,
+    ],
+  );
+
+  const handleRunFilesImmediately = useCallback(
+    (files: ChatRunnableFileAttachment[]) => {
+      if (files.length === 0 || streaming) return;
+      const names = files.map((f) => f.name).join(', ');
+      const hasQasm = files.some((f) => f.kind === 'qasm');
+      const hasLean = files.some((f) => f.kind === 'lean');
+      const defaultPrompt = hasQasm
+        ? `Compile and execute ${names} through QIR optimization and exact statevector simulation.`
+        : hasLean
+        ? `Verify ${names} with the Lean 4 formal checker and report axioms or gaps.`
+        : `Run and analyze ${names} and summarize key findings.`;
+      void submitPrompt(defaultPrompt, undefined, files);
+    },
+    [streaming, submitPrompt],
   );
 
   const handleRunAttackPrompt = useCallback(
@@ -1463,14 +1938,17 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
   };
 
   const hasMessages = messages.length > 0;
-  const starterList = hasConnectedQpu && userProfile ? CONNECTED_SUGGESTIONS : PRE_CONNECT_SUGGESTIONS;
   const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
   const showFollowupRow = Boolean(
     !streaming && lastMsg && lastMsg.role === 'assistant' && lastMsg.content && !lastMsg.error,
   );
   const followupPrompts = useMemo(
-    () => (lastMsg ? deriveFollowupPrompts(lastMsg.content, hasConnectedQpu) : []),
-    [lastMsg, hasConnectedQpu],
+    () => {
+      if (!lastMsg) return [];
+      const lastQuestion = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+      return deriveFollowupPrompts(lastQuestion, lastMsg.content, hasConnectedQpu);
+    },
+    [lastMsg, messages, hasConnectedQpu],
   );
 
   // Shared sidebar body used by both desktop rail and mobile slide-over drawer
@@ -1485,7 +1963,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
           }}
           className="flex min-h-[42px] sm:min-h-0 flex-1 items-center gap-2 rounded-lg border border-white/[0.11] bg-[#191B22] px-3 py-2.5 text-xs font-medium text-white transition-colors duration-150 hover:border-white/25 hover:bg-[#1F222C]"
         >
-          <Plus className="h-3.5 w-3.5 text-[#FF5516]" />
+          <Plus className="h-3.5 w-3.5 text-emphasis" />
           <span>New chat</span>
         </button>
         {isMobileDrawer && (
@@ -1515,7 +1993,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
               value={threadQuery}
               onChange={(e) => setThreadQuery(e.target.value)}
               placeholder="Filter threads..."
-              className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] py-1.5 pl-8 pr-2.5 text-[11.5px] text-white placeholder-[#5C6070] focus:border-[#FF5516] focus:outline-none"
+              className="w-full rounded-lg border border-white/[0.08] bg-[#0B0C10] py-1.5 pl-8 pr-2.5 text-[11.5px] text-white placeholder-[#5C6070] focus:border-accent focus:outline-none"
             />
           </div>
         )}
@@ -1561,7 +2039,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                           }
                         }}
                         aria-label={`Rename conversation ${t.title}`}
-                        className="min-w-0 flex-1 rounded-md border border-[#FF5516]/70 bg-[#0B0C10] px-2 py-1 text-xs text-white focus:outline-none"
+                        className="min-w-0 flex-1 rounded-md border border-line-strong bg-[#0B0C10] px-2 py-1 text-xs text-white focus:outline-none"
                       />
                       <button
                         type="button"
@@ -1665,7 +2143,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                 }
               }}
               placeholder="Snapshot name..."
-              className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#0B0B0F] px-2.5 py-2 text-[11.5px] text-white placeholder-[#52525B] focus:border-[#FF5516] focus:outline-none"
+              className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#0B0B0F] px-2.5 py-2 text-[11.5px] text-white placeholder-[#52525B] focus:border-accent focus:outline-none"
             />
             <button
               type="button"
@@ -1693,7 +2171,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                         onLoadWorkspace(ws);
                         if (isMobileDrawer) setMobileDrawerOpen(false);
                       }}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#FF5516] hover:bg-white/[0.06]"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-emphasis hover:bg-white/[0.06]"
                       title={`Load ${ws.name}`}
                       aria-label={`Load workspace ${ws.name}`}
                     >
@@ -1722,7 +2200,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                             }
                           }}
                           aria-label={`Rename workspace ${ws.name}`}
-                          className="min-w-0 flex-1 rounded-md border border-[#FF5516]/70 bg-[#0B0C10] px-2 py-1 text-[11.5px] text-white focus:outline-none"
+                          className="min-w-0 flex-1 rounded-md border border-line-strong bg-[#0B0C10] px-2 py-1 text-[11.5px] text-white focus:outline-none"
                         />
                         <button
                           type="button"
@@ -1888,7 +2366,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
         </div>
         <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
           <div
-            className="h-full bg-[#FF5516] transition-all duration-300"
+            className="h-full bg-accent-muted transition-all duration-300"
             style={{
               width: `${Math.min(100, (availableTokens / Math.max(1, includedPool)) * 100)}%`,
             }}
@@ -1904,7 +2382,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
             onOpenPricing();
             if (isMobileDrawer) setMobileDrawerOpen(false);
           }}
-          className="mt-3 w-full rounded-lg border border-white/[0.09] bg-[#0E0E13] py-2 text-[11.5px] font-medium text-white transition-colors hover:border-[#FF5516]/60 hover:bg-[#14141A]"
+          className="mt-3 w-full rounded-lg border border-white/[0.09] bg-[#0E0E13] py-2 text-[11.5px] font-medium text-white transition-colors hover:border-accent/60 hover:bg-[#14141A]"
         >
           {memberActive ? 'Add PAYG Tokens / Plan' : 'Activate Membership'}
         </button>
@@ -1912,19 +2390,355 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
     </>
   );
 
-  // Unified composer used cleanly in both empty state and active conversation
+  const activeDepthOption =
+    DEPTH_OPTIONS.find((d) => d.id === thinkingMode) ?? DEPTH_OPTIONS[1];
+  const canSubmit = Boolean(input.trim() || attachedFiles.length > 0);
+
+  // Sleek, uncluttered responsive composer (zero horizontal scrollbars on mobile, iPad, or desktop)
   const renderUnifiedComposer = (variant: 'hero' | 'docked') => (
-    <div className="w-full">
+    <div className="relative w-full">
+      {/* Hidden quick local upload input */}
+      <input
+        ref={quickFileInputRef}
+        type="file"
+        multiple
+        accept={ACCEPTED_UPLOAD_EXTENSIONS}
+        className="hidden"
+        onChange={(e) => {
+          void handleQuickLocalUpload(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Cite Knowledge Searchable Popover */}
+      {citePickerOpen && (
+        <div
+          ref={citePopoverRef}
+          className="absolute bottom-full left-0 z-30 mb-2 w-full max-w-[420px] rounded-xl border border-white/[0.12] bg-[#141720] p-3 shadow-2xl"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2">
+            <span className="text-xs font-semibold text-white">
+              Cite Verified Wiki &amp; Research ({attachedKnowledge.length}/4)
+            </span>
+            <button
+              type="button"
+              onClick={() => setCitePickerOpen(false)}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[#8C919F] hover:bg-white/[0.06] hover:text-white"
+              aria-label="Close knowledge picker"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#767B8A]" />
+            <input
+              type="text"
+              autoFocus
+              value={citeQuery}
+              onChange={(e) => setCiteQuery(e.target.value)}
+              placeholder="Filter theorems, papers, or saved reports…"
+              className="min-h-[36px] w-full rounded-lg border border-white/[0.09] bg-[#0D0F14] py-1.5 pl-8 pr-2.5 text-xs text-white placeholder-[#767B8A] focus:border-accent/60 focus:outline-none"
+            />
+          </div>
+          <div className="mt-2 max-h-[220px] space-y-1 overflow-y-auto">
+            {knowledgePickerItems.length === 0 ? (
+              <p className="py-4 text-center text-xs text-[#8C919F]">
+                No matching Wiki papers or Research reports.
+              </p>
+            ) : (
+              knowledgePickerItems.map((item) => {
+                const selected = attachedKnowledge.some(
+                  (a) => a.kind === item.kind && a.id === item.id,
+                );
+                return (
+                  <button
+                    key={`${item.kind}_${item.id}`}
+                    type="button"
+                    onClick={() => toggleKnowledgeAttachment(item)}
+                    className={`flex min-h-[42px] w-full items-start justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                      selected
+                        ? 'border-line-strong bg-tint text-white'
+                        : 'border-transparent hover:border-white/[0.08] hover:bg-white/[0.03] text-[#D8DCE6]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[12px] font-medium">{item.title}</div>
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-[#8C919F]">
+                        <span className={item.kind === 'wiki' ? 'text-emerald-400' : 'text-amber-400'}>
+                          {item.kind === 'wiki' ? 'Verified Wiki' : 'Research Report'}
+                        </span>
+                        {item.theoremName ? ` · ${item.theoremName}` : ''}
+                      </div>
+                    </div>
+                    {selected && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emphasis" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          {onOpenKnowledgeStudio && (
+            <div className="mt-2 flex items-center justify-between border-t border-white/[0.07] pt-2">
+              <span className="font-mono text-[10px] text-[#7D8291]">
+                Grounded knowledge citations
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCitePickerOpen(false);
+                  onOpenKnowledgeStudio({ stage: 'article' });
+                }}
+                className="text-[11px] font-medium text-emphasis hover:text-white"
+              >
+                Open Studio →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* + Add Menu Popover (Upload / GitHub / Cite) */}
+      {attachMenuOpen && (
+        <div
+          ref={attachMenuRef}
+          className="absolute bottom-full left-0 z-30 mb-2 w-60 rounded-xl border border-white/[0.12] bg-[#141720] p-1.5 shadow-2xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setAttachMenuOpen(false);
+              quickFileInputRef.current?.click();
+            }}
+            className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#E4E7F0] transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            <Upload className="h-4 w-4 shrink-0 text-emphasis" />
+            <div className="min-w-0">
+              <div>Upload files to run</div>
+              <div className="text-[10.5px] font-normal text-[#828898]">QASM, Lean 4, Python, JSON</div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAttachMenuOpen(false);
+              setWorkspacePickerTab('github');
+              setWorkspacePickerOpen(true);
+            }}
+            className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#E4E7F0] transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            <Github className="h-4 w-4 shrink-0 text-white" />
+            <div className="min-w-0">
+              <div>Connect GitHub repo</div>
+              <div className="text-[10.5px] font-normal text-[#828898]">Import &amp; run repo files</div>
+            </div>
+          </button>
+          {onChangeAttachedKnowledge && (
+            <button
+              type="button"
+              onClick={() => {
+                setAttachMenuOpen(false);
+                setCitePickerOpen(true);
+              }}
+              className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#E4E7F0] transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              <BookOpen className="h-4 w-4 shrink-0 text-emerald-400" />
+              <div className="min-w-0">
+                <div>Cite Wiki &amp; Research</div>
+                <div className="text-[10.5px] font-normal text-[#828898]">
+                  {attachedKnowledge.length > 0
+                    ? `${attachedKnowledge.length} source${attachedKnowledge.length === 1 ? '' : 's'} attached`
+                    : 'Ground answers in proofs'}
+                </div>
+              </div>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Compact Run Settings Popover (Depth + Live Context + Token Quota) */}
+      {settingsPopoverOpen && (
+        <div
+          ref={settingsPopoverRef}
+          className="absolute bottom-full right-0 z-30 mb-2 max-h-[min(70vh,520px)] w-[290px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-white/[0.12] bg-[#141720] p-3.5 shadow-2xl"
+        >
+          <div className="text-[11px] font-medium text-[#8C919F]">Reasoning depth</div>
+          <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#0D0F15] p-0.5">
+            {DEPTH_OPTIONS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setThinkingMode(m.id)}
+                className={`flex min-h-[36px] flex-col items-center justify-center rounded-md px-2 py-1 text-center transition-colors ${
+                  thinkingMode === m.id
+                    ? 'bg-control text-white'
+                    : 'text-[#9A9FA8] hover:text-white'
+                }`}
+              >
+                <span className="text-[11.5px] font-medium leading-tight">{m.shortLabel}</span>
+                <span className="font-mono text-[10px] opacity-80">{m.costLabel}</span>
+              </button>
+            ))}
+          </div>
+
+          <LocalModelToggle />
+
+          <div className="mt-3.5 border-t border-white/[0.07] pt-3">
+            <button
+              type="button"
+              onClick={() => setIncludeTelemetry((t) => !t)}
+              className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg px-1 text-left"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-white">Live workspace context</div>
+                <div className="mt-0.5 truncate font-mono text-[10px] text-[#8C919F]">
+                  {contextSummary}
+                </div>
+              </div>
+              <span
+                className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                  includeTelemetry ? 'bg-accent-muted' : 'bg-white/[0.14]'
+                }`}
+              >
+                <span
+                  className={`h-4 w-4 rounded-full bg-white transition-transform ${
+                    includeTelemetry ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </span>
+            </button>
+          </div>
+
+          <div className="mt-3 flex items-center justify-between border-t border-white/[0.07] pt-2.5 font-mono text-[10.5px] text-[#8C919F] tabular-nums">
+            <span>
+              {userProfile ? tierDef.name : 'Guest'} · {formatTokenCount(availableTokens)} tok
+            </span>
+            <span>
+              {composerMode === 'research'
+                ? `${TOKEN_FEE_SCHEDULE.research_launch.tokens}t/run`
+                : `${activeTurnFee}t/turn`}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Main Composer Card (supports Drag & Drop anywhere on card) */}
       <div
-        className={`rounded-xl sm:rounded-2xl border border-white/[0.12] bg-[#181A22]/95 transition-colors duration-150 focus-within:border-[#FF5516]/65 ${
+        onDragOver={(e) => {
+          e.preventDefault();
+          setComposerDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setComposerDragOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setComposerDragOver(false);
+          void handleQuickLocalUpload(e.dataTransfer.files);
+        }}
+        className={`rounded-2xl border transition-colors duration-150 ${
+          composerDragOver
+            ? 'border-line-strong bg-tint'
+            : composerMode === 'research'
+            ? 'border-line-strong bg-[#181B24]/95 focus-within:border-accent'
+            : 'border-white/[0.11] bg-[#161922]/95 focus-within:border-white/[0.24]'
+        } ${
           variant === 'hero'
-            ? 'px-2.5 py-2 sm:p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.35)]'
-            : 'px-2.5 py-2 sm:p-3'
+            ? 'p-3 sm:p-4 shadow-[0_14px_40px_rgba(0,0,0,0.34)]'
+            : 'p-2.5 sm:p-3'
         }`}
       >
+        {/* Attached Runnable Files & Cited Knowledge Strip (shown only when populated) */}
+        {(attachedFiles.length > 0 || attachedKnowledge.length > 0) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {attachedFiles.map((file) => (
+              <div
+                key={file.id}
+                className="flex max-w-[260px] items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0F1118] px-2.5 py-1 text-[11.5px] text-[#E8EAF0]"
+              >
+                {file.source === 'github' ? (
+                  <Github className="h-3.5 w-3.5 shrink-0 text-[#9FA5B5]" />
+                ) : (
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-emphasis" />
+                )}
+                <span className="truncate font-mono text-[11px]">{file.name}</span>
+                {file.kind === 'qasm' && onLoadQasmToComposer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onLoadQasmToComposer(file.content, false);
+                      onNavigateTab('compiler');
+                    }}
+                    className="shrink-0 rounded px-1 text-[10px] font-medium text-emphasis hover:bg-white/[0.06] hover:text-white"
+                    title="Open in Quantum Compiler"
+                  >
+                    Compiler
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleRunFilesImmediately([file])}
+                  disabled={streaming}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-emerald-400 hover:bg-white/[0.07] disabled:opacity-40"
+                  title={`Run ${file.name} now`}
+                  aria-label={`Run ${file.name}`}
+                >
+                  <Play className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveRunnableFile(file.id)}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#7D8291] hover:bg-white/[0.07] hover:text-white"
+                  aria-label={`Remove ${file.name}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+
+            {attachedKnowledge.map((item) => (
+              <div
+                key={`${item.kind}_${item.id}`}
+                className="flex max-w-[230px] items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] text-emerald-200"
+              >
+                {item.kind === 'wiki' ? (
+                  <BookOpen className="h-3 w-3 shrink-0 text-emerald-400" />
+                ) : (
+                  <Compass className="h-3 w-3 shrink-0 text-emphasis" />
+                )}
+                <span className="truncate">{item.title}</span>
+                {onChangeAttachedKnowledge && (
+                  <button
+                    type="button"
+                    onClick={() => toggleKnowledgeAttachment(item)}
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-emerald-300/80 hover:text-white"
+                    aria-label={`Remove ${item.title}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {fileUploadNotice && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-200">
+            <span className="truncate">{fileUploadNotice}</span>
+            <button
+              type="button"
+              onClick={() => setFileUploadNotice(null)}
+              className="shrink-0 text-amber-300 hover:text-white"
+              aria-label="Dismiss notice"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         <textarea
           ref={inputRef}
-          rows={1}
+          rows={variant === 'hero' ? 2 : 1}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -1934,75 +2748,95 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
             }
           }}
           placeholder={
-            variant === 'hero'
-              ? 'Ask anything or describe a circuit...'
-              : 'Ask a follow-up...'
+            composerDragOver
+              ? 'Drop files here to attach and run…'
+              : composerMode === 'research'
+              ? 'Enter a deep technical topic to investigate…'
+              : variant === 'hero'
+              ? 'Ask anything, drop a file to run, or import from GitHub…'
+              : 'Ask a follow-up or drop a file…'
           }
-          className="block max-h-[136px] w-full resize-none overflow-hidden bg-transparent px-1.5 py-0.5 sm:px-2 sm:py-1 text-[15px] leading-snug sm:leading-relaxed text-white placeholder-[#7C8292] focus:outline-none"
+          className="block max-h-[144px] w-full resize-none overflow-hidden bg-transparent px-1 py-0.5 text-[15px] leading-relaxed text-white placeholder-[#7C8292] focus:outline-none"
         />
 
-        {/* Live Context Preview Strip on tablet/desktop (compact toggle indicator used on mobile) */}
-        {includeTelemetry && (
-          <div className="mt-1 hidden sm:flex items-center justify-between gap-2 px-2 font-mono text-[10.5px] text-[#8C919F] tabular-nums">
-            <span className="truncate">
-              Attached: {contextSummary}
-              {verifiedRuns.length > 0 ? ` · Memory: ${verifiedRuns.length} verified` : ''}
-            </span>
-          </div>
-        )}
-
-        {/* Single-Row Compact Control Bar (Context + Depth + Send always on ONE row on mobile) */}
-        <div className="mt-1.5 sm:mt-2.5 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2 border-t border-white/[0.06] pt-1.5 sm:px-1 sm:pt-2.5">
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+        {/* Sleek Single-Row Bottom Action Bar — Zero Horizontal Overflow on Any Viewport */}
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
+            {/* Unified + Menu (Upload files, Connect GitHub repo, Cite Wiki & Research) */}
             <button
               type="button"
-              onClick={() => setIncludeTelemetry((t) => !t)}
-              className={`flex h-8 sm:h-[34px] shrink-0 items-center gap-1 sm:gap-1.5 rounded-lg border px-2 sm:px-2.5 text-[11px] sm:text-[11.5px] font-medium whitespace-nowrap transition-colors ${
-                includeTelemetry
-                  ? 'border-[#FF5516]/45 bg-[#FF5516]/12 text-[#FF8C5A] hover:bg-[#FF5516]/20'
-                  : 'border-white/[0.09] bg-[#111319] text-[#8C919F] hover:text-white'
+              onClick={() => {
+                setCitePickerOpen(false);
+                setSettingsPopoverOpen(false);
+                setAttachMenuOpen((v) => !v);
+              }}
+              aria-label="Attach files, GitHub repo, or citations"
+              title="Upload files, connect GitHub, or cite Wiki"
+              className={`flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                attachMenuOpen || attachedFiles.length > 0 || attachedKnowledge.length > 0
+                  ? 'border-line-strong bg-tint text-emphasis'
+                  : 'border-white/[0.09] bg-[#111319] text-[#A2A8B8] hover:border-white/20 hover:text-white'
               }`}
-              title={
-                includeTelemetry
-                  ? `Workspace context attached (${contextSummary})`
-                  : 'Attach live circuit & GateEnvelope context'
-              }
             >
-              <Sliders className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
-              <span className="sm:hidden">{includeTelemetry ? 'Ctx' : 'Off'}</span>
-              <span className="hidden sm:inline">
-                {includeTelemetry ? 'Context ON' : 'Context OFF'}
-              </span>
+              <Plus className="h-4 w-4" />
             </button>
 
-            <div
-              className="inline-flex h-8 sm:h-[34px] shrink-0 items-center rounded-lg border border-white/[0.09] bg-[#111319] p-0.5 font-mono text-[10.5px] sm:text-[11px]"
-              role="group"
-              aria-label="Reasoning depth"
-            >
-              {DEPTH_OPTIONS.map((m) => (
+            {/* Clean Chat | Research Switch */}
+            {onRunInlineResearch && (
+              <div
+                className="inline-flex h-9 sm:h-8 shrink-0 items-center rounded-lg border border-white/[0.08] bg-[#101218] p-0.5 text-[11.5px]"
+                role="group"
+                aria-label="Composer mode"
+              >
                 <button
-                  key={m.id}
                   type="button"
-                  onClick={() => setThinkingMode(m.id)}
-                  className={`flex h-full items-center rounded-md px-2 sm:px-2.5 whitespace-nowrap transition-colors ${
-                    thinkingMode === m.id
-                      ? 'bg-[#FF5516] text-white'
-                      : 'text-[#8E8E98] hover:text-white'
+                  onClick={() => setComposerMode('chat')}
+                  className={`flex h-full items-center gap-1 rounded-md px-2.5 font-medium whitespace-nowrap transition-colors ${
+                    composerMode === 'chat'
+                      ? 'bg-[#242836] text-white'
+                      : 'text-[#8C919F] hover:text-white'
                   }`}
                 >
-                  <span className="sm:hidden">{m.mobileLabel}</span>
-                  <span className="hidden sm:inline">{m.shortLabel}</span>
-                  <span className="hidden md:inline opacity-80"> · {m.costLabel}</span>
+                  <span>Chat</span>
                 </button>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setComposerMode('research')}
+                  className={`flex h-full items-center gap-1 rounded-md px-2.5 font-medium whitespace-nowrap transition-colors ${
+                    composerMode === 'research'
+                      ? 'bg-control text-white'
+                      : 'text-[#8C919F] hover:text-white'
+                  }`}
+                >
+                  <Compass className="h-3 w-3 hidden sm:inline" />
+                  <span>Research</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="hidden sm:inline font-mono text-[11px] text-[#8C919F] tabular-nums whitespace-nowrap">
-              {formatTokenCount(availableTokens)} tok
-            </span>
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* Compact Depth & Context Settings Trigger */}
+            {composerMode === 'chat' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAttachMenuOpen(false);
+                  setCitePickerOpen(false);
+                  setSettingsPopoverOpen((v) => !v);
+                }}
+                aria-label="Configure reasoning depth and workspace context"
+                className={`flex h-9 sm:h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+                  settingsPopoverOpen
+                    ? 'border-line-strong bg-tint text-white'
+                    : 'border-white/[0.08] bg-[#101218] text-[#A2A8B8] hover:border-white/20 hover:text-white'
+                }`}
+              >
+                <Sliders className="h-3 w-3 shrink-0 text-emphasis" />
+                <span>{activeDepthOption.shortLabel}</span>
+                <ChevronDown className="h-3 w-3 opacity-70" />
+              </button>
+            )}
 
             {streaming ? (
               <button
@@ -2010,45 +2844,54 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                 onClick={onStopStreaming}
                 aria-label="Stop generating"
                 title="Stop generating"
-                className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-white text-[#050505] transition-colors hover:bg-[#E4E4EA]"
+                className="flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#050505] transition-colors hover:bg-[#E4E4EA]"
               >
-                <Square className="h-3 w-3 sm:h-3.5 sm:w-3.5 fill-current" />
+                <Square className="h-3.5 w-3.5 fill-current" />
               </button>
             ) : (
               <button
                 type="button"
-                disabled={!input.trim()}
+                disabled={!canSubmit}
                 onClick={() => void submitPrompt()}
-                aria-label="Send message"
-                title="Send message"
-                className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg bg-[#FF5516] text-white transition-colors duration-150 hover:bg-[#FF6A33] disabled:bg-white/[0.08] disabled:text-[#6B6B76]"
+                aria-label={composerMode === 'research' ? 'Run inline Deep Research' : 'Send message'}
+                title={composerMode === 'research' ? 'Run inline Deep Research' : 'Send message'}
+                className="flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-xl bg-control text-white transition-colors duration-150 hover:bg-accent disabled:bg-white/[0.08] disabled:text-[#6B6B76]"
               >
-                <ArrowUp className="h-4 w-4" />
+                {composerMode === 'research' ? (
+                  <Sparkles className="h-4 w-4" />
+                ) : (
+                  <ArrowUp className="h-4 w-4" />
+                )}
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* Quiet Token & Guest Status Line */}
-      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[10.5px] sm:text-[11px] text-[#7D8291] tabular-nums">
-        <span className="sm:hidden">
-          {formatTokenCount(availableTokens)} tok · {activeTurnFee}t/turn
-          {includeTelemetry ? ` · ${liveCtx.numQubits}Q` : ''}
-        </span>
-        <span className="hidden sm:inline">
+      {/* Subtle Single-Line Quota Hint (no duplication) */}
+      <div className="mt-2 flex items-center justify-between gap-2 px-1 text-[11px] text-[#7D8291]">
+        <span className="truncate font-mono tabular-nums">
           {userProfile
-            ? `${tierDef.name}${trialDaysLeft > 0 ? ` (${trialDaysLeft}d trial)` : ''} · ${formatTokenCount(availableTokens)} tok left · ${activeTurnFee}t/turn`
-            : `Guest · ${formatTokenCount(availableTokens)}/${formatTokenCount(guestTokenLimit)} free tok · ${activeTurnFee}t/turn`}
+            ? `${tierDef.name}${trialDaysLeft > 0 ? ` · ${trialDaysLeft}d trial` : ''} · ${formatTokenCount(availableTokens)} tok`
+            : `Guest · ${formatTokenCount(availableTokens)} free tok`}
+          {composerMode === 'research'
+            ? ` · ${TOKEN_FEE_SCHEDULE.research_launch.tokens}t/research`
+            : ''}
         </span>
-        {guestLowTokens && (
+        {guestLowTokens ? (
           <button
             type="button"
-            onClick={() => onOpenAuth('Sign in to unlock your full monthly token balance and save chat threads.')}
-            className="font-sans text-[11px] font-medium text-[#FF8C5A] hover:text-white"
+            onClick={() =>
+              onOpenAuth('Sign in to unlock your full monthly token balance and save chat threads.')
+            }
+            className="shrink-0 font-medium text-emphasis hover:text-white"
           >
             Sign in for more
           </button>
+        ) : (
+          <span className="hidden sm:inline shrink-0 text-[#6F7585]">
+            Drop files or press Enter to send
+          </span>
         )}
       </div>
     </div>
@@ -2056,17 +2899,17 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
 
   return (
     <div className="flex h-full min-h-0 flex-1 bg-transparent text-[#F4F5F7]">
-      {/* Desktop Signed-in Left Thread & Saved Workspaces Rail */}
-      {userProfile && sidebarOpen && (
-        <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-white/[0.08] bg-[#13151B]">
+      {/* Desktop & Landscape iPad Signed-in Left Thread & Saved Workspaces Rail */}
+      {(userProfile || threads.length > 0) && sidebarOpen && (
+        <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-white/[0.08] bg-[#13151B]">
           {renderRailContent(false)}
         </aside>
       )}
 
-      {/* Mobile Slide-Over Drawer for Threads, Workspaces & Plan */}
-      {userProfile && mobileDrawerOpen && (
+      {/* Mobile & Portrait iPad Slide-Over Drawer for Threads, Workspaces & Plan */}
+      {(userProfile || threads.length > 0) && mobileDrawerOpen && (
         <div
-          className="fixed inset-0 z-50 flex md:hidden"
+          className="fixed inset-0 z-50 flex lg:hidden"
           role="dialog"
           aria-modal="true"
           aria-label="Conversations and workspaces"
@@ -2075,7 +2918,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
             className="fixed inset-0 bg-black/65 backdrop-blur-xs"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <aside className="relative z-10 flex h-full w-[84vw] max-w-[310px] flex-col border-r border-white/[0.1] bg-[#13151B] pb-[env(safe-area-inset-bottom)] shadow-2xl">
+          <aside className="relative z-10 flex h-full w-[84vw] max-w-[320px] flex-col border-r border-white/[0.1] bg-[#13151B] pb-[env(safe-area-inset-bottom)] shadow-2xl">
             {renderRailContent(true)}
           </aside>
         </div>
@@ -2083,15 +2926,15 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
 
       {/* Main Studio Chat Canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Purposeful Responsive Chat Sub-Header (never empty on mobile!) */}
-        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#15171D] px-3 py-1.5 sm:px-4 sm:py-2 md:px-5">
+        {/* Clean Minimal Chat Sub-Header */}
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] bg-[#13151B]/90 px-3 py-2 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
-            {userProfile ? (
+            {userProfile || threads.length > 0 ? (
               <>
                 <button
                   type="button"
                   onClick={() => setMobileDrawerOpen(true)}
-                  className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#161820] px-3 text-xs font-medium text-[#D4D4DC] hover:text-white md:hidden"
+                  className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181B24] px-3 text-xs font-medium text-[#D4D4DC] hover:text-white lg:hidden"
                   aria-label="Open conversations and workspaces"
                 >
                   <Menu className="h-3.5 w-3.5" />
@@ -2100,7 +2943,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSidebarOpen((s) => !s)}
-                  className="hidden md:flex items-center gap-2 rounded-md px-2 py-1 text-xs text-[#8E8E98] transition-colors hover:bg-white/[0.06] hover:text-white"
+                  className="hidden lg:flex h-8 items-center gap-2 rounded-lg px-2 text-xs text-[#8E8E98] transition-colors hover:bg-white/[0.05] hover:text-white"
                   title="Toggle threads panel"
                   aria-label="Toggle sidebar"
                 >
@@ -2110,14 +2953,14 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
               </>
             ) : (
               <span className="truncate text-xs font-medium text-[#9A9AA6]">
-                WorkBench Studio Chat
+                WorkBenchQ Chat
               </span>
             )}
 
             {hasMessages && (
               <>
                 <span aria-hidden="true" className="text-white/20">·</span>
-                {editingHeaderTitle && activeThreadId && userProfile && onRenameThread ? (
+                {editingHeaderTitle && activeThreadId && onRenameThread ? (
                   <div className="flex min-w-0 items-center gap-1">
                     <input
                       type="text"
@@ -2139,7 +2982,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                         }
                       }}
                       aria-label="Rename active conversation"
-                      className="w-[150px] sm:w-[260px] md:w-[340px] rounded-md border border-[#FF5516]/70 bg-[#0B0C10] px-2 py-1 text-xs text-white focus:outline-none"
+                      className="w-[150px] sm:w-[260px] md:w-[340px] rounded-md border border-line-strong bg-[#0B0C10] px-2 py-1 text-xs text-white focus:outline-none"
                     />
                     <button
                       type="button"
@@ -2173,7 +3016,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                     title="Click to rename conversation"
                   >
                     <span className="truncate">{activeThreadTitle}</span>
-                    <Pencil className="h-3 w-3 shrink-0 text-[#6B6B76] opacity-70 transition-opacity group-hover:text-[#FF5516] group-hover:opacity-100" />
+                    <Pencil className="h-3 w-3 shrink-0 text-[#6B6B76] opacity-70 transition-opacity group-hover:text-accent group-hover:opacity-100" />
                   </button>
                 ) : (
                   <span className="truncate text-xs text-[#9A9AA6] max-w-[140px] sm:max-w-[240px]">
@@ -2184,22 +3027,22 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {hasMessages && (
               <button
                 type="button"
                 onClick={onNewThread}
-                className="flex min-h-[44px] md:min-h-0 md:h-7 items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#161820] px-2.5 text-xs font-medium text-[#D4D4DC] whitespace-nowrap hover:border-white/25 hover:text-white"
+                className="flex min-h-[38px] lg:min-h-0 lg:h-8 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#171A22] px-2.5 text-xs font-medium text-[#D4D8E4] whitespace-nowrap hover:border-white/25 hover:text-white"
               >
-                <Plus className="h-3.5 w-3.5 text-[#FF5516]" />
-                <span>New chat</span>
+                <Plus className="h-3.5 w-3.5 text-emphasis" />
+                <span>New</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              className="hidden sm:flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-[#0B0B0F] px-2.5 font-mono text-[11px] text-[#8E8E98] hover:border-white/25 hover:text-white"
+              className="hidden sm:flex h-8 items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0F1117] px-2.5 font-mono text-[11px] text-[#8E8E98] hover:border-white/25 hover:text-white"
               title="Command Palette (Cmd/Ctrl+K)"
             >
               <Command className="h-3 w-3" />
@@ -2209,46 +3052,33 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
         </div>
 
         {!hasMessages ? (
-          <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-3 py-4 sm:px-5 sm:py-6">
-            <div className="w-full max-w-[680px]">
-              <h1 className="text-center font-display text-[24px] font-semibold leading-[1.12] tracking-[-0.03em] text-white sm:text-[38px] [text-wrap:balance]">
+          <div className="flex flex-1 flex-col overflow-y-auto px-3.5 py-6 sm:px-6 sm:py-10">
+            <div className="mx-auto my-auto w-full max-w-4xl">
+              <h1 className="text-center font-display text-[26px] font-semibold leading-[1.15] tracking-[-0.03em] text-white sm:text-[38px] [text-wrap:balance]">
                 What problem should we solve?
               </h1>
-              <p className="mt-1.5 sm:mt-2.5 text-center text-[13px] sm:text-[14px] text-[#8E8E98]">
+              <p className="mt-2 text-center text-[13.5px] sm:text-[14.5px] text-[#9297A8]">
                 {hasConnectedQpu && userProfile
-                  ? 'JEPA-powered Quantum Computer Mesh Super-Agent across your connected QPUs.'
-                  : 'JEPA-powered Quantum Computer Mesh Super-Agent with Lean 4 formal verification.'}
+                  ? 'JEPA Quantum Mesh Super-Agent across your connected QPUs.'
+                  : 'JEPA Quantum Mesh Super-Agent with Lean 4 formal verification.'}
               </p>
 
-              <div className="mt-4 sm:mt-7">{renderUnifiedComposer('hero')}</div>
+              <div className="mt-6 sm:mt-7">{renderUnifiedComposer('hero')}</div>
 
-              {/* Clean Compact Starter Prompts */}
-              <div
-                className={`mt-3 sm:mt-4 grid grid-cols-1 gap-2 sm:gap-2.5 ${
-                  starterList.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
-                }`}
-              >
-                {starterList.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.title}
-                      type="button"
-                      disabled={streaming}
-                      onClick={() => void submitPrompt(item.prompt)}
-                      className="min-h-[48px] rounded-xl border border-white/[0.1] bg-[#181A21]/90 px-3 py-2.5 sm:p-3.5 text-left transition-colors duration-150 hover:border-white/25 hover:bg-[#1E212B] disabled:opacity-50"
-                    >
-                      <div className="flex items-center gap-2 text-[12px] sm:text-[12.5px] font-medium text-white">
-                        <Icon className="h-3.5 w-3.5 shrink-0 text-[#FF5516]" />
-                        <span className="truncate">{item.title}</span>
-                      </div>
-                      <div className="mt-0.5 sm:mt-1 text-[11px] sm:text-[11.5px] leading-snug text-[#9499A8]">
-                        {item.label}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              {/* Rotating Research Suggestions: related topics for signed-in users, randomized prompts for visitors */}
+              <RotatingSearchSuggestions
+                userProfile={userProfile}
+                hasConnectedQpu={hasConnectedQpu}
+                fleetNodes={fleetNodes}
+                threads={threads}
+                wikiPapers={wikiPapers}
+                savedReports={savedReports}
+                workspaces={workspaces}
+                verifiedRuns={verifiedRuns}
+                streaming={streaming}
+                composerHasText={input.trim().length > 0}
+                onSelectPrompt={(prompt) => void submitPrompt(prompt)}
+              />
             </div>
           </div>
         ) : (
@@ -2256,9 +3086,9 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
             <div
               ref={scrollRef}
               onScroll={handleScrollMessages}
-              className="relative flex-1 overflow-y-auto px-2.5 py-3 sm:px-5 sm:py-6"
+              className="relative flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6"
             >
-              <div className="mx-auto max-w-3xl space-y-3.5 sm:space-y-6">
+              <div className="mx-auto w-full max-w-5xl space-y-4 sm:space-y-6">
                 {messages.map((msg, idx) => {
                   let precedingUserPrompt: string | null = null;
                   if (msg.role === 'assistant') {
@@ -2286,25 +3116,31 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                       onOpenQpuConnect={onOpenQpuConnect}
                       onNavigateTab={onNavigateTab}
                       onLoadQasmToComposer={onLoadQasmToComposer}
+                      onRunInlineResearch={onRunInlineResearch}
+                      onOpenKnowledgeStudio={onOpenKnowledgeStudio}
+                      onFormalizeToWiki={onFormalizeToWiki}
                     />
                   );
                 })}
 
                 {/* Contextual Follow-up Suggested Prompts beneath last completed reply */}
                 {showFollowupRow && followupPrompts.length > 0 && (
-                  <div className="pt-0.5">
-                    <div className="mb-1.5 text-[10.5px] sm:text-[11px] font-medium text-[#8C919F]">
-                      Suggested next
+                  <div className="pt-0.5" aria-label="Suggested next questions">
+                    <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-[#8C919F]">
+                      <Sparkles className="h-3 w-3 text-emphasis" aria-hidden="true" />
+                      Ask next
                     </div>
-                    <div className="flex flex-wrap gap-1.5 sm:gap-2">
-                      {followupPrompts.map((suggestion) => (
+                    <div className="flex flex-wrap gap-2">
+                      {followupPrompts.map((suggestion, i) => (
                         <button
                           key={suggestion}
                           type="button"
                           onClick={() => void submitPrompt(suggestion)}
-                          className="min-h-[36px] sm:min-h-0 rounded-lg border border-white/[0.11] bg-[#181A21]/95 px-2.5 py-1.5 sm:px-3 sm:py-2 text-left text-[11.5px] sm:text-[12px] text-[#D4D6DF] transition-colors duration-150 hover:border-[#FF5516]/60 hover:bg-[#1E212B] hover:text-white"
+                          style={{ animationDelay: `${120 + i * 70}ms` }}
+                          className="wb-rise-in wb-idea-card group flex min-h-[38px] items-center gap-2 rounded-xl border border-white/[0.09] bg-[#161922]/95 px-3 py-2 text-left text-[12.5px] text-[#D4D6DF] hover:border-accent/45 hover:bg-[#1B1E28] hover:text-white"
                         >
-                          {suggestion}
+                          <span>{suggestion}</span>
+                          <ArrowUp className="wb-idea-arrow h-3.5 w-3.5 shrink-0 rotate-45 text-emphasis opacity-50" aria-hidden="true" />
                         </button>
                       ))}
                     </div>
@@ -2319,21 +3155,32 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                 <button
                   type="button"
                   onClick={scrollToLatest}
-                  className="pointer-events-auto flex min-h-[36px] sm:min-h-0 items-center gap-1.5 rounded-full border border-white/[0.16] bg-[#14161D]/95 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-sm transition-colors hover:border-[#FF5516] hover:bg-[#1B1E28]"
+                  className="pointer-events-auto flex min-h-[36px] sm:min-h-0 items-center gap-1.5 rounded-full border border-white/[0.16] bg-[#14161D]/95 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-sm transition-colors hover:border-accent hover:bg-[#1B1E28]"
                 >
-                  <ArrowDown className="h-3.5 w-3.5 text-[#FF5516]" />
+                  <ArrowDown className="h-3.5 w-3.5 text-emphasis" />
                   <span>Jump to latest</span>
                 </button>
               </div>
             )}
 
             {/* Bottom Docked Compact Unified Composer */}
-            <div className="border-t border-white/[0.08] bg-[#14161B]/95 px-2.5 py-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-5 sm:py-3">
-              <div className="mx-auto max-w-3xl">{renderUnifiedComposer('docked')}</div>
+            <div className="border-t border-white/[0.07] bg-[#13151B]/95 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-6 sm:py-3">
+              <div className="mx-auto w-full max-w-5xl">{renderUnifiedComposer('docked')}</div>
             </div>
           </>
         )}
       </div>
+
+      {/* Responsive GitHub OAuth & File Upload Picker Modal / Bottom Sheet */}
+      <ChatWorkspacePickerModal
+        open={workspacePickerOpen}
+        initialTab={workspacePickerTab}
+        attachedFiles={attachedFiles}
+        onClose={() => setWorkspacePickerOpen(false)}
+        onAddFiles={handleAddRunnableFiles}
+        onRemoveFile={handleRemoveRunnableFile}
+        onRunFilesNow={handleRunFilesImmediately}
+      />
     </div>
   );
 };

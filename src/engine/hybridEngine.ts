@@ -9,84 +9,14 @@ import {
   TileFrame4D,
   TileStatus,
   WgpuAdapterDiagnostics,
+  WireTransition,
 } from '../types/workbench';
 
-// Lightweight structural WebGPU interfaces so TypeScript compiles cleanly without ambient @webgpu/types
-interface GpuBufferLike {
-  size: number;
-  mapAsync(mode: number): Promise<void>;
-  getMappedRange(): ArrayBuffer;
-  unmap(): void;
-  destroy(): void;
-}
-
-interface GpuBindGroupLike {}
-interface GpuBindGroupLayoutLike {}
-
-interface GpuComputePassLike {
-  setPipeline(pipeline: unknown): void;
-  setBindGroup(index: number, bg: GpuBindGroupLike): void;
-  dispatchWorkgroups(x: number, y?: number, z?: number): void;
-  end(): void;
-}
-
-interface GpuCommandEncoderLike {
-  clearBuffer(buffer: GpuBufferLike, offset?: number, size?: number): void;
-  beginComputePass(): GpuComputePassLike;
-  copyBufferToBuffer(src: GpuBufferLike, srcOff: number, dst: GpuBufferLike, dstOff: number, size: number): void;
-  finish(): unknown;
-}
-
-interface GpuShaderModuleLike {
-  getCompilationInfo?: () => Promise<{ messages?: Array<{ type?: string; message?: string }> }>;
-}
-
-interface GpuComputePipelineLike {
-  getBindGroupLayout(idx: number): GpuBindGroupLayoutLike;
-}
-
-interface GpuDeviceLike {
-  limits: { maxStorageBufferBindingSize: number };
-  lost?: Promise<{ reason?: string; message?: string }>;
-  queue: {
-    writeBuffer(buffer: GpuBufferLike, offset: number, data: BufferSource): void;
-    submit(cmds: unknown[]): void;
-  };
-  createShaderModule(desc: { label?: string; code: string }): GpuShaderModuleLike;
-  createComputePipeline(desc: {
-    label?: string;
-    layout: 'auto';
-    compute: { module: GpuShaderModuleLike; entryPoint: string };
-  }): GpuComputePipelineLike;
-  createComputePipelineAsync?: (desc: {
-    label?: string;
-    layout: 'auto';
-    compute: { module: GpuShaderModuleLike; entryPoint: string };
-  }) => Promise<GpuComputePipelineLike>;
-  createBuffer(desc: { label?: string; size: number; usage: number }): GpuBufferLike;
-  createBindGroup(desc: {
-    label?: string;
-    layout: GpuBindGroupLayoutLike;
-    entries: Array<{ binding: number; resource: { buffer: GpuBufferLike } }>;
-  }): GpuBindGroupLike;
-  createCommandEncoder(): GpuCommandEncoderLike;
-}
-
-function hashWgslKey(source: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < source.length; i++) {
-    h ^= source.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return `leap_${(h >>> 0).toString(16).padStart(8, '0')}`;
-}
-
-interface DeviceShaderCacheEntry {
-  modules: Map<string, GpuShaderModuleLike>;
-  pipelines: Map<string, Promise<GpuComputePipelineLike>>;
-}
-
-const gaterDeviceShaderCache = new WeakMap<GpuDeviceLike, DeviceShaderCacheEntry>();
+import {
+  ComputePipelineRequest,
+  SharedGpuAdapterInfo,
+  webgpuPipelineCache,
+} from './webgpuPipelineCache';
 
 const GPU_BUFFER_USAGE = {
   MAP_READ: 0x0001,
@@ -150,51 +80,37 @@ fn gate_packed(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
-export function mixU32(a: number, b: number): number {
-  let x = (a ^ Math.imul(b >>> 0, 2654435761)) >>> 0;
-  x = Math.imul((x ^ (x >>> 16)) >>> 0, 2246822519) >>> 0;
-  x = Math.imul((x ^ (x >>> 13)) >>> 0, 3266489917) >>> 0;
-  return (x ^ (x >>> 16)) >>> 0;
-}
+export const LEAP_GATER_KERNEL_REQUEST: ComputePipelineRequest = {
+  label: 'workbench-gate-packed',
+  sourceCode: WGSL_LEAP_GATER,
+  entryPoint: 'gate_packed',
+  priority: 'critical',
+  bindings: [
+    { binding: 0, type: 'uniform' },
+    { binding: 1, type: 'read-only-storage' },
+    { binding: 2, type: 'read-only-storage' },
+    { binding: 3, type: 'storage' },
+    { binding: 4, type: 'storage' },
+    { binding: 5, type: 'storage' },
+    { binding: 6, type: 'storage' },
+  ],
+};
 
-export const Q15_MIN = -32768;
-export const Q15_MAX = 32767;
-export const Q15_HALF = 16384;
+webgpuPipelineCache.registerKernel(LEAP_GATER_KERNEL_REQUEST);
 
-export function clampQ15(x: number, lo = Q15_MIN, hi = Q15_MAX): number {
-  const xi = Math.trunc(x) | 0;
-  if (xi < lo) return lo;
-  if (xi > hi) return hi;
-  return xi;
-}
-
-export function mulQ15(a: number, b: number): number {
-  const ca = clampQ15(a);
-  const cb = clampQ15(b);
-  return clampQ15((ca * cb + Q15_HALF) >> 15);
-}
-
-export function clampStepQ15(pred: number, target: number, alphaQ15: number): number {
-  const cp = clampQ15(pred);
-  const ct = clampQ15(target);
-  const ca = clampQ15(alphaQ15, 0, Q15_MAX);
-  const diff = clampQ15(ct - cp);
-  const step = mulQ15(diff, ca);
-  return clampQ15(cp + step);
-}
+// Canonical Q15 kernel lives in ./q15 (checked against Lean, Python, Rust); re-exported for existing callers.
+export { clampQ15, clampStepQ15, mixU32, mulQ15, Q15_HALF, Q15_MAX, Q15_MIN, quantizeQ15 } from './q15';
+import { applyResidual3, clampQ15, encodeResidual3, mixU32, Q15_MAX } from './q15';
+import type { UniverseLaws } from './universeGym';
 
 export function sigmoidQ15(xQ15: number): number {
   const cx = clampQ15(xQ15);
   return clampQ15(Math.trunc((cx + 32768) / 2), 0, Q15_MAX);
 }
 
+/** @deprecated Use `encodeResidual3` from ./q15 (checked against Lean, Python and Rust). */
 export function encodeResidual3Bit(deltaQ15: number, maxDeltaQ15: number): number {
-  if (deltaQ15 === 0) return 0;
-  const safeMax = Math.max(1, maxDeltaQ15);
-  const norm = deltaQ15 / safeMax; // -1..1
-  // Quantize non-zero residual into 7 active 3-bit slots (1..7)
-  const bucket = Math.min(7, Math.max(1, Math.round((norm + 1) * 3) + 1));
-  return bucket;
+  return encodeResidual3(deltaQ15, maxDeltaQ15);
 }
 
 function digestWordsToHex(words: Uint32Array): string {
@@ -225,43 +141,43 @@ export function chainWindowHash(
 }
 
 interface GpuPipelineState {
-  device: GpuDeviceLike;
-  pipeline: { getBindGroupLayout(idx: number): GpuBindGroupLayoutLike };
+  device: GPUDevice;
+  pipeline: GPUComputePipeline;
+  bindGroupLayout: GPUBindGroupLayout;
   capacityTiles: number;
   bitmaskWords: number;
-  uniformBuf: GpuBufferLike;
-  actualBuf: GpuBufferLike;
-  ticksBuf: GpuBufferLike;
-  predBuf: GpuBufferLike;
-  outDeltasBuf: GpuBufferLike;
-  outBitmaskBuf: GpuBufferLike;
-  windowDigestBuf: GpuBufferLike;
-  stagingBitmaskBuf: GpuBufferLike;
-  stagingDigestBuf: GpuBufferLike;
-  bindGroup: GpuBindGroupLike;
-}
-
-interface AdapterMeta {
-  supported: boolean;
-  vendor: string;
-  architecture: string;
-  device: string;
-  description: string;
-  maxStorageBufferBindingSize: number;
-  maxComputeWorkgroupSizeX: number;
-  maxComputeInvocationsPerWorkgroup: number;
+  uniformBuf: GPUBuffer;
+  actualBuf: GPUBuffer;
+  ticksBuf: GPUBuffer;
+  predBuf: GPUBuffer;
+  outDeltasBuf: GPUBuffer;
+  outBitmaskBuf: GPUBuffer;
+  windowDigestBuf: GPUBuffer;
+  stagingBitmaskBuf: GPUBuffer;
+  stagingDigestBuf: GPUBuffer;
+  bindGroup: GPUBindGroup;
 }
 
 export class HybridGaterEngine {
   private gpu: GpuPipelineState | null = null;
   private initInFlight: Promise<ComputeBackendKind> | null = null;
-  private cachedAdapterMeta: AdapterMeta | null = null;
+  private cachedAdapterMeta: SharedGpuAdapterInfo | null = null;
   private rollingTraceHash = '0000000000000000000000000000000000000000000000000000000000000000';
   public gpuInitNote = 'Initializing WebGPU adapter check...';
   private uniformScratch = new Int32Array(4);
   private actualScratch = new Int32Array(0);
   private ticksScratch = new Uint32Array(0);
   private predScratch = new Int32Array(0);
+  private deviceLostUnsubscribed = false;
+
+  constructor() {
+    webgpuPipelineCache.onDeviceLost((reason) => {
+      if (!this.deviceLostUnsubscribed && this.gpu) {
+        this.disposeGpu();
+        this.gpuInitNote = `WebGPU device lost (${reason || 'reset'}); bit-exact Q15 CPU fallback active`;
+      }
+    });
+  }
 
   public disposeGpu(): void {
     const prev = this.gpu;
@@ -302,112 +218,41 @@ export class HybridGaterEngine {
         return 'cpu';
       }
 
-      const gpuApi = (navigator as unknown as {
-        gpu?: {
-          requestAdapter: (opts?: { powerPreference?: string }) => Promise<{
-            info?: { vendor?: string; architecture?: string; device?: string; description?: string };
-            limits: {
-              maxStorageBufferBindingSize: number;
-              maxComputeWorkgroupSizeX?: number;
-              maxComputeInvocationsPerWorkgroup?: number;
-            };
-            requestDevice: () => Promise<GpuDeviceLike>;
-          } | null>;
-        };
-      }).gpu;
-
-      if (!gpuApi) {
+      if (!navigator.gpu) {
         this.gpuInitNote = 'WebGPU unavailable in this browser; using bit-exact Q15 CPU fallback';
         return 'cpu';
       }
 
-      const existingDevice = this.gpu?.device ?? null;
       this.disposeGpu();
 
       try {
-        const adapter = await gpuApi.requestAdapter({ powerPreference: 'high-performance' });
-        if (!adapter) {
-          this.cachedAdapterMeta = {
-            supported: false,
-            vendor: 'Unavailable',
-            architecture: 'CPU Q15 Parity Fallback',
-            device: 'Deterministic Host Integer ALU',
-            description: 'Browser WebGPU adapter not detected',
-            maxStorageBufferBindingSize: 0,
-            maxComputeWorkgroupSizeX: 0,
-            maxComputeInvocationsPerWorkgroup: 0,
-          };
+        // Reuse the single shared WebGPU device, explicit pipeline layout, and persistent shader cache
+        const compiled = await webgpuPipelineCache.getOrCompilePipeline(LEAP_GATER_KERNEL_REQUEST);
+        const adapterInfo = compiled?.adapterInfo ?? webgpuPipelineCache.getAdapterInfoSync();
+        if (adapterInfo) {
+          this.cachedAdapterMeta = adapterInfo;
+        }
+
+        if (!compiled) {
           this.gpuInitNote = 'No WebGPU hardware adapter found; using bit-exact Q15 CPU fallback';
           return 'cpu';
         }
 
-        this.cachedAdapterMeta = {
-          supported: true,
-          vendor: adapter.info?.vendor || 'WebGPU Hardware Vendor',
-          architecture: adapter.info?.architecture || 'WGSL Compute Architecture',
-          device: adapter.info?.device || 'Browser GPU Adapter',
-          description: adapter.info?.description || 'WebGPU Compute Device',
-          maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize ?? 0,
-          maxComputeWorkgroupSizeX: adapter.limits.maxComputeWorkgroupSizeX ?? 256,
-          maxComputeInvocationsPerWorkgroup: adapter.limits.maxComputeInvocationsPerWorkgroup ?? 256,
-        };
-
         const requiredBytes = cap * 4;
-        if (requiredBytes > adapter.limits.maxStorageBufferBindingSize) {
+        if (requiredBytes > compiled.adapterInfo.maxStorageBufferBindingSize) {
           this.gpuInitNote = 'Adapter storage buffer limit exceeded; using bit-exact Q15 CPU fallback';
           return 'cpu';
         }
 
-        const device = existingDevice ?? (await adapter.requestDevice());
-        let cacheEntry = gaterDeviceShaderCache.get(device);
-        if (!cacheEntry) {
-          cacheEntry = { modules: new Map(), pipelines: new Map() };
-          gaterDeviceShaderCache.set(device, cacheEntry);
-        }
-
-        const wgslHash = hashWgslKey(WGSL_LEAP_GATER);
-        const pipelineKey = `${wgslHash}:gate_packed`;
-        let pipelinePromise = cacheEntry.pipelines.get(pipelineKey);
-        if (!pipelinePromise) {
-          let module = cacheEntry.modules.get(wgslHash);
-          if (!module) {
-            module = device.createShaderModule({ label: `workbench-leap-${wgslHash}`, code: WGSL_LEAP_GATER });
-            cacheEntry.modules.set(wgslHash, module);
-          }
-          const compiledModule = module;
-          pipelinePromise = (async () => {
-            if (typeof device.createComputePipelineAsync === 'function') {
-              return device.createComputePipelineAsync({
-                label: 'workbench-gate-packed',
-                layout: 'auto',
-                compute: { module: compiledModule, entryPoint: 'gate_packed' },
-              });
-            }
-            return device.createComputePipeline({
-              label: 'workbench-gate-packed',
-              layout: 'auto',
-              compute: { module: compiledModule, entryPoint: 'gate_packed' },
-            });
-          })();
-          cacheEntry.pipelines.set(pipelineKey, pipelinePromise);
-        }
-
-        let pipeline: GpuComputePipelineLike;
-        try {
-          pipeline = await pipelinePromise;
-        } catch (err) {
-          cacheEntry.pipelines.delete(pipelineKey);
-          throw err;
-        }
-
+        const { device, pipeline, bindGroupLayout } = compiled;
         const bitmaskWords = Math.ceil(cap / 32);
         const tileBytes = cap * 4;
         const maskBytes = bitmaskWords * 4;
         const digestBytes = 32;
 
-        const createdBuffers: GpuBufferLike[] = [];
+        const createdBuffers: GPUBuffer[] = [];
         try {
-          const track = (buf: GpuBufferLike) => {
+          const track = (buf: GPUBuffer) => {
             createdBuffers.push(buf);
             return buf;
           };
@@ -478,7 +323,7 @@ export class HybridGaterEngine {
 
           const bindGroup = device.createBindGroup({
             label: 'leap-bg',
-            layout: pipeline.getBindGroupLayout(0),
+            layout: bindGroupLayout,
             entries: [
               { binding: 0, resource: { buffer: uniformBuf } },
               { binding: 1, resource: { buffer: actualBuf } },
@@ -493,6 +338,7 @@ export class HybridGaterEngine {
           const state: GpuPipelineState = {
             device,
             pipeline,
+            bindGroupLayout,
             capacityTiles: cap,
             bitmaskWords,
             uniformBuf,
@@ -508,14 +354,12 @@ export class HybridGaterEngine {
           };
           this.gpu = state;
 
-          device.lost?.then((info) => {
-            if (this.gpu === state) {
-              this.disposeGpu();
-              this.gpuInitNote = `WebGPU device lost (${info?.reason || 'reset'}); bit-exact Q15 CPU fallback active`;
-            }
-          });
-
-          this.gpuInitNote = `WebGPU compute active (${cap} tile slots, WGSL atomicOr bitmask)`;
+          const cacheNote = compiled.fromMemoryCache
+            ? 'L1 pipeline cache hit'
+            : compiled.warmedFromStorage
+              ? `manifest-warm ${compiled.compileMs}ms`
+              : `async ${compiled.compileMs}ms`;
+          this.gpuInitNote = `WebGPU compute active (${cap} tile slots, explicit layout · ${cacheNote})`;
           return 'webgpu';
         } catch (err) {
           for (const b of createdBuffers) {
@@ -556,7 +400,19 @@ export class HybridGaterEngine {
       maxComputeInvocationsPerWorkgroup: 0,
     };
 
-    const sampleTiles = buildSyntheticTiles(sampleTileCount, 1, envelope.maxResyncTicks, 'local', 5000);
+    // Challenge window: every third lane is pushed just past eps (alternating sign) so the
+    // digest XORs real divergent lanes. A quiet window digests to all zeros on both CPU and
+    // GPU, which "matched" without proving anything (the 0000… digest users saw).
+    const sampleTiles = buildSyntheticTiles(sampleTileCount, 1, envelope.maxResyncTicks, 'local', 5000).map(
+      (t, i) =>
+        i % 3 === 0
+          ? {
+              ...t,
+              ticksSinceAnchor: 0,
+              actualQ15: clampQ15(t.predQ15 + (i % 2 === 0 ? 1 : -1) * (envelope.epsQ15 + 17 + (i % 97))),
+            }
+          : t,
+    );
     const { report } = await this.stepBatch(
       1,
       sampleTiles,
@@ -580,6 +436,8 @@ export class HybridGaterEngine {
       parityVerified: report.parityVerified,
       gpuDigestHex: report.gpuDigestHex,
       cpuDigestHex: report.cpuDigestHex,
+      probeLanes: report.totalTiles,
+      probeDivergentLanes: report.divergentTileIds.length,
       note: this.gpuInitNote,
     };
   }
@@ -666,6 +524,7 @@ export class HybridGaterEngine {
     });
 
     const nextTiles: TileFrame4D[] = new Array(n);
+    const wireTransitions: WireTransition[] = [];
 
     for (let i = 0; i < n; i++) {
       const t = tiles[i];
@@ -691,8 +550,10 @@ export class HybridGaterEngine {
 
       if (isDiv) {
         divergentTileIds.push(t.tileId);
-        nextPred = clampQ15(t.predQ15 + clamped);
-        bits3 = encodeResidual3Bit(clamped, envelope.maxDeltaQ15);
+        // The wire carries only these 3 bits; advance on the decoded value so a receiver holding
+        // nothing but the packet reaches the same prediction (rounding error is re-sent next tick).
+        bits3 = encodeResidual3(clamped, envelope.maxDeltaQ15);
+        nextPred = applyResidual3(t.predQ15, bits3, envelope.maxDeltaQ15);
 
         if (t.ticksSinceAnchor >= envelope.maxResyncTicks) {
           resyncTileIds.push(t.tileId);
@@ -718,6 +579,10 @@ export class HybridGaterEngine {
           anchoredTileIds.push(t.tileId);
           status = 'anchored';
         }
+      }
+
+      if (status !== 'rolled_back') {
+        wireTransitions.push({ tileId: t.tileId, pred: t.predQ15, actual: t.actualQ15, code: bits3 });
       }
 
       const postErr = Math.abs(t.actualQ15 - nextPred);
@@ -758,6 +623,7 @@ export class HybridGaterEngine {
     return {
       report: {
         tick,
+        wireTransitions,
         backend: usedBackend,
         parityVerified,
         gpuDigestHex,
@@ -1006,12 +872,21 @@ export function advanceTilesForTick(
   tick: number,
   regime: CouplingRegime,
   anchorMap: Map<number, number>,
+  laws?: UniverseLaws | null,
 ): TileFrame4D[] {
-  const burstMod = regime === 'local' ? 19 : regime === 'balanced' ? 10 : 3;
-  const calmJitter = regime === 'local' ? 24 : regime === 'balanced' ? 84 : 390;
+  const burstMod = laws ? laws.burstMod : regime === 'local' ? 19 : regime === 'balanced' ? 10 : 3;
+  const calmJitter = laws ? laws.jitter : regime === 'local' ? 24 : regime === 'balanced' ? 84 : 390;
+  const n = prevTiles.length;
 
   return prevTiles.map((t, i) => {
-    const wave = Math.round(Math.sin((i * 0.27 + tick * 0.42)) * 180);
+    let wave = laws
+      ? Math.round(Math.sin(i * laws.waveFreq + tick * laws.phaseRate) * laws.waveAmp + t.coord[2] * laws.zGradient)
+      : Math.round(Math.sin((i * 0.27 + tick * 0.42)) * 180);
+    if (laws && laws.coupling > 0 && n > 1) {
+      // Neighbour coupling: part of the next tile's miss leaks into this one (a hidden, learnable law).
+      const nb = prevTiles[(i + 1) % n];
+      wave += Math.round((nb.actualQ15 - nb.predQ15) * laws.coupling);
+    }
     const isSpike = (i + tick * 5) % burstMod === 0;
     const drift = isSpike
       ? (tick % 2 === 0 ? 1 : -1) * (240 + ((i * 31 + tick * 17) % 520))

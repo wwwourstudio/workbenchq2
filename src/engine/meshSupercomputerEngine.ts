@@ -8,8 +8,13 @@ import {
 } from '../types/workbench';
 import { clampQ15, mixU32 } from './hybridEngine';
 import { JEPA_AXIS_LABELS, JEPA_LATENT_DIM, JepaWorldModelState } from './jepaEngine';
+import {
+  ComputePipelineRequest,
+  hashWgslSource,
+  webgpuPipelineCache,
+} from './webgpuPipelineCache';
 
-export const WGSL_MESH_SUPERQPU_JEPA_KERNEL = `// WorkBench Super-QPU Neural Mesh & Distributed Surface Code JEPA Kernel
+export const WGSL_MESH_SUPERQPU_JEPA_KERNEL = `// WorkBenchQ Super-QPU Neural Mesh & Distributed Surface Code JEPA Kernel
 // Performs cross-QPU 8D Q15 latent message-passing + syndrome parity prediction in one pass.
 struct MeshJepaUniforms {
   node_count: u32,
@@ -225,7 +230,7 @@ export interface MeshSupercomputerState {
 
 export function createStarterOnlineClusterNodes(
   ownerId = 'local_operator',
-  operatorName = 'WorkBench Lead',
+  operatorName = 'WorkBenchQ Lead',
 ): ConnectedQpuNode[] {
   const now = Date.now();
   const baseHash = mixU32(now >>> 0, 0x51545345).toString(16).padStart(8, '0');
@@ -1877,7 +1882,7 @@ export function stepMeshSupercomputer(
 
   return {
     ...updated,
-    history: [...prev.history.slice(-39), histPoint],
+    history: [...prev.history.slice(-95), histPoint],
   };
 }
 
@@ -1893,18 +1898,27 @@ export function computeSuperQpuParityMask(patches: SuperQpuPatch[]): number {
 
 // --- Persistent Async Shader-Cached WebGPU Runtime (Zero Cold-Start Stalls) ---
 
-function hashWgslContent(source: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < source.length; i++) {
-    h ^= source.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return `wgsl_${(h >>> 0).toString(16).padStart(8, '0')}`;
-}
-
 const DEFAULT_WGSL_ENTRY_POINT = 'super_qpu_jepa_fuse';
-const DEFAULT_WGSL_SOURCE_HASH = hashWgslContent(WGSL_MESH_SUPERQPU_JEPA_KERNEL);
+const DEFAULT_WGSL_SOURCE_HASH = hashWgslSource(WGSL_MESH_SUPERQPU_JEPA_KERNEL);
 const DEFAULT_WGSL_CACHE_KEY = `${DEFAULT_WGSL_SOURCE_HASH}:${DEFAULT_WGSL_ENTRY_POINT}`;
+
+const SUPER_QPU_KERNEL_REQUEST: ComputePipelineRequest = {
+  label: 'super-qpu-jepa-fuse',
+  sourceCode: WGSL_MESH_SUPERQPU_JEPA_KERNEL,
+  entryPoint: DEFAULT_WGSL_ENTRY_POINT,
+  cacheKey: DEFAULT_WGSL_CACHE_KEY,
+  priority: 'critical',
+  bindings: [
+    { binding: 0, type: 'uniform' },
+    { binding: 1, type: 'read-only-storage' },
+    { binding: 2, type: 'read-only-storage' },
+    { binding: 3, type: 'read-only-storage' },
+    { binding: 4, type: 'storage' },
+    { binding: 5, type: 'storage' },
+  ],
+};
+
+webgpuPipelineCache.registerKernel(SUPER_QPU_KERNEL_REQUEST);
 
 interface PersistentGpuBuffers {
   capacity: number;
@@ -1924,56 +1938,11 @@ interface PersistentGpuBuffers {
   weightsStaging: Int32Array;
 }
 
-const WGSL_STORAGE_MANIFEST_KEY = 'wb_superqpu_wgsl_cache_v1';
-
-interface PersistedWgslManifest {
-  cacheKey: string;
-  compileMs: number;
-  warmedAtMs: number;
-}
-
-function readPersistedWgslManifest(cacheKey: string): PersistedWgslManifest | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(WGSL_STORAGE_MANIFEST_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedWgslManifest>;
-    if (
-      parsed &&
-      parsed.cacheKey === cacheKey &&
-      typeof parsed.compileMs === 'number' &&
-      typeof parsed.warmedAtMs === 'number'
-    ) {
-      return {
-        cacheKey: parsed.cacheKey,
-        compileMs: parsed.compileMs,
-        warmedAtMs: parsed.warmedAtMs,
-      };
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return null;
-}
-
-function writePersistedWgslManifest(entry: PersistedWgslManifest): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(WGSL_STORAGE_MANIFEST_KEY, JSON.stringify(entry));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 class PersistentSuperQpuWebGpuRuntime {
   private device: GPUDevice | null = null;
   private bindGroupLayout: GPUBindGroupLayout | null = null;
-  private pipelineLayout: GPUPipelineLayout | null = null;
-  private shaderModuleCache = new Map<string, GPUShaderModule>();
-  private pipelineCache = new Map<string, GPUComputePipeline>();
-  private pipelineInflightCache = new Map<string, Promise<GPUComputePipeline>>();
+  private cachedPipeline: GPUComputePipeline | null = null;
   private buffers: PersistentGpuBuffers | null = null;
-  private deviceInitPromise: Promise<boolean> | null = null;
   private prewarmPromise: Promise<SuperQpuShaderCacheTelemetry> | null = null;
   private queueChain: Promise<unknown> = Promise.resolve();
   private cacheStatus: SuperQpuShaderCacheStatus =
@@ -1983,11 +1952,14 @@ class PersistentSuperQpuWebGpuRuntime {
   private warmedFromStorage = false;
 
   constructor() {
-    const persisted = readPersistedWgslManifest(DEFAULT_WGSL_CACHE_KEY);
+    const persisted = webgpuPipelineCache.getPersistedEntry(DEFAULT_WGSL_CACHE_KEY);
     if (persisted) {
       this.lastCompileMs = persisted.compileMs;
       this.warmedFromStorage = true;
     }
+    webgpuPipelineCache.onDeviceLost(() => {
+      this.resetGpuResources('cold');
+    });
   }
 
   getCacheTelemetry(): SuperQpuShaderCacheTelemetry {
@@ -2020,148 +1992,47 @@ class PersistentSuperQpuWebGpuRuntime {
 
   private resetGpuResources(status: SuperQpuShaderCacheStatus): void {
     this.destroyBuffers();
-    this.shaderModuleCache.clear();
-    this.pipelineCache.clear();
-    this.pipelineInflightCache.clear();
     this.bindGroupLayout = null;
-    this.pipelineLayout = null;
+    this.cachedPipeline = null;
     this.device = null;
-    this.deviceInitPromise = null;
     this.prewarmPromise = null;
     this.cacheStatus = status;
   }
 
-  private async ensureDevice(): Promise<boolean> {
-    if (this.device && this.bindGroupLayout && this.pipelineLayout) return true;
-    if (this.deviceInitPromise) return this.deviceInitPromise;
-
-    this.deviceInitPromise = (async () => {
-      if (typeof navigator === 'undefined' || !navigator.gpu) {
-        this.cacheStatus = 'cpu_fallback';
-        return false;
-      }
-      const adapter =
-        (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })) ??
-        (await navigator.gpu.requestAdapter());
-      if (!adapter) {
-        this.cacheStatus = 'cpu_fallback';
-        return false;
-      }
-      const device = await adapter.requestDevice();
-      device.lost.then(() => {
-        this.resetGpuResources('cold');
-      });
-
-      const GPU_STAGE_COMPUTE = 0x0004;
-      const bindGroupLayout = device.createBindGroupLayout({
-        label: 'workbench-mesh-jepa-bgl',
-        entries: [
-          { binding: 0, visibility: GPU_STAGE_COMPUTE, buffer: { type: 'uniform' } },
-          { binding: 1, visibility: GPU_STAGE_COMPUTE, buffer: { type: 'read-only-storage' } },
-          { binding: 2, visibility: GPU_STAGE_COMPUTE, buffer: { type: 'read-only-storage' } },
-          { binding: 3, visibility: GPU_STAGE_COMPUTE, buffer: { type: 'read-only-storage' } },
-          { binding: 4, visibility: GPU_STAGE_COMPUTE, buffer: { type: 'storage' } },
-          { binding: 5, visibility: GPU_STAGE_COMPUTE, buffer: { type: 'storage' } },
-        ],
-      });
-      const pipelineLayout = device.createPipelineLayout({
-        label: 'workbench-mesh-jepa-layout',
-        bindGroupLayouts: [bindGroupLayout],
-      });
-
-      this.device = device;
-      this.bindGroupLayout = bindGroupLayout;
-      this.pipelineLayout = pipelineLayout;
-      return true;
-    })();
-
-    try {
-      const ok = await this.deviceInitPromise;
-      if (!ok) this.deviceInitPromise = null;
-      return ok;
-    } catch {
-      this.deviceInitPromise = null;
-      this.cacheStatus = 'cpu_fallback';
-      return false;
-    }
-  }
-
-  private async getOrCompilePipeline(
-    sourceCode: string,
-    entryPoint: string,
-  ): Promise<GPUComputePipeline | null> {
-    const ready = await this.ensureDevice();
-    if (!ready || !this.device || !this.pipelineLayout) return null;
-
-    const sourceHash = hashWgslContent(sourceCode);
-    const cacheKey = `${sourceHash}:${entryPoint}`;
-
-    const cached = this.pipelineCache.get(cacheKey);
-    if (cached) {
+  private async ensureCompiledPipeline(): Promise<GPUComputePipeline | null> {
+    if (this.cachedPipeline && this.device && this.bindGroupLayout) {
       this.cacheStatus = 'cached';
-      return cached;
+      return this.cachedPipeline;
     }
 
-    const inflight = this.pipelineInflightCache.get(cacheKey);
-    if (inflight) {
-      return inflight;
+    const memHit = webgpuPipelineCache.getCachedPipelineSync(DEFAULT_WGSL_CACHE_KEY);
+    if (memHit) {
+      this.device = memHit.device;
+      this.bindGroupLayout = memHit.bindGroupLayout;
+      this.cachedPipeline = memHit.pipeline;
+      this.lastCompileMs = memHit.compileMs;
+      this.warmedFromStorage = this.warmedFromStorage || memHit.warmedFromStorage;
+      this.cacheStatus = 'cached';
+      return memHit.pipeline;
     }
 
     this.cacheStatus = 'warming';
-    const device = this.device;
-    const layout = this.pipelineLayout;
-
-    const compilePromise = (async () => {
-      const t0 = performance.now();
-      let shaderModule = this.shaderModuleCache.get(sourceHash);
-      if (!shaderModule) {
-        shaderModule = device.createShaderModule({
-          label: `workbench-${sourceHash}`,
-          code: sourceCode,
-        });
-        if (typeof shaderModule.getCompilationInfo === 'function') {
-          const info = await shaderModule.getCompilationInfo();
-          const hasErr = info?.messages?.some((m) => m.type === 'error');
-          if (hasErr) {
-            throw new Error('WGSL shader module compilation error');
-          }
-        }
-        this.shaderModuleCache.set(sourceHash, shaderModule);
-      }
-
-      const pipeline =
-        typeof device.createComputePipelineAsync === 'function'
-          ? await device.createComputePipelineAsync({
-              label: `workbench-pipe-${cacheKey}`,
-              layout,
-              compute: { module: shaderModule, entryPoint },
-            })
-          : device.createComputePipeline({
-              label: `workbench-pipe-${cacheKey}`,
-              layout,
-              compute: { module: shaderModule, entryPoint },
-            });
-
-      this.lastCompileMs = Number(Math.max(0.1, performance.now() - t0).toFixed(2));
-      this.pipelineCache.set(cacheKey, pipeline);
-      this.cacheStatus = 'cached';
-      writePersistedWgslManifest({
-        cacheKey,
-        compileMs: this.lastCompileMs,
-        warmedAtMs: Date.now(),
-      });
-      return pipeline;
-    })();
-
-    this.pipelineInflightCache.set(cacheKey, compilePromise);
-    try {
-      return await compilePromise;
-    } catch {
+    const compiled = await webgpuPipelineCache.getOrCompilePipeline(SUPER_QPU_KERNEL_REQUEST);
+    if (!compiled) {
       this.cacheStatus = 'cpu_fallback';
       return null;
-    } finally {
-      this.pipelineInflightCache.delete(cacheKey);
     }
+
+    if (this.device && this.device !== compiled.device) {
+      this.destroyBuffers();
+    }
+    this.device = compiled.device;
+    this.bindGroupLayout = compiled.bindGroupLayout;
+    this.cachedPipeline = compiled.pipeline;
+    this.lastCompileMs = compiled.compileMs;
+    this.warmedFromStorage = this.warmedFromStorage || compiled.warmedFromStorage;
+    this.cacheStatus = 'cached';
+    return compiled.pipeline;
   }
 
   private ensureBuffers(neededCount: number): PersistentGpuBuffers | null {
@@ -2250,11 +2121,11 @@ class PersistentSuperQpuWebGpuRuntime {
   }
 
   /**
-   * Asynchronously compiles and caches the WGSL compute pipeline off the critical path,
+   * Asynchronously compiles and caches the WGSL compute pipeline via the shared WebGPU cache,
    * pre-allocates persistent device buffers, and submits a 1-workgroup driver warmup.
    */
   prewarm(): Promise<SuperQpuShaderCacheTelemetry> {
-    if (this.cacheStatus === 'cached' && this.pipelineCache.has(DEFAULT_WGSL_CACHE_KEY)) {
+    if (this.cacheStatus === 'cached' && this.cachedPipeline && this.device) {
       return Promise.resolve(this.getCacheTelemetry());
     }
     if (this.prewarmPromise) return this.prewarmPromise;
@@ -2262,10 +2133,7 @@ class PersistentSuperQpuWebGpuRuntime {
     const runWarmup = async (): Promise<SuperQpuShaderCacheTelemetry> => {
       try {
         // Compile off queueChain so active frames are never blocked behind compilation
-        const pipeline = await this.getOrCompilePipeline(
-          WGSL_MESH_SUPERQPU_JEPA_KERNEL,
-          DEFAULT_WGSL_ENTRY_POINT,
-        );
+        const pipeline = await this.ensureCompiledPipeline();
         if (!pipeline || !this.device) {
           return this.getCacheTelemetry();
         }
@@ -2304,9 +2172,8 @@ class PersistentSuperQpuWebGpuRuntime {
   }
 
   rewarm(): Promise<SuperQpuShaderCacheTelemetry> {
-    this.shaderModuleCache.clear();
-    this.pipelineCache.clear();
-    this.pipelineInflightCache.clear();
+    webgpuPipelineCache.invalidatePipeline(DEFAULT_WGSL_CACHE_KEY);
+    this.cachedPipeline = null;
     this.prewarmPromise = null;
     this.warmedFromStorage = false;
     this.cacheStatus =
@@ -2323,7 +2190,20 @@ class PersistentSuperQpuWebGpuRuntime {
     cpuUs: number,
     cpuHex: string,
   ): Promise<SuperQpuGpuDispatchTelemetry> {
-    const cachedPipeline = this.pipelineCache.get(DEFAULT_WGSL_CACHE_KEY);
+    // Fast-path sync check against shared L1 pipeline cache in case parallel boot finished
+    if (!this.cachedPipeline) {
+      const memHit = webgpuPipelineCache.getCachedPipelineSync(DEFAULT_WGSL_CACHE_KEY);
+      if (memHit) {
+        this.device = memHit.device;
+        this.bindGroupLayout = memHit.bindGroupLayout;
+        this.cachedPipeline = memHit.pipeline;
+        this.lastCompileMs = memHit.compileMs;
+        this.warmedFromStorage = this.warmedFromStorage || memHit.warmedFromStorage;
+        this.cacheStatus = 'cached';
+      }
+    }
+
+    const cachedPipeline = this.cachedPipeline;
     // Zero-stall guard: if pipeline is cold or still compiling asynchronously, kick off background
     // prewarm and return exact Q15 CPU parity immediately so UI frames never experience compile stalls.
     if (!cachedPipeline || !this.device) {

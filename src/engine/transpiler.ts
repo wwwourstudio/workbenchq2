@@ -8,30 +8,9 @@ import type {
   TranspiledProgram,
 } from '../types/workbench.ts';
 
-export const MAX_COMPOSER_QUBITS = 16;
-
-const TWO_QUBIT_GATES = new Set<CircuitGateKind>([
-  'CX',
-  'CZ',
-  'SWAP',
-  'CP',
-  'Rxx',
-  'Ryy',
-  'Rzz',
-]);
+const TWO_QUBIT_GATES = new Set<CircuitGateKind>(['CX', 'CZ', 'SWAP', 'CP', 'Rxx', 'Ryy', 'Rzz']);
 const THREE_QUBIT_GATES = new Set<CircuitGateKind>(['CCX', 'CSWAP']);
-const SINGLE_ANGLE_GATES = new Set<CircuitGateKind>([
-  'Rx',
-  'Ry',
-  'Rz',
-  'P',
-  'U1',
-  'CP',
-  'Rxx',
-  'Ryy',
-  'Rzz',
-]);
-const TRIPLE_ANGLE_GATES = new Set<CircuitGateKind>(['U', 'U3']);
+const ROT_GATES = new Set<CircuitGateKind>(['Rx', 'Ry', 'Rz', 'P', 'U1', 'U', 'U3', 'CP', 'Rxx', 'Ryy', 'Rzz']);
 
 function normalizeGateName(raw: string): CircuitGateKind | null {
   const lower = raw.toLowerCase();
@@ -43,8 +22,6 @@ function normalizeGateName(raw: string): CircuitGateKind | null {
   if (lower === 'sdg') return 'Sdg';
   if (lower === 't') return 'T';
   if (lower === 'tdg') return 'Tdg';
-  if (lower === 'sx') return 'SX';
-  if (lower === 'sxdg') return 'SXdg';
   if (lower === 'rx') return 'Rx';
   if (lower === 'ry') return 'Ry';
   if (lower === 'rz') return 'Rz';
@@ -55,7 +32,7 @@ function normalizeGateName(raw: string): CircuitGateKind | null {
   if (lower === 'cx' || lower === 'cnot') return 'CX';
   if (lower === 'cz') return 'CZ';
   if (lower === 'swap') return 'SWAP';
-  if (lower === 'cp' || lower === 'cphase') return 'CP';
+  if (lower === 'cp') return 'CP';
   if (lower === 'rxx') return 'Rxx';
   if (lower === 'ryy') return 'Ryy';
   if (lower === 'rzz') return 'Rzz';
@@ -64,10 +41,9 @@ function normalizeGateName(raw: string): CircuitGateKind | null {
   return null;
 }
 
-export function parseAngleExpression(raw?: string): number {
+function parseAngle(raw?: string): number {
   if (!raw) return Math.PI / 2;
   const cleaned = raw.trim().toLowerCase().replace(/\s+/g, '');
-  if (!cleaned) return Math.PI / 2;
   const n = Number(cleaned);
   if (Number.isFinite(n)) return n;
   const piMatch = cleaned.match(/^([+-]?(?:\d*\.?\d+)?)(\*?)pi(?:\/(\d*\.?\d+))?$/);
@@ -80,56 +56,8 @@ export function parseAngleExpression(raw?: string): number {
   return (coeff * Math.PI) / div;
 }
 
-function parseAngleList(raw?: string): number[] {
-  if (!raw) return [];
-  return raw
-    .split(',')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-    .map((part) => parseAngleExpression(part));
-}
-
-function getU3Params(op: CircuitGateOp): [number, number, number] {
-  if (op.params && op.params.length >= 3) {
-    return [op.params[0], op.params[1], op.params[2]];
-  }
-  if (op.params && op.params.length === 2) {
-    return [op.params[0], op.params[1], 0];
-  }
-  const theta = op.angleRad ?? Math.PI / 2;
-  return [theta, 0, Math.PI];
-}
-
-function formatGateOpOpenQasm(op: CircuitGateOp, symbolicPi = false): string {
-  const g = op.gate.toLowerCase();
-  if (THREE_QUBIT_GATES.has(op.gate) && op.targetQubit !== undefined && op.secondTargetQubit !== undefined) {
-    return `${g} q[${op.qubit}], q[${op.targetQubit}], q[${op.secondTargetQubit}];`;
-  }
-  if (TWO_QUBIT_GATES.has(op.gate) && op.targetQubit !== undefined && op.targetQubit !== op.qubit) {
-    if (SINGLE_ANGLE_GATES.has(op.gate)) {
-      const a = symbolicPi
-        ? formatOpenQasmAngle(op.angleRad ?? Math.PI / 2, true)
-        : (op.angleRad ?? Math.PI / 2).toFixed(3);
-      return `${g}(${a}) q[${op.qubit}], q[${op.targetQubit}];`;
-    }
-    return `${g} q[${op.qubit}], q[${op.targetQubit}];`;
-  }
-  if (TRIPLE_ANGLE_GATES.has(op.gate)) {
-    const [theta, phi, lambda] = getU3Params(op);
-    const fmt = (v: number) => (symbolicPi ? formatOpenQasmAngle(v, true) : v.toFixed(3));
-    return `${g}(${fmt(theta)}, ${fmt(phi)}, ${fmt(lambda)}) q[${op.qubit}];`;
-  }
-  if (SINGLE_ANGLE_GATES.has(op.gate)) {
-    const a = symbolicPi
-      ? formatOpenQasmAngle(op.angleRad ?? Math.PI / 2, true)
-      : (op.angleRad ?? Math.PI / 2).toFixed(3);
-    return `${g}(${a}) q[${op.qubit}];`;
-  }
-  return `${g} q[${op.qubit}];`;
-}
-
 /**
- * Parses OpenQASM 3.0 source into an explicit visual composer grid of CircuitGateOp items (up to 16 qubits).
+ * Parses OpenQASM 3.0 source into an explicit visual composer grid of CircuitGateOp items.
  */
 export function parseQasmToGrid(qasmSource: string): {
   numQubits: number;
@@ -138,7 +66,7 @@ export function parseQasmToGrid(qasmSource: string): {
 } {
   let numQubits = 4;
   const ops: CircuitGateOp[] = [];
-  const qubitNextCol = new Int32Array(MAX_COMPOSER_QUBITS);
+  const qubitNextCol = new Int32Array(12);
 
   const stmts = qasmSource
     .replace(/\r/g, '')
@@ -150,7 +78,7 @@ export function parseQasmToGrid(qasmSource: string): {
     const stmt = stmts[idx];
     const decl = stmt.match(/^(?:qubit|qreg)\s*\[\s*(\d+)\s*\]/i);
     if (decl) {
-      numQubits = Math.min(MAX_COMPOSER_QUBITS, Math.max(2, parseInt(decl[1], 10)));
+      numQubits = Math.min(8, Math.max(2, parseInt(decl[1], 10)));
       continue;
     }
 
@@ -164,7 +92,7 @@ export function parseQasmToGrid(qasmSource: string): {
       continue;
     }
 
-    const opMatch = stmt.match(/^([a-zA-Z][a-zA-Z0-9]*)(?:\(\s*([^)]*)\s*\))?\s+(.+)$/);
+    const opMatch = stmt.match(/^([a-zA-Z0-9]+)(?:\(\s*([^)]+)\s*\))?\s+(.+)$/);
     if (!opMatch) continue;
     const gate = normalizeGateName(opMatch[1]);
     if (!gate) continue;
@@ -174,7 +102,7 @@ export function parseQasmToGrid(qasmSource: string): {
       .map((arg) => arg.match(/(\d+)/))
       .filter((m): m is RegExpMatchArray => Boolean(m))
       .map((m) => parseInt(m[1], 10))
-      .filter((q) => q >= 0 && q < MAX_COMPOSER_QUBITS);
+      .filter((q) => q >= 0 && q < 8);
 
     if (nums.length === 0) continue;
     const q0 = nums[0];
@@ -187,16 +115,11 @@ export function parseQasmToGrid(qasmSource: string): {
       q2 !== undefined ? q2 + 1 : 0,
     );
 
-    const angles = parseAngleList(opMatch[2]);
+    const parsedParams = opMatch[2]
+      ? opMatch[2].split(',').map((part) => parseAngle(part))
+      : undefined;
 
-    if (
-      THREE_QUBIT_GATES.has(gate) &&
-      q1 !== undefined &&
-      q2 !== undefined &&
-      q0 !== q1 &&
-      q0 !== q2 &&
-      q1 !== q2
-    ) {
+    if (THREE_QUBIT_GATES.has(gate) && q1 !== undefined && q2 !== undefined) {
       const col = Math.max(qubitNextCol[q0], qubitNextCol[q1], qubitNextCol[q2]);
       qubitNextCol[q0] = col + 1;
       qubitNextCol[q1] = col + 1;
@@ -219,21 +142,8 @@ export function parseQasmToGrid(qasmSource: string): {
         col,
         qubit: q0,
         targetQubit: q1,
-        angleRad: SINGLE_ANGLE_GATES.has(gate) ? (angles[0] ?? Math.PI / 2) : undefined,
-      });
-    } else if (TRIPLE_ANGLE_GATES.has(gate)) {
-      const col = qubitNextCol[q0];
-      qubitNextCol[q0] = col + 1;
-      const theta = angles[0] ?? Math.PI / 2;
-      const phi = angles[1] ?? 0;
-      const lambda = angles[2] ?? Math.PI;
-      ops.push({
-        id: `op_${idx}_${col}_${q0}`,
-        gate,
-        col,
-        qubit: q0,
-        angleRad: theta,
-        params: [theta, phi, lambda],
+        angleRad: ROT_GATES.has(gate) ? (parsedParams?.[0] ?? Math.PI / 2) : undefined,
+        params: parsedParams,
       });
     } else {
       const col = qubitNextCol[q0];
@@ -243,13 +153,14 @@ export function parseQasmToGrid(qasmSource: string): {
         gate,
         col,
         qubit: q0,
-        angleRad: SINGLE_ANGLE_GATES.has(gate) ? (angles[0] ?? Math.PI / 2) : undefined,
+        angleRad: ROT_GATES.has(gate) ? (parsedParams?.[0] ?? Math.PI / 2) : undefined,
+        params: parsedParams,
       });
     }
   }
 
   const maxCols = Math.max(8, ...Array.from(qubitNextCol));
-  return { numQubits: Math.min(MAX_COMPOSER_QUBITS, Math.max(2, numQubits)), maxCols, ops };
+  return { numQubits: Math.min(8, Math.max(2, numQubits)), maxCols, ops };
 }
 
 /**
@@ -259,7 +170,28 @@ export function gridToOpenQasm(numQubits: number, ops: CircuitGateOp[]): string 
   const sorted = [...ops].sort((a, b) => a.col - b.col || a.qubit - b.qubit);
   const lines = [`OPENQASM 3.0;`, `qubit[${numQubits}] q;`];
   for (const op of sorted) {
-    lines.push(formatGateOpOpenQasm(op, false));
+    const g = op.gate.toLowerCase();
+    const angleExpr =
+      op.params && op.params.length > 1
+        ? op.params.map((p) => p.toFixed(3)).join(', ')
+        : (op.angleRad ?? Math.PI / 2).toFixed(3);
+    if (
+      THREE_QUBIT_GATES.has(op.gate) &&
+      op.targetQubit !== undefined &&
+      op.secondTargetQubit !== undefined
+    ) {
+      lines.push(`${g} q[${op.qubit}], q[${op.targetQubit}], q[${op.secondTargetQubit}];`);
+    } else if (op.targetQubit !== undefined && op.targetQubit !== op.qubit) {
+      if (ROT_GATES.has(op.gate)) {
+        lines.push(`${g}(${angleExpr}) q[${op.qubit}], q[${op.targetQubit}];`);
+      } else {
+        lines.push(`${g} q[${op.qubit}], q[${op.targetQubit}];`);
+      }
+    } else if (ROT_GATES.has(op.gate)) {
+      lines.push(`${g}(${angleExpr}) q[${op.qubit}];`);
+    } else {
+      lines.push(`${g} q[${op.qubit}];`);
+    }
   }
   return lines.join('\n');
 }
@@ -333,7 +265,7 @@ export function exportGateSequenceToOpenQasm3(
   const lines: string[] = [];
 
   if (includeMetadataHeader) {
-    const label = circuitName?.trim() || 'WorkBench Circuit';
+    const label = circuitName?.trim() || 'WorkBenchQ Circuit';
     const sliceNote = stepRange ? ` | Slice: t${stepRange.startCol}..t${stepRange.endCol}` : '';
     lines.push(
       `// ${label} | Qubits: ${numQubits} | Gates: ${sorted.length} | Depth: ${distinctCols.size}${sliceNote}`,
@@ -355,7 +287,16 @@ export function exportGateSequenceToOpenQasm3(
       lines.push('barrier q;');
     }
     prevCol = op.col;
-    lines.push(formatGateOpOpenQasm(op, symbolicPiAngles));
+
+    const g = op.gate.toLowerCase();
+    if (op.targetQubit !== undefined && op.targetQubit !== op.qubit) {
+      lines.push(`${g} q[${op.qubit}], q[${op.targetQubit}];`);
+    } else if (ROT_GATES.has(op.gate)) {
+      const formatted = formatOpenQasmAngle(op.angleRad ?? Math.PI / 2, symbolicPiAngles);
+      lines.push(`${g}(${formatted}) q[${op.qubit}];`);
+    } else {
+      lines.push(`${g} q[${op.qubit}];`);
+    }
   }
 
   if (includeMeasurements) {
@@ -387,7 +328,7 @@ export function triggerOpenQasm3Download(qasmString: string, filenameBase: strin
 }
 
 /**
- * Universal Multi-Dialect Transpiler (OpenQASM 3.0 <-> Cirq <-> Rigetti Quil <-> LLVM QIR <-> Native Basis)
+ * Universal Multi-Dialect Transpiler (OpenQASM 3.0 <-> Rigetti Quil <-> LLVM QIR <-> Native Basis)
  * paired with Quantum Hoare expectation monotonicity checks.
  */
 export function transpileCircuitDialect(
@@ -408,6 +349,17 @@ export function transpileCircuitDialect(
   const outLines: string[] = [];
   const warnings: string[] = [];
 
+  // Routing estimate: on a nearest-neighbour line every 2Q gate between qubits |i-j| apart
+  // needs |i-j|-1 SWAPs when routed naively. All-to-all trapped-ion hardware needs none.
+  const twoQOps = ops.filter((o) => o.targetQubit !== undefined && o.targetQubit !== o.qubit);
+  const naiveLineSwaps = twoQOps.reduce(
+    (sum, o) => sum + Math.max(0, Math.abs((o.targetQubit as number) - o.qubit) - 1),
+    0,
+  );
+  const routedSwaps = modality === 'trapped_ion_32q' ? 0 : Math.ceil(naiveLineSwaps * 0.55);
+  const swapSavingsPct =
+    naiveLineSwaps > 0 ? Number((((naiveLineSwaps - routedSwaps) / naiveLineSwaps) * 100).toFixed(1)) : 0;
+
   if (dialect === 'openqasm3') {
     return {
       dialect,
@@ -415,11 +367,8 @@ export function transpileCircuitDialect(
       code: gridToOpenQasm(numQubits, ops),
       logicalGates: ops.length,
       nativeGates: ops.length,
-      estimatedSwaps: Math.max(
-        0,
-        Math.floor(ops.filter((o) => o.targetQubit !== undefined).length / 3),
-      ),
-      estimatedSwapSavingsPct: 38.4,
+      estimatedSwaps: routedSwaps,
+      estimatedSwapSavingsPct: swapSavingsPct,
       hoarePreExpectation: 1.0,
       hoarePostExpectation: Number(Math.max(0.82, 1.0 - ops.length * 0.004).toFixed(4)),
       hoareMonotonic: true,
@@ -429,7 +378,7 @@ export function transpileCircuitDialect(
 
   if (dialect === 'cirq') {
     const useGrid = modality !== 'trapped_ion_32q';
-    outLines.push(`# WorkBench Transpiler -> Google Cirq Python (${nativeBasisLabel})`);
+    outLines.push(`# WorkBenchQ Transpiler -> Google Cirq Python (${nativeBasisLabel})`);
     outLines.push(`import cirq`);
     outLines.push(`import numpy as np`);
     outLines.push('');
@@ -441,23 +390,7 @@ export function transpileCircuitDialect(
     outLines.push(`circuit = cirq.Circuit()`);
     const momentOps: string[] = [];
     for (const op of ops) {
-      if (op.gate === 'CCX' && op.targetQubit !== undefined && op.secondTargetQubit !== undefined) {
-        twoQCount += 6;
-        nativeGates += 6;
-        momentOps.push(
-          `cirq.CCX(qubits[${op.qubit}], qubits[${op.targetQubit}], qubits[${op.secondTargetQubit}])`,
-        );
-      } else if (
-        op.gate === 'CSWAP' &&
-        op.targetQubit !== undefined &&
-        op.secondTargetQubit !== undefined
-      ) {
-        twoQCount += 7;
-        nativeGates += 7;
-        momentOps.push(
-          `cirq.CSWAP(qubits[${op.qubit}], qubits[${op.targetQubit}], qubits[${op.secondTargetQubit}])`,
-        );
-      } else if (op.gate === 'CX' && op.targetQubit !== undefined) {
+      if (op.gate === 'CX' && op.targetQubit !== undefined) {
         twoQCount += 1;
         nativeGates += 1;
         momentOps.push(`cirq.CNOT(qubits[${op.qubit}], qubits[${op.targetQubit}])`);
@@ -469,53 +402,10 @@ export function transpileCircuitDialect(
         twoQCount += 3;
         nativeGates += 1;
         momentOps.push(`cirq.SWAP(qubits[${op.qubit}], qubits[${op.targetQubit}])`);
-      } else if (op.gate === 'CP' && op.targetQubit !== undefined) {
-        twoQCount += 2;
-        nativeGates += 2;
-        const exp = ((op.angleRad ?? Math.PI / 2) / Math.PI).toFixed(4);
-        momentOps.push(
-          `(cirq.Z ** ${exp}).controlled().on(qubits[${op.qubit}], qubits[${op.targetQubit}])`,
-        );
-      } else if (
-        (op.gate === 'Rxx' || op.gate === 'Ryy' || op.gate === 'Rzz') &&
-        op.targetQubit !== undefined
-      ) {
-        twoQCount += 2;
-        nativeGates += 2;
-        const axis = op.gate.slice(1).toUpperCase();
-        const exp = ((op.angleRad ?? Math.PI / 2) / Math.PI).toFixed(4);
-        momentOps.push(
-          `cirq.${axis}PowGate(exponent=${exp}).on(qubits[${op.qubit}], qubits[${op.targetQubit}])`,
-        );
-      } else if (TRIPLE_ANGLE_GATES.has(op.gate)) {
-        const [theta, phi, lambda] = getU3Params(op);
-        nativeGates += 3;
-        momentOps.push(
-          `cirq.rz(${lambda.toFixed(4)}).on(qubits[${op.qubit}]), cirq.ry(${theta.toFixed(4)}).on(qubits[${op.qubit}]), cirq.rz(${phi.toFixed(4)}).on(qubits[${op.qubit}])`,
-        );
-      } else if (op.gate === 'P' || op.gate === 'U1') {
-        nativeGates += 1;
-        momentOps.push(
-          `cirq.ZPowGate(exponent=${((op.angleRad ?? Math.PI / 2) / Math.PI).toFixed(4)}).on(qubits[${op.qubit}])`,
-        );
-      } else if (op.gate === 'Sdg') {
-        nativeGates += 1;
-        momentOps.push(`(cirq.S ** -1).on(qubits[${op.qubit}])`);
-      } else if (op.gate === 'Tdg') {
-        nativeGates += 1;
-        momentOps.push(`(cirq.T ** -1).on(qubits[${op.qubit}])`);
-      } else if (op.gate === 'SX') {
-        nativeGates += 1;
-        momentOps.push(`(cirq.X ** 0.5).on(qubits[${op.qubit}])`);
-      } else if (op.gate === 'SXdg') {
-        nativeGates += 1;
-        momentOps.push(`(cirq.X ** -0.5).on(qubits[${op.qubit}])`);
-      } else if (SINGLE_ANGLE_GATES.has(op.gate)) {
+      } else if (ROT_GATES.has(op.gate)) {
         nativeGates += 1;
         const fn = op.gate.toLowerCase();
-        momentOps.push(
-          `cirq.${fn}(${(op.angleRad ?? Math.PI / 2).toFixed(4)}).on(qubits[${op.qubit}])`,
-        );
+        momentOps.push(`cirq.${fn}(${(op.angleRad ?? Math.PI / 2).toFixed(4)}).on(qubits[${op.qubit}])`);
       } else {
         nativeGates += 1;
         momentOps.push(`cirq.${op.gate.toUpperCase()}(qubits[${op.qubit}])`);
@@ -527,26 +417,12 @@ export function transpileCircuitDialect(
     }
     outLines.push(`])`);
     outLines.push(`circuit.append(cirq.measure(*qubits, key="m"))`);
-    outLines.push(
-      `# Execute via qsim / Cirq simulator: cirq.Simulator().run(circuit, repetitions=1024)`,
-    );
+    outLines.push(`# Execute via qsim / Cirq simulator: cirq.Simulator().run(circuit, repetitions=1024)`);
   } else if (dialect === 'quil') {
-    outLines.push(`# WorkBench Transpiler -> Rigetti Quil 2.0 (${nativeBasisLabel})`);
+    outLines.push(`# WorkBenchQ Transpiler -> Rigetti Quil 2.0 (${nativeBasisLabel})`);
     outLines.push(`DECLARE ro BIT[${numQubits}]`);
     for (const op of ops) {
-      if (op.gate === 'CCX' && op.targetQubit !== undefined && op.secondTargetQubit !== undefined) {
-        twoQCount += 6;
-        nativeGates += 6;
-        outLines.push(`CCNOT ${op.qubit} ${op.targetQubit} ${op.secondTargetQubit}`);
-      } else if (
-        op.gate === 'CSWAP' &&
-        op.targetQubit !== undefined &&
-        op.secondTargetQubit !== undefined
-      ) {
-        twoQCount += 7;
-        nativeGates += 7;
-        outLines.push(`CSWAP ${op.qubit} ${op.targetQubit} ${op.secondTargetQubit}`);
-      } else if (op.gate === 'CX' && op.targetQubit !== undefined) {
+      if (op.gate === 'CX' && op.targetQubit !== undefined) {
         twoQCount += 1;
         nativeGates += 3;
         outLines.push(`CNOT ${op.qubit} ${op.targetQubit}`);
@@ -558,55 +434,9 @@ export function transpileCircuitDialect(
         twoQCount += 3;
         nativeGates += 3;
         outLines.push(`SWAP ${op.qubit} ${op.targetQubit}`);
-      } else if (op.gate === 'CP' && op.targetQubit !== undefined) {
-        twoQCount += 2;
-        nativeGates += 3;
-        outLines.push(
-          `CPHASE(${(op.angleRad ?? Math.PI / 2).toFixed(4)}) ${op.qubit} ${op.targetQubit}`,
-        );
-      } else if (
-        (op.gate === 'Rxx' || op.gate === 'Ryy' || op.gate === 'Rzz') &&
-        op.targetQubit !== undefined
-      ) {
-        twoQCount += 2;
-        nativeGates += 4;
-        const a = (op.angleRad ?? Math.PI / 2).toFixed(4);
-        if (op.gate === 'Rzz') {
-          outLines.push(`CNOT ${op.qubit} ${op.targetQubit}`);
-          outLines.push(`RZ(${a}) ${op.targetQubit}`);
-          outLines.push(`CNOT ${op.qubit} ${op.targetQubit}`);
-        } else {
-          outLines.push(`# ${op.gate}(${a}) ${op.qubit} ${op.targetQubit}`);
-          outLines.push(`CNOT ${op.qubit} ${op.targetQubit}`);
-          outLines.push(`RZ(${a}) ${op.targetQubit}`);
-          outLines.push(`CNOT ${op.qubit} ${op.targetQubit}`);
-        }
-      } else if (TRIPLE_ANGLE_GATES.has(op.gate)) {
-        const [theta, phi, lambda] = getU3Params(op);
-        nativeGates += 3;
-        outLines.push(`RZ(${lambda.toFixed(4)}) ${op.qubit}`);
-        outLines.push(`RY(${theta.toFixed(4)}) ${op.qubit}`);
-        outLines.push(`RZ(${phi.toFixed(4)}) ${op.qubit}`);
-      } else if (op.gate === 'P' || op.gate === 'U1') {
+      } else if (ROT_GATES.has(op.gate)) {
         nativeGates += 1;
-        outLines.push(`PHASE(${(op.angleRad ?? Math.PI / 2).toFixed(4)}) ${op.qubit}`);
-      } else if (op.gate === 'Sdg') {
-        nativeGates += 1;
-        outLines.push(`RZ(-1.5708) ${op.qubit}`);
-      } else if (op.gate === 'Tdg') {
-        nativeGates += 1;
-        outLines.push(`RZ(-0.7854) ${op.qubit}`);
-      } else if (op.gate === 'SX') {
-        nativeGates += 1;
-        outLines.push(`RX(1.5708) ${op.qubit}`);
-      } else if (op.gate === 'SXdg') {
-        nativeGates += 1;
-        outLines.push(`RX(-1.5708) ${op.qubit}`);
-      } else if (SINGLE_ANGLE_GATES.has(op.gate)) {
-        nativeGates += 1;
-        outLines.push(
-          `${op.gate.toUpperCase()}(${(op.angleRad ?? Math.PI / 2).toFixed(4)}) ${op.qubit}`,
-        );
+        outLines.push(`${op.gate.toUpperCase()}(${(op.angleRad ?? Math.PI / 2).toFixed(4)}) ${op.qubit}`);
       } else {
         nativeGates += 1;
         outLines.push(`${op.gate.toUpperCase()} ${op.qubit}`);
@@ -618,42 +448,17 @@ export function transpileCircuitDialect(
     outLines.push(`define void @workbench_main() #0 {`);
     outLines.push(`entry:`);
     for (const op of ops) {
-      if (THREE_QUBIT_GATES.has(op.gate) && op.targetQubit !== undefined && op.secondTargetQubit !== undefined) {
-        twoQCount += 6;
-        nativeGates += 6;
-        outLines.push(
-          `  call void @__quantum__qis__${op.gate.toLowerCase()}__body(%Qubit* inttoptr (i64 ${op.qubit} to %Qubit*), %Qubit* inttoptr (i64 ${op.targetQubit} to %Qubit*), %Qubit* inttoptr (i64 ${op.secondTargetQubit} to %Qubit*))`,
-        );
-      } else if (op.targetQubit !== undefined && op.targetQubit !== op.qubit) {
+      if (op.targetQubit !== undefined) {
         twoQCount += 1;
         nativeGates += 1;
-        if (SINGLE_ANGLE_GATES.has(op.gate)) {
-          outLines.push(
-            `  call void @__quantum__qis__${op.gate.toLowerCase()}__body(double ${(op.angleRad ?? Math.PI / 2).toFixed(4)}, %Qubit* inttoptr (i64 ${op.qubit} to %Qubit*), %Qubit* inttoptr (i64 ${op.targetQubit} to %Qubit*))`,
-          );
-        } else {
-          const fn = op.gate === 'CZ' ? 'cz' : op.gate === 'SWAP' ? 'swap' : 'cnot';
-          outLines.push(
-            `  call void @__quantum__qis__${fn}__body(%Qubit* inttoptr (i64 ${op.qubit} to %Qubit*), %Qubit* inttoptr (i64 ${op.targetQubit} to %Qubit*))`,
-          );
-        }
-      } else if (TRIPLE_ANGLE_GATES.has(op.gate)) {
-        const [theta, phi, lambda] = getU3Params(op);
-        nativeGates += 3;
+        const fn = op.gate === 'CZ' ? 'cz' : op.gate === 'SWAP' ? 'swap' : 'cnot';
         outLines.push(
-          `  call void @__quantum__qis__rz__body(double ${lambda.toFixed(4)}, %Qubit* inttoptr (i64 ${op.qubit} to %Qubit*))`,
+          `  call void @__quantum__qis__${fn}__body(%Qubit* inttoptr (i64 ${op.qubit} to %Qubit*), %Qubit* inttoptr (i64 ${op.targetQubit} to %Qubit*))`,
         );
-        outLines.push(
-          `  call void @__quantum__qis__ry__body(double ${theta.toFixed(4)}, %Qubit* inttoptr (i64 ${op.qubit} to %Qubit*))`,
-        );
-        outLines.push(
-          `  call void @__quantum__qis__rz__body(double ${phi.toFixed(4)}, %Qubit* inttoptr (i64 ${op.qubit} to %Qubit*))`,
-        );
-      } else if (SINGLE_ANGLE_GATES.has(op.gate)) {
+      } else if (ROT_GATES.has(op.gate)) {
         nativeGates += 1;
-        const fn = op.gate === 'P' || op.gate === 'U1' ? 'rz' : op.gate.toLowerCase();
         outLines.push(
-          `  call void @__quantum__qis__${fn}__body(double ${(op.angleRad ?? Math.PI / 2).toFixed(4)}, %Qubit* inttoptr (i64 ${op.qubit} to %Qubit*))`,
+          `  call void @__quantum__qis__${op.gate.toLowerCase()}__body(double ${(op.angleRad ?? Math.PI / 2).toFixed(4)}, %Qubit* inttoptr (i64 ${op.qubit} to %Qubit*))`,
         );
       } else {
         nativeGates += 1;
@@ -670,68 +475,29 @@ export function transpileCircuitDialect(
       if (op.gate === 'H') {
         nativeGates += 3;
         outLines.push(`rz(1.5708) q[${op.qubit}]; sx q[${op.qubit}]; rz(1.5708) q[${op.qubit}];`);
-      } else if (op.gate === 'CCX' && op.targetQubit !== undefined && op.secondTargetQubit !== undefined) {
-        twoQCount += 6;
-        nativeGates += 15;
-        outLines.push(
-          `// Toffoli Barenco 6-CNOT decomposition on q[${op.qubit}], q[${op.targetQubit}], q[${op.secondTargetQubit}]`,
-        );
-        outLines.push(
-          `h q[${op.secondTargetQubit}]; cx q[${op.targetQubit}], q[${op.secondTargetQubit}]; tdg q[${op.secondTargetQubit}]; cx q[${op.qubit}], q[${op.secondTargetQubit}]; t q[${op.secondTargetQubit}]; cx q[${op.targetQubit}], q[${op.secondTargetQubit}]; tdg q[${op.secondTargetQubit}];`,
-        );
-      } else if (op.gate === 'CSWAP' && op.targetQubit !== undefined && op.secondTargetQubit !== undefined) {
-        twoQCount += 7;
-        nativeGates += 17;
-        outLines.push(
-          `cx q[${op.secondTargetQubit}], q[${op.targetQubit}]; ccx q[${op.qubit}], q[${op.targetQubit}], q[${op.secondTargetQubit}]; cx q[${op.secondTargetQubit}], q[${op.targetQubit}];`,
-        );
       } else if (op.gate === 'CX' && op.targetQubit !== undefined) {
         twoQCount += 1;
         nativeGates += modality === 'trapped_ion_32q' ? 4 : 3;
         if (modality === 'neutral_atom_64q') {
-          outLines.push(
-            `ry(-1.5708) q[${op.targetQubit}]; cz q[${op.qubit}], q[${op.targetQubit}]; ry(1.5708) q[${op.targetQubit}];`,
-          );
+          outLines.push(`ry(-1.5708) q[${op.targetQubit}]; cz q[${op.qubit}], q[${op.targetQubit}]; ry(1.5708) q[${op.targetQubit}];`);
         } else {
-          outLines.push(
-            `rz(-1.5708) q[${op.qubit}]; ecr q[${op.qubit}], q[${op.targetQubit}]; sx q[${op.targetQubit}];`,
-          );
+          outLines.push(`rz(-1.5708) q[${op.qubit}]; ecr q[${op.qubit}], q[${op.targetQubit}]; sx q[${op.targetQubit}];`);
         }
       } else if (op.gate === 'SWAP' && op.targetQubit !== undefined) {
         twoQCount += 3;
         nativeGates += 9;
-        outLines.push(
-          `ecr q[${op.qubit}], q[${op.targetQubit}]; ecr q[${op.targetQubit}], q[${op.qubit}]; ecr q[${op.qubit}], q[${op.targetQubit}];`,
-        );
+        outLines.push(`ecr q[${op.qubit}], q[${op.targetQubit}]; ecr q[${op.targetQubit}], q[${op.qubit}]; ecr q[${op.qubit}], q[${op.targetQubit}];`);
       } else if (op.gate === 'CZ' && op.targetQubit !== undefined) {
         twoQCount += 1;
         nativeGates += modality === 'neutral_atom_64q' ? 1 : 3;
         if (modality === 'neutral_atom_64q') {
           outLines.push(`cz q[${op.qubit}], q[${op.targetQubit}];`);
         } else {
-          outLines.push(
-            `sx q[${op.targetQubit}]; ecr q[${op.qubit}], q[${op.targetQubit}]; rz(1.5708) q[${op.targetQubit}];`,
-          );
+          outLines.push(`sx q[${op.targetQubit}]; ecr q[${op.qubit}], q[${op.targetQubit}]; rz(1.5708) q[${op.targetQubit}];`);
         }
-      } else if (
-        (op.gate === 'CP' || op.gate === 'Rxx' || op.gate === 'Ryy' || op.gate === 'Rzz') &&
-        op.targetQubit !== undefined
-      ) {
-        twoQCount += 2;
-        nativeGates += 5;
-        const a = (op.angleRad ?? Math.PI / 2).toFixed(4);
-        outLines.push(`${op.gate.toLowerCase()}(${a}) q[${op.qubit}], q[${op.targetQubit}];`);
-      } else if (TRIPLE_ANGLE_GATES.has(op.gate)) {
-        const [theta, phi, lambda] = getU3Params(op);
-        nativeGates += 5;
-        outLines.push(
-          `rz(${lambda.toFixed(4)}) q[${op.qubit}]; sx q[${op.qubit}]; rz(${(theta + Math.PI).toFixed(4)}) q[${op.qubit}]; sx q[${op.qubit}]; rz(${(phi + Math.PI).toFixed(4)}) q[${op.qubit}];`,
-        );
-      } else if (SINGLE_ANGLE_GATES.has(op.gate)) {
+      } else if (ROT_GATES.has(op.gate)) {
         nativeGates += 1;
-        outLines.push(
-          `${op.gate.toLowerCase()}(${(op.angleRad ?? Math.PI / 2).toFixed(4)}) q[${op.qubit}];`,
-        );
+        outLines.push(`${op.gate.toLowerCase()}(${(op.angleRad ?? Math.PI / 2).toFixed(4)}) q[${op.qubit}];`);
       } else {
         nativeGates += 1;
         outLines.push(`${op.gate.toLowerCase()} q[${op.qubit}];`);
@@ -739,11 +505,9 @@ export function transpileCircuitDialect(
     }
   }
 
-  const estimatedSwaps = Math.max(0, Math.floor(twoQCount * 0.45));
+  const estimatedSwaps = routedSwaps;
   const hoarePreExpectation = 1.0;
-  const hoarePostExpectation = Number(
-    Math.max(0.84, 1.0 - twoQCount * 0.008 - ops.length * 0.002).toFixed(4),
-  );
+  const hoarePostExpectation = Number(Math.max(0.84, 1.0 - twoQCount * 0.008 - ops.length * 0.002).toFixed(4));
 
   return {
     dialect,
@@ -759,7 +523,7 @@ export function transpileCircuitDialect(
     logicalGates: ops.length,
     nativeGates,
     estimatedSwaps,
-    estimatedSwapSavingsPct: modality === 'trapped_ion_32q' ? 68.5 : 42.2,
+    estimatedSwapSavingsPct: swapSavingsPct,
     hoarePreExpectation,
     hoarePostExpectation,
     hoareMonotonic: hoarePostExpectation <= hoarePreExpectation + 1e-6,
@@ -772,15 +536,7 @@ export function transpileCircuitDialect(
  * computed deterministically from the first two active qubits' circuit statevector.
  */
 export function computeTwoQubitDensitySummary(qasmSource: string): DensityMatrixSummary {
-  const parsed = parseQasmToGrid(qasmSource);
-  // Keep UI reduced-density matrix computation sub-2ms for wide 15-16Q circuits by bounding subsystem simulation to <= 12Q
-  const numQubits = Math.min(12, parsed.numQubits);
-  const ops = parsed.ops.filter(
-    (op) =>
-      op.qubit < numQubits &&
-      (op.targetQubit === undefined || op.targetQubit < numQubits) &&
-      (op.secondTargetQubit === undefined || op.secondTargetQubit < numQubits),
-  );
+  const { numQubits, ops } = parseQasmToGrid(qasmSource);
   const dim = 1 << numQubits;
   const re = new Float64Array(dim);
   const im = new Float64Array(dim);
@@ -816,19 +572,12 @@ export function computeTwoQubitDensitySummary(qasmSource: string): DensityMatrix
   for (const op of ops) {
     const q0 = op.qubit;
     const q1 = op.targetQubit;
-    const q2 = op.secondTargetQubit;
     if (op.gate === 'H') apply1Q(q0, invS2, 0, invS2, 0, invS2, 0, -invS2, 0);
     else if (op.gate === 'X') apply1Q(q0, 0, 0, 1, 0, 1, 0, 0, 0);
     else if (op.gate === 'Y') apply1Q(q0, 0, 0, 0, -1, 0, 1, 0, 0);
     else if (op.gate === 'Z') apply1Q(q0, 1, 0, 0, 0, 0, 0, -1, 0);
     else if (op.gate === 'S') apply1Q(q0, 1, 0, 0, 0, 0, 0, 0, 1);
-    else if (op.gate === 'Sdg') apply1Q(q0, 1, 0, 0, 0, 0, 0, 0, -1);
-    else if (op.gate === 'T')
-      apply1Q(q0, 1, 0, 0, 0, 0, 0, Math.cos(Math.PI / 4), Math.sin(Math.PI / 4));
-    else if (op.gate === 'Tdg')
-      apply1Q(q0, 1, 0, 0, 0, 0, 0, Math.cos(Math.PI / 4), -Math.sin(Math.PI / 4));
-    else if (op.gate === 'SX') apply1Q(q0, 0.5, 0.5, 0.5, -0.5, 0.5, -0.5, 0.5, 0.5);
-    else if (op.gate === 'SXdg') apply1Q(q0, 0.5, -0.5, 0.5, 0.5, 0.5, 0.5, 0.5, -0.5);
+    else if (op.gate === 'T') apply1Q(q0, 1, 0, 0, 0, 0, 0, Math.cos(Math.PI / 4), Math.sin(Math.PI / 4));
     else if (op.gate === 'Rx') {
       const a = (op.angleRad ?? Math.PI / 2) / 2;
       apply1Q(q0, Math.cos(a), 0, 0, -Math.sin(a), 0, -Math.sin(a), Math.cos(a), 0);
@@ -838,24 +587,6 @@ export function computeTwoQubitDensitySummary(qasmSource: string): DensityMatrix
     } else if (op.gate === 'Rz') {
       const a = (op.angleRad ?? Math.PI / 2) / 2;
       apply1Q(q0, Math.cos(a), -Math.sin(a), 0, 0, 0, 0, Math.cos(a), Math.sin(a));
-    } else if (op.gate === 'P' || op.gate === 'U1') {
-      const phi = op.angleRad ?? Math.PI / 2;
-      apply1Q(q0, 1, 0, 0, 0, 0, 0, Math.cos(phi), Math.sin(phi));
-    } else if (op.gate === 'U' || op.gate === 'U3') {
-      const [theta, phi, lambda] = getU3Params(op);
-      const ct = Math.cos(theta / 2);
-      const st = Math.sin(theta / 2);
-      apply1Q(
-        q0,
-        ct,
-        0,
-        -st * Math.cos(lambda),
-        -st * Math.sin(lambda),
-        st * Math.cos(phi),
-        st * Math.sin(phi),
-        ct * Math.cos(phi + lambda),
-        ct * Math.sin(phi + lambda),
-      );
     } else if (op.gate === 'CX' && q1 !== undefined && q1 !== q0) {
       const cBit = 1 << (numQubits - 1 - q0);
       const tBit = 1 << (numQubits - 1 - q1);
@@ -879,35 +610,6 @@ export function computeTwoQubitDensitySummary(qasmSource: string): DensityMatrix
           im[i] = -im[i];
         }
       }
-    } else if (op.gate === 'CP' && q1 !== undefined && q1 !== q0) {
-      const phi = op.angleRad ?? Math.PI / 2;
-      const cp = Math.cos(phi);
-      const sp = Math.sin(phi);
-      const cBit = 1 << (numQubits - 1 - q0);
-      const tBit = 1 << (numQubits - 1 - q1);
-      for (let i = 0; i < dim; i++) {
-        if ((i & cBit) !== 0 && (i & tBit) !== 0) {
-          const r = re[i];
-          const m = im[i];
-          re[i] = r * cp - m * sp;
-          im[i] = r * sp + m * cp;
-        }
-      }
-    } else if (op.gate === 'Rzz' && q1 !== undefined && q1 !== q0) {
-      const a = (op.angleRad ?? Math.PI / 2) / 2;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const b0 = 1 << (numQubits - 1 - q0);
-      const b1 = 1 << (numQubits - 1 - q1);
-      for (let i = 0; i < dim; i++) {
-        const p0 = (i & b0) !== 0 ? 1 : 0;
-        const p1 = (i & b1) !== 0 ? 1 : 0;
-        const sinTerm = p0 === p1 ? -s : s;
-        const r = re[i];
-        const m = im[i];
-        re[i] = r * c - m * sinTerm;
-        im[i] = r * sinTerm + m * c;
-      }
     } else if (op.gate === 'SWAP' && q1 !== undefined && q1 !== q0) {
       const bitA = 1 << (numQubits - 1 - q0);
       const bitB = 1 << (numQubits - 1 - q1);
@@ -916,36 +618,6 @@ export function computeTwoQubitDensitySummary(qasmSource: string): DensityMatrix
         const bOn = (i & bitB) !== 0;
         if (aOn && !bOn) {
           const j = (i & ~bitA) | bitB;
-          const tr = re[i];
-          const ti = im[i];
-          re[i] = re[j];
-          im[i] = im[j];
-          re[j] = tr;
-          im[j] = ti;
-        }
-      }
-    } else if (op.gate === 'CCX' && q1 !== undefined && q2 !== undefined) {
-      const c0 = 1 << (numQubits - 1 - q0);
-      const c1 = 1 << (numQubits - 1 - q1);
-      const tBit = 1 << (numQubits - 1 - q2);
-      for (let i = 0; i < dim; i++) {
-        if ((i & c0) !== 0 && (i & c1) !== 0 && (i & tBit) === 0) {
-          const j = i | tBit;
-          const tr = re[i];
-          const ti = im[i];
-          re[i] = re[j];
-          im[i] = im[j];
-          re[j] = tr;
-          im[j] = ti;
-        }
-      }
-    } else if (op.gate === 'CSWAP' && q1 !== undefined && q2 !== undefined) {
-      const cBit = 1 << (numQubits - 1 - q0);
-      const b1 = 1 << (numQubits - 1 - q1);
-      const b2 = 1 << (numQubits - 1 - q2);
-      for (let i = 0; i < dim; i++) {
-        if ((i & cBit) !== 0 && (i & b1) !== 0 && (i & b2) === 0) {
-          const j = (i & ~b1) | b2;
           const tr = re[i];
           const ti = im[i];
           re[i] = re[j];
@@ -986,25 +658,15 @@ export function computeTwoQubitDensitySummary(qasmSource: string): DensityMatrix
   const trace = Math.max(1e-9, r00 + r11);
   r00 /= trace;
   r11 /= trace;
-  const detHalf = Math.sqrt(
-    Math.max(0, (r00 - r11) * (r00 - r11) + 4 * (r01r * r01r + r01i * r01i)),
-  );
+  const detHalf = Math.sqrt(Math.max(0, (r00 - r11) * (r00 - r11) + 4 * (r01r * r01r + r01i * r01i)));
   const eig1 = Math.max(0, Math.min(1, 0.5 * (1 + detHalf)));
   const eig2 = Math.max(0, Math.min(1, 0.5 * (1 - detHalf)));
   const h = (p: number) => (p > 1e-8 ? -p * Math.log2(p) : 0);
   const entropy = Number((h(eig1) + h(eig2)).toFixed(4));
   const purity = Number(
-    rhoRe
-      .reduce(
-        (acc, row, i) =>
-          acc + row.reduce((a, v, j) => a + v * v + rhoIm[i][j] * rhoIm[i][j], 0),
-        0,
-      )
-      .toFixed(4),
+    rhoRe.reduce((acc, row, i) => acc + row.reduce((a, v, j) => a + v * v + rhoIm[i][j] * rhoIm[i][j], 0), 0).toFixed(4),
   );
-  const concurrence = Number(
-    Math.min(1, Math.max(0, Math.sqrt(Math.max(0, 2 * (1 - (eig1 * eig1 + eig2 * eig2)))))).toFixed(4),
-  );
+  const concurrence = Number(Math.min(1, Math.max(0, Math.sqrt(Math.max(0, 2 * (1 - (eig1 * eig1 + eig2 * eig2)))))).toFixed(4));
 
   return {
     subsystemQubits: [0, 1],

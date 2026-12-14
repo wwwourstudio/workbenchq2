@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -11,12 +11,11 @@ import {
   Play,
   RefreshCw,
   Search,
-  ShieldAlert,
-  ShieldCheck,
   SlidersHorizontal,
   Zap,
 } from 'lucide-react';
 import {
+  CliRunSpec,
   DispatchJournalEntry,
   FederatedNodeState,
   FreivaldsResult,
@@ -49,8 +48,32 @@ import {
   runDeepMindFqcAudit,
 } from '../engine/deepmindAudit';
 import { FormalProofGraphAuditor } from './FormalProofGraphAuditor';
+import { SweepsCliPanel } from './SweepsCliPanel';
+import {
+  StudioPanelExpandButton,
+  StudioQirTelemetryModal,
+} from './StudioQirTelemetryModal';
 
-type AuditSubTab = 'lean' | 'proof_graph' | 'stress_chain' | 'kernel_ecosystem';
+
+/** Text for a window's Groth16 receipt; only `verified` means a proof checked. */
+function snarkStatusLabel(w: SealedWindowHeader): string {
+  switch (w.snarkStatus) {
+    case 'verified':
+      return `Verified · ${w.snarkLanes ?? 0} lanes · ${w.proofLatencyMs} ms`;
+    case 'proving':
+      return 'Proving…';
+    case 'rejected':
+      return w.snarkNote ? `Rejected · ${w.snarkNote}` : w.tampered ? 'Rejected · hash mismatch' : 'Rejected';
+    case 'skipped':
+      return 'Not sampled';
+    default:
+      return 'No prover';
+  }
+}
+
+export type AuditSubTab = 'proofs' | 'stress' | 'sweeps';
+type ProofSubMode = 'theorems' | 'graph';
+type StressSubMode = 'monte_carlo' | 'kernels' | 'deepmind';
 type LeanInspectorTab = 'proof_axioms' | 'bounds_sandbox' | 'lean_artifact';
 
 interface AuditStressViewProps {
@@ -81,6 +104,13 @@ interface AuditStressViewProps {
   numQubits?: number;
   gateCount?: number;
   depth?: number;
+  onApplySweepEnvelope?: (epsQ15: number, maxDeltaQ15: number, maxResyncTicks: number) => void;
+  onChangeTileCount?: (count: number) => void;
+  onExecuteBatchTicks?: (spec: CliRunSpec) => Promise<void>;
+  onLoadTraceTiles?: (loaded: TileFrame4D[], sourceLabel: string) => void;
+  onResetTrace?: () => void;
+  requestedSubTab?: { tab: AuditSubTab; seq: number } | null;
+  onOpenCompiler?: () => void;
 }
 
 const CATEGORY_LABELS: Record<'all' | LeanTheoremCategory, string> = {
@@ -114,9 +144,40 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
   numQubits = 6,
   gateCount = 12,
   depth = 5,
+  onApplySweepEnvelope,
+  onChangeTileCount,
+  onExecuteBatchTicks,
+  onLoadTraceTiles,
+  onResetTrace,
+  requestedSubTab = null,
+  onOpenCompiler,
 }) => {
-  // Primary workspace sub-navigation so each verification domain gets clean focus
-  const [activeSubTab, setActiveSubTab] = useState<AuditSubTab>('lean');
+  // Consolidated 3-stage verification tabs + clean sub-mode toggles
+  const [activeSubTab, setActiveSubTab] = useState<AuditSubTab>(() =>
+    requestedSubTab?.tab ?? (stressRunning ? 'stress' : 'proofs'),
+  );
+  const [proofMode, setProofMode] = useState<ProofSubMode>('theorems');
+  const [stressMode, setStressMode] = useState<StressSubMode>('monte_carlo');
+  const [qirModalTitle, setQirModalTitle] = useState<string | null>(null);
+  const prevStressRunningRef = useRef(stressRunning);
+
+  useEffect(() => {
+    if (!requestedSubTab) return;
+    setActiveSubTab(requestedSubTab.tab);
+    if (requestedSubTab.tab === 'stress') {
+      setStressMode('monte_carlo');
+    } else if (requestedSubTab.tab === 'proofs') {
+      setProofMode('theorems');
+    }
+  }, [requestedSubTab?.seq, requestedSubTab?.tab]);
+
+  useEffect(() => {
+    if (stressRunning && !prevStressRunningRef.current) {
+      setActiveSubTab('stress');
+      setStressMode('monte_carlo');
+    }
+    prevStressRunningRef.current = stressRunning;
+  }, [stressRunning]);
 
   // Lean 4 Formal Bounds & #print axioms state
   const [selectedTheoremId, setSelectedTheoremId] = useState(LEAN_THEOREMS[0].id);
@@ -368,149 +429,193 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
       : null;
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5 sm:space-y-6 px-4 py-4 sm:px-6 sm:py-6">
-      {/* Workspace Header & Clean Sub-View Navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-white/[0.08] pb-4">
-        <div className="no-scrollbar flex w-full sm:w-auto flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto rounded-lg bg-[#14161D] p-1 border border-white/[0.08]">
-          {(
-            [
-              {
-                id: 'lean',
-                label: 'Lean 4 & Axioms',
-              },
-              {
-                id: 'proof_graph',
-                label: 'Proof Graph & Lock',
-              },
-              {
-                id: 'stress_chain',
-                label: 'Statechain & 200k Stress',
-              },
-              {
-                id: 'kernel_ecosystem',
-                label: 'Kernel Parity & DeepMind',
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveSubTab(tab.id)}
-              className={`min-h-[40px] sm:min-h-0 rounded-md px-3.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                activeSubTab === tab.id
-                  ? 'bg-[#FF5516] text-white'
-                  : 'text-[#9A9AA6] hover:text-white'
-              }`}
+    <div className="space-y-5">
+      {/* Compact Studio Header + Consolidated 3-Tab Switcher + 4-Metric Telemetry Strip */}
+      <section className="wb-studio-panel overflow-hidden rounded-xl border border-white/[0.085] bg-[#181A21]/92">
+        <div className="flex flex-col gap-3 border-b border-white/[0.07] px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h1 className="font-display text-base sm:text-lg font-semibold tracking-tight text-white whitespace-nowrap">
+                Proof, Sweeps &amp; Stress
+              </h1>
+              <span className="font-mono text-[11px] tabular-nums text-[#8B91A2]">
+                Envelope {envelope.envelopeHash.slice(0, 10)} · eps={envelope.epsQ15} · clamp=±{envelope.maxDeltaQ15}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[#9499A8]">
+              Verify Lean 4 theorems, run 200k adversarial stress &amp; statechain audits, and sweep Q15 envelopes.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div
+              role="tablist"
+              aria-label="Proof and verification workspaces"
+              className="no-scrollbar inline-flex w-full sm:w-auto flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.09] bg-[#111319] p-0.5 shrink-0"
             >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Quiet unboxed telemetry summary strip (zero pills) */}
-        <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums text-[#9A9AA6]">
-          <span className={leanSuite.allPassed ? 'text-emerald-400' : 'text-rose-400'}>
-            {leanSuite.passedCount}/{leanSuite.totalCount} Proofs
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className={leanSuite.sorryAxCount === 0 ? 'text-emerald-400' : 'text-rose-400'}>
-            {leanSuite.sorryAxCount} sorryAx
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className={anyFaultActive ? 'text-rose-400' : 'text-[#D4D4DC]'}>
-            {anyFaultActive ? 'Statechain Fault' : 'Statechain Synced'}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className={journalCheck.valid ? 'text-[#D4D4DC]' : 'text-rose-400'}>
-            Journal #{displayedJournal.length}
-          </span>
-        </div>
-      </div>
-
-      {/* ===================================================================== */}
-      {/* TAB 1: LEAN 4 FORMAL BOUNDS & #print axioms (REFACTORED & WIRED)      */}
-      {/* ===================================================================== */}
-      {activeSubTab === 'lean' && (
-        <div className="space-y-6">
-          {/* Calibration & Verification Action Ribbon */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/[0.085] bg-[#161820] px-5 py-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                {leanSuite.allPassed ? (
-                  <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
-                ) : (
-                  <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
-                )}
-                <h2 className="font-display text-base font-semibold text-white">
-                  Lean 4 Formal Bounds &amp; Axiom Verifier
-                </h2>
-                <span
-                  className={`font-mono text-xs tabular-nums ${
-                    leanSuite.allPassed ? 'text-emerald-400' : 'text-rose-400'
+              {(
+                [
+                  { id: 'proofs', label: 'Formal Proofs' },
+                  { id: 'stress', label: stressRunning ? `Stress (${stressProgress}%)` : 'Stress & Integrity' },
+                  { id: 'sweeps', label: 'Sweeps & CLI' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSubTab === tab.id}
+                  onClick={() => setActiveSubTab(tab.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    activeSubTab === tab.id
+                      ? 'bg-control text-white'
+                      : 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white'
                   }`}
                 >
-                  {leanSuite.allPassed
-                    ? 'Verified on Live Stream'
-                    : leanSuite.sorryAxCount > 0
-                    ? 'Blocked (sorryAx Detected)'
-                    : 'Invariant Violated'}
-                </span>
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[#8E8E98]">
-                <span>Envelope {envelope.envelopeHash.slice(0, 12)}</span>
-                <span aria-hidden="true">·</span>
-                <span>eps={envelope.epsQ15}</span>
-                <span aria-hidden="true">·</span>
-                <span>clamp=±{envelope.maxDeltaQ15}</span>
-                <span aria-hidden="true">·</span>
-                <span>resync={envelope.maxResyncTicks}t</span>
-                {lastAuditRun && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-emerald-400">
-                      Logged to Journal at {lastAuditRun.timestamp}
-                    </span>
-                  </>
-                )}
-              </div>
+                  {tab.label}
+                </button>
+              ))}
             </div>
+            <StudioPanelExpandButton
+              compact
+              onClick={() => setQirModalTitle('Proof, Sweeps & Stress')}
+            />
+          </div>
+        </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleRunLeanAudit}
-                className="flex items-center gap-1.5 rounded-md bg-[#FF5516] px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#FF6A33] transition-colors"
-              >
-                <Play className="h-3.5 w-3.5" />
-                <span>Run Axiom Audit</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setInjectSorryFault((v) => !v)}
-                className={`flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  injectSorryFault
-                    ? 'border-rose-500/60 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
-                    : 'border-white/[0.12] bg-[#111319] text-[#D4D4DC] hover:border-white/25 hover:text-white'
-                }`}
-              >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                <span>{injectSorryFault ? 'Clear sorryAx Fault' : 'Test sorryAx Guard'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadLeanSpec}
-                className="flex items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#111319] px-3 py-2 text-xs font-medium text-[#D4D4DC] whitespace-nowrap shrink-0 hover:border-white/25 hover:text-white transition-colors"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Export .lean</span>
-              </button>
+        {/* 4-Metric Hairline Telemetry Strip */}
+        <div className="grid grid-cols-2 divide-y divide-white/[0.06] font-mono tabular-nums sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+          <div className="min-w-0 px-4 py-3 sm:px-5">
+            <div className="text-[11px] text-[#8E8E98]">Lean 4 Theorems</div>
+            <div className={`mt-0.5 truncate text-sm font-semibold ${leanSuite.allPassed ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {leanSuite.passedCount}/{leanSuite.totalCount} verified
+            </div>
+            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+              {leanSuite.sorryAxCount} sorryAx · {leanSuite.allPassed ? 'Sound' : 'Blocked'}
             </div>
           </div>
 
-          {/* 2-Column Asymmetric Scientific Console */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+          <div className="min-w-0 px-4 py-3 sm:px-5">
+            <div className="text-[11px] text-[#8E8E98]">Federated Statechain</div>
+            <div className={`mt-0.5 truncate text-sm font-semibold ${anyFaultActive ? 'text-rose-400' : 'text-emerald-400'}`}>
+              {anyFaultActive ? 'Fault Detected' : '3/3 Synced'}
+            </div>
+            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+              {sealedWindows.length} sealed windows · Gen {distillationGen}
+            </div>
+          </div>
+
+          <div className="min-w-0 px-4 py-3 sm:px-5">
+            <div className="text-[11px] text-[#8E8E98]">200k Stress &amp; Freivalds</div>
+            <div className="mt-0.5 truncate text-sm font-semibold text-white">
+              {stressRunning
+                ? `Running ${stressProgress}%`
+                : stressResult
+                ? `${stressResult.rmseBaseline} → ${stressResult.rmseGated} RMSE`
+                : 'Ready to run'}
+            </div>
+            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+              Freivalds {freivaldsResult ? (freivaldsResult.passed ? '≤ 2⁻⁶⁴ OK' : 'Tamper caught') : 'Checking'}
+            </div>
+          </div>
+
+          <div className="min-w-0 px-4 py-3 sm:px-5">
+            <div className="text-[11px] text-[#8E8E98]">SEQ:HASH Journal</div>
+            <div className={`mt-0.5 truncate text-sm font-semibold ${journalCheck.valid ? 'text-white' : 'text-rose-400'}`}>
+              {displayedJournal.length} entries · {journalCheck.valid ? 'Intact' : 'Tampered'}
+            </div>
+            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+              FQC Readiness {deepmindAudit.overallScorePct}%
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* TAB 1: FORMAL PROOFS (THEOREM VERIFIER + PROOF GRAPH & LOCK)          */}
+      {/* ===================================================================== */}
+      {activeSubTab === 'proofs' && (
+        <div className="space-y-5">
+          {/* Clean Inline Sub-Mode Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#14161D] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setProofMode('theorems')}
+                className={`rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors ${
+                  proofMode === 'theorems'
+                    ? 'bg-white/[0.11] text-white'
+                    : 'text-[#8E93A4] hover:text-white'
+                }`}
+              >
+                Lean 4 Theorem Verifier ({leanSuite.totalCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setProofMode('graph')}
+                className={`rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors ${
+                  proofMode === 'graph'
+                    ? 'bg-white/[0.11] text-white'
+                    : 'text-[#8E93A4] hover:text-white'
+                }`}
+              >
+                Proof Graph &amp; Lock
+              </button>
+            </div>
+
+            {proofMode === 'theorems' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRunLeanAudit}
+                  className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-control px-3 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-accent transition-colors"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Run Axiom Audit</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setInjectSorryFault((v) => !v)}
+                  className={`inline-flex h-[34px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    injectSorryFault
+                      ? 'border-rose-500/60 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+                      : 'border-white/[0.11] bg-[#111319] text-[#D4D4DC] hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>{injectSorryFault ? 'Clear sorryAx Fault' : 'Test sorryAx Guard'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadLeanSpec}
+                  className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#111319] px-3 text-xs font-medium text-[#D4D4DC] whitespace-nowrap shrink-0 hover:border-white/25 hover:text-white transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export .lean</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {proofMode === 'graph' ? (
+            <FormalProofGraphAuditor />
+          ) : (
+            <div className="space-y-4">
+              {lastAuditRun && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-4 py-2 font-mono text-xs text-emerald-300 tabular-nums">
+                  <span>
+                    Axiom audit logged to dispatch journal at {lastAuditRun.timestamp}: {lastAuditRun.passedCount}/{lastAuditRun.totalCount} verified · {lastAuditRun.sorryAxCount} sorryAx
+                  </span>
+                  <span className="text-[11px] text-emerald-200/80">
+                    0x{lastAuditRun.digest.slice(0, 16)}
+                  </span>
+                </div>
+              )}
+
+              {/* 2-Column Asymmetric Scientific Console */}
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
             {/* LEFT COLUMN (5 cols): Scannable Theorem List + Global #print axioms Footprint */}
             <div className="rounded-xl border border-white/[0.085] bg-[#161820] lg:col-span-5">
               {/* Category Filter Strip */}
@@ -655,7 +760,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               <div className="border-b border-white/[0.08] px-6 py-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <div className="font-mono text-[11px] text-[#FF5516]">
+                    <div className="font-mono text-[11px] text-emphasis">
                       {activeEvaluation.theorem.module}.{activeEvaluation.theorem.name}
                     </div>
                     <h3 className="mt-1 font-display text-lg font-semibold text-white">
@@ -849,7 +954,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   {/* Certified Preset Selector */}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2 text-xs font-medium text-white">
-                      <SlidersHorizontal className="h-3.5 w-3.5 text-[#FF5516]" />
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-emphasis" />
                       <span>Live Q15 Gate Envelope Calibration</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -866,7 +971,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             onClick={() => onApplyPreset?.(presetKey)}
                             className={`rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                               isMatch
-                                ? 'border-[#FF5516] bg-[#FF5516]/15 text-white'
+                                ? 'border-line-strong bg-tint text-white'
                                 : 'border-white/[0.1] bg-[#111319] text-[#9A9AA6] hover:text-white'
                             }`}
                           >
@@ -895,7 +1000,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         onChange={(e) =>
                           onUpdateEnvelope?.({ epsQ15: Number(e.target.value) })
                         }
-                        className="w-full accent-[#FF5516]"
+                        className="w-full accent-accent-muted"
                       />
                       <div className="flex justify-between text-[10.5px] text-[#6B6B76]">
                         <span>eps_nonneg</span>
@@ -919,7 +1024,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         onChange={(e) =>
                           onUpdateEnvelope?.({ maxDeltaQ15: Number(e.target.value) })
                         }
-                        className="w-full accent-[#FF5516]"
+                        className="w-full accent-accent-muted"
                       />
                       <div className="flex justify-between text-[10.5px] text-[#6B6B76]">
                         <span>max_delta_pos_q15</span>
@@ -945,7 +1050,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         onChange={(e) =>
                           onUpdateEnvelope?.({ maxResyncTicks: Number(e.target.value) })
                         }
-                        className="w-full accent-[#FF5516]"
+                        className="w-full accent-accent-muted"
                       />
                       <div className="flex justify-between text-[10.5px] text-[#6B6B76]">
                         <span>resync_horizon_pos</span>
@@ -971,7 +1076,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                         onChange={(e) =>
                           onUpdateEnvelope?.({ batchWindowTicks: Number(e.target.value) })
                         }
-                        className="w-full accent-[#FF5516]"
+                        className="w-full accent-accent-muted"
                       />
                       <div className="flex justify-between text-[10.5px] text-[#6B6B76]">
                         <span>batch_window_clamped</span>
@@ -999,7 +1104,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             key={preset}
                             type="button"
                             onClick={() => handleApplyProbe(preset)}
-                            className="rounded border border-white/[0.1] bg-[#111319] px-2 py-1 text-[#D4D4DC] hover:border-[#FF5516] hover:text-white"
+                            className="rounded border border-white/[0.1] bg-[#111319] px-2 py-1 text-[#D4D4DC] hover:border-accent hover:text-white"
                           >
                             {preset > 0 ? `+${preset}` : preset}
                           </button>
@@ -1027,7 +1132,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             setProbeRawDelta(parsed);
                           }
                         }}
-                        className="w-36 rounded-md border border-white/[0.12] bg-[#101218] px-3 py-1.5 font-mono text-xs text-white focus:border-[#FF5516] focus:outline-none tabular-nums"
+                        className="w-36 rounded-md border border-white/[0.12] bg-[#101218] px-3 py-1.5 font-mono text-xs text-white focus:border-accent focus:outline-none tabular-nums"
                         aria-label="Raw delta integer probe"
                       />
                       <button
@@ -1074,316 +1179,362 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               )}
             </div>
           </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 2: 3-NODE FEDERATED STATECHAIN & 200K ADVERSARIAL STRESS LAB      */}
+      {/* TAB 2: STRESS & INTEGRITY (200K STRESS, STATECHAIN, KERNELS, FQC)     */}
       {/* ===================================================================== */}
-      {activeSubTab === 'stress_chain' && (
-        <div className="space-y-6">
-          {/* 3-Node Federated Causal Statechain + Fault Injection */}
-          <div className="rounded-xl border border-white/[0.085] bg-[#161820] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-base font-semibold text-white">
-                  3-Node Federated Causal PQC Statechain
-                </h2>
-                <p className="mt-0.5 text-xs text-[#8E8E98]">
-                  Hybrid KEM session epochs · 0-bit silent steps · 3-bit residual delta verification.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
+      {activeSubTab === 'stress' && (
+        <div className="space-y-5">
+          {/* Clean Inline Sub-Mode Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="no-scrollbar inline-flex items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#14161D] p-0.5 text-xs">
+              {(
+                [
+                  { id: 'monte_carlo', label: '200k Stress & Statechain' },
+                  { id: 'kernels', label: 'Kernel Parity & Certificates' },
+                  { id: 'deepmind', label: `DeepMind FQC Audit (${deepmindAudit.overallScorePct}%)` },
+                ] as const
+              ).map((m) => (
                 <button
+                  key={m.id}
                   type="button"
-                  onClick={onInjectTamper}
-                  className="flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                  onClick={() => setStressMode(m.id)}
+                  className={`rounded-md px-3 py-1.5 font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    stressMode === m.id
+                      ? 'bg-white/[0.11] text-white'
+                      : 'text-[#8E93A4] hover:text-white'
+                  }`}
                 >
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  <span>Bit-Flip Tamper</span>
+                  {m.label}
                 </button>
-                <button
-                  type="button"
-                  onClick={onInjectByzantine}
-                  className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
-                >
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  <span>Byzantine Delta</span>
-                </button>
-                {anyFaultActive && (
-                  <button
-                    type="button"
-                    onClick={onRecoverChain}
-                    className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>Rollback &amp; Recover</span>
-                  </button>
-                )}
-              </div>
+              ))}
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-              {federatedNodes.map((node) => {
-                const bad = node.status !== 'synchronized';
-                return (
-                  <div
-                    key={node.id}
-                    className={`rounded border p-3.5 font-mono text-[11px] tabular-nums ${
-                      bad
-                        ? 'border-rose-500/60 bg-[#180B0E]'
-                        : 'border-white/[0.08] bg-[#111319]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-sans text-xs font-medium text-white">
-                        {node.label}
+            {stressMode === 'monte_carlo' && (
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[#8E8E98]">
+                <span>Gen {distillationGen} weights</span>
+                <span aria-hidden="true">·</span>
+                <span className={anyFaultActive ? 'text-rose-400' : 'text-emerald-400'}>
+                  {anyFaultActive ? 'Statechain fault active' : 'All 3 nodes synchronized'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {stressMode === 'monte_carlo' && (
+            <div className="space-y-5">
+              {/* 200,000-Trial Heavy-Tail Monte Carlo Lab + Closed-Loop Auto-Distiller (Promoted First) */}
+              <div className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-white">
+                      200,000-Trial Adversarial Stress Test &amp; Closed-Loop Q15 Auto-Distiller
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#8E8E98]">
+                      Simulates 95% nominal Gaussian + 5% correlated multi-qubit burst shocks, then retrains clamped w_q15 weights against logged misses.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={stressRunning}
+                      onClick={() => void onRunStressTest()}
+                      className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-white px-3.5 text-xs font-medium text-[#050505] whitespace-nowrap shrink-0 hover:bg-[#E4E4EA] disabled:opacity-50"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>
+                        {stressRunning ? `Running (${stressProgress}%)` : 'Run 200k Stress Test'}
                       </span>
-                      <span className={bad ? 'text-rose-400' : 'text-emerald-400'}>
-                        {node.status === 'synchronized'
-                          ? 'Synced'
-                          : node.status === 'tamper_rejected'
-                          ? 'Tamper Rejected'
-                          : 'Byzantine Dropped'}
-                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={stressRunning || !hasFailureSamples}
+                      onClick={() => void onAutoDistill()}
+                      className="inline-flex h-[34px] items-center rounded-lg bg-control px-3.5 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-accent disabled:opacity-40"
+                    >
+                      Auto-Distill &amp; Re-Verify (Gen {distillationGen})
+                    </button>
+
+                    <StudioPanelExpandButton
+                      compact
+                      onClick={() => setQirModalTitle('200k Adversarial Stress & Distiller')}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#111319] px-4 py-2.5 font-mono text-[11px] tabular-nums">
+                  <span className="text-[#8E8E98]">
+                    Active Net D Weights w_q15 (Gen {distillationGen}, Lean-clamped [-32768, 32767]):
+                  </span>
+                  <span className="text-white">[{weightsQ15.join(', ')}]</span>
+                </div>
+
+                {stressRunning && (
+                  <div className="mt-4 h-1.5 w-full overflow-hidden rounded bg-[#141418]">
+                    <div
+                      className="h-full bg-accent-muted transition-all duration-150"
+                      style={{ width: `${stressProgress}%` }}
+                    />
+                  </div>
+                )}
+
+                {stressResult ? (
+                  <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-12">
+                    <div className="overflow-x-auto lg:col-span-8">
+                      <table className="w-full text-left font-mono text-xs tabular-nums">
+                        <thead>
+                          <tr className="border-b border-white/[0.08] text-[#8E8E98]">
+                            <th className="py-2 font-medium">Threshold</th>
+                            <th className="py-2 text-right font-medium">Dispatched %</th>
+                            <th className="py-2 text-right font-medium">Critical False-Neg %</th>
+                            <th className="py-2 text-right font-medium">Correlated-Burst Miss %</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.06]">
+                          {stressResult.rows.map((r) => (
+                            <tr
+                              key={r.threshold}
+                              className={r.isLiveEnvelope ? 'bg-tint' : ''}
+                            >
+                              <td className="py-2.5 text-white">
+                                {r.threshold.toFixed(3)}{' '}
+                                {r.isLiveEnvelope && (
+                                  <span className="text-emphasis">(Live eps={envelope.epsQ15})</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 text-right text-[#D4D4DC]">
+                                {r.dispatchRatePct}%
+                              </td>
+                              <td
+                                className={`py-2.5 text-right ${
+                                  r.criticalFnRatePct > 3 ? 'text-amber-400' : 'text-emerald-400'
+                                }`}
+                              >
+                                {r.criticalFnRatePct}%
+                              </td>
+                              <td
+                                className={`py-2.5 text-right ${
+                                  r.burstMissRatePct > 4 ? 'text-rose-400' : 'text-emerald-400'
+                                }`}
+                              >
+                                {r.burstMissRatePct}%
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
-                    <div className="mt-1 font-sans text-[11px] text-[#8E8E98]">{node.role}</div>
-                    <div className="mt-2.5 space-y-1 text-[#D4D4DC]">
-                      <div>
-                        KEM Epoch: #{node.kemEpoch} · Tick {node.lastSyncedTick}
+
+                    <div className="flex flex-col justify-between rounded-lg border border-white/[0.06] bg-[#111319] p-4 font-mono text-xs tabular-nums lg:col-span-4">
+                      <div className="space-y-2">
+                        <div className="text-emphasis">200k Adversarial Summary</div>
+                        <div className="flex justify-between">
+                          <span className="text-[#8E8E98]">Trials / Seed</span>
+                          <span className="text-white">
+                            {stressResult.trials.toLocaleString()} / {stressResult.seed}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#8E8E98]">Logged Counterexamples</span>
+                          <span className="text-white">
+                            {stressResult.counterexampleCount.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#8E8E98]">RMSE (Baseline → Gated)</span>
+                          <span className="text-emerald-400">
+                            {stressResult.rmseBaseline} → {stressResult.rmseGated}
+                          </span>
+                        </div>
                       </div>
-                      <div>
-                        Windows: {node.acceptedWindows} ok · {node.rejectedPackets} dropped
+                      <div className="mt-3 border-t border-white/[0.06] pt-2.5 font-sans text-[11px] text-[#8E8E98]">
+                        Click Auto-Distill to evolve w_q15 weights directly against these logged burst failures.
                       </div>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                ) : (
+                  <div className="mt-4 rounded-lg border border-white/[0.06] bg-[#111319] p-5 text-center text-xs text-[#8E8E98]">
+                    Click Run 200k Stress Test to execute 200,000 heavy-tail trials and harvest counterexamples for auto-distillation.
+                  </div>
+                )}
+              </div>
 
-            <div className="mt-4 max-h-[260px] overflow-y-auto">
-              <table className="w-full text-left font-mono text-[11px] tabular-nums">
-                <thead className="sticky top-0 bg-[#161820]">
-                  <tr className="border-b border-white/[0.08] text-[#8E8E98]">
-                    <th className="py-2 font-medium">Window</th>
-                    <th className="py-2 font-medium">Ticks</th>
-                    <th className="py-2 font-medium">Prev → Window Hash</th>
-                    <th className="py-2 text-right font-medium">Queue / W</th>
-                    <th className="py-2 text-right font-medium">SNARK Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.06]">
-                  {sealedWindows
-                    .slice()
-                    .reverse()
-                    .map((w) => (
-                      <tr
-                        key={w.windowId}
-                        className={!w.verificationValid ? 'bg-rose-500/10' : 'hover:bg-white/[0.02]'}
+              {/* 3-Node Federated Causal Statechain + Fault Injection */}
+              <div className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-white">
+                      3-Node Federated Causal PQC Statechain
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#8E8E98]">
+                      Hybrid KEM session epochs · 0-bit silent steps · 3-bit residual delta verification.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={onInjectTamper}
+                      className="inline-flex h-[32px] items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-300 whitespace-nowrap hover:bg-rose-500/20"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>Bit-Flip Tamper</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onInjectByzantine}
+                      className="inline-flex h-[32px] items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs font-medium text-amber-300 whitespace-nowrap hover:bg-amber-500/20"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>Byzantine Delta</span>
+                    </button>
+                    {anyFaultActive && (
+                      <button
+                        type="button"
+                        onClick={onRecoverChain}
+                        className="inline-flex h-[32px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-medium text-white whitespace-nowrap hover:bg-emerald-500"
                       >
-                        <td className="py-2 text-white">#{w.windowId}</td>
-                        <td className="py-2 text-[#D4D4DC]">
-                          {w.tickStart}..{w.tickEnd}
-                        </td>
-                        <td className="py-2 text-[#8E8E98]">
-                          {w.prevWindowHash.slice(0, 8)} →{' '}
-                          <span className={w.verificationValid ? 'text-white' : 'text-rose-400'}>
-                            {w.windowHash.slice(0, 12)}
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Rollback &amp; Recover</span>
+                      </button>
+                    )}
+                    <StudioPanelExpandButton
+                      compact
+                      onClick={() => setQirModalTitle('3-Node Federated Statechain')}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {federatedNodes.map((node) => {
+                    const bad = node.status !== 'synchronized';
+                    return (
+                      <div
+                        key={node.id}
+                        className={`rounded-lg border p-3.5 font-mono text-[11px] tabular-nums ${
+                          bad
+                            ? 'border-rose-500/60 bg-[#180B0E]'
+                            : 'border-white/[0.08] bg-[#111319]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-sans text-xs font-medium text-white">
+                            {node.label}
                           </span>
-                        </td>
-                        <td className="py-2 text-right text-[#8E8E98]">
-                          {w.queueDepth}/8 · W={w.batchSizeW}
-                          {w.backpressureActive ? ' (Backpressure)' : ''}
-                        </td>
-                        <td className="py-2 text-right">
-                          <span
-                            className={
-                              w.snarkStatus === 'verified'
-                                ? 'text-emerald-400'
-                                : w.snarkStatus === 'rejected'
-                                ? 'text-rose-400'
-                                : 'text-amber-400'
-                            }
-                          >
-                            {w.snarkStatus === 'verified'
-                              ? `Verified (${w.proofLatencyMs} ms)`
-                              : w.tampered
-                              ? 'Rejected (Hash Mismatch)'
-                              : 'Rejected (Envelope Violation)'}
+                          <span className={bad ? 'text-rose-400' : 'text-emerald-400'}>
+                            {node.status === 'synchronized'
+                              ? 'Synced'
+                              : node.status === 'tamper_rejected'
+                              ? 'Tamper Rejected'
+                              : 'Byzantine Dropped'}
                           </span>
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                        </div>
+                        <div className="mt-1 font-sans text-[11px] text-[#8E8E98]">{node.role}</div>
+                        <div className="mt-2.5 space-y-1 text-[#D4D4DC]">
+                          <div>
+                            KEM Epoch: #{node.kemEpoch} · Tick {node.lastSyncedTick}
+                          </div>
+                          <div>
+                            Windows: {node.acceptedWindows} ok · {node.rejectedPackets} dropped
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
 
-          {/* 200,000-Trial Heavy-Tail Monte Carlo Lab + Closed-Loop Auto-Distiller */}
-          <div className="rounded-xl border border-white/[0.085] bg-[#161820] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="font-display text-base font-semibold text-white">
-                  200,000-Trial Adversarial Stress Test &amp; Closed-Loop Q15 Auto-Distiller
-                </h2>
-                <p className="mt-0.5 text-xs text-[#8E8E98]">
-                  Simulates 95% nominal Gaussian + 5% correlated multi-qubit burst shocks, then retrains clamped w_q15 weights against logged misses.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={stressRunning}
-                  onClick={() => void onRunStressTest()}
-                  className="flex items-center gap-1.5 rounded bg-white px-4 py-2 text-xs font-medium text-[#050505] hover:bg-[#E4E4EA] disabled:opacity-50"
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>
-                    {stressRunning ? `Running (${stressProgress}%)` : 'Run 200k Stress Test'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={stressRunning || !hasFailureSamples}
-                  onClick={() => void onAutoDistill()}
-                  className="rounded bg-[#FF5516] px-4 py-2 text-xs font-medium text-white hover:bg-[#FF6A33] disabled:opacity-40"
-                >
-                  Auto-Distill &amp; Re-Verify (Gen {distillationGen})
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded border border-white/[0.06] bg-[#111319] px-4 py-2.5 font-mono text-[11px] tabular-nums">
-              <span className="text-[#8E8E98]">
-                Active Net D Weights w_q15 (Gen {distillationGen}, Lean-clamped [-32768, 32767]):
-              </span>
-              <span className="text-white">[{weightsQ15.join(', ')}]</span>
-            </div>
-
-            {stressRunning && (
-              <div className="mt-4 h-1.5 w-full overflow-hidden rounded bg-[#141418]">
-                <div
-                  className="h-full bg-[#FF5516] transition-all duration-150"
-                  style={{ width: `${stressProgress}%` }}
-                />
-              </div>
-            )}
-
-            {stressResult ? (
-              <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <div className="overflow-x-auto lg:col-span-8">
-                  <table className="w-full text-left font-mono text-xs tabular-nums">
-                    <thead>
+                <div className="mt-4 max-h-[260px] overflow-y-auto">
+                  <table className="w-full text-left font-mono text-[11px] tabular-nums">
+                    <thead className="sticky top-0 bg-[#181A21]">
                       <tr className="border-b border-white/[0.08] text-[#8E8E98]">
-                        <th className="py-2 font-medium">Threshold</th>
-                        <th className="py-2 text-right font-medium">Dispatched %</th>
-                        <th className="py-2 text-right font-medium">Critical False-Neg %</th>
-                        <th className="py-2 text-right font-medium">Correlated-Burst Miss %</th>
+                        <th className="py-2 font-medium">Window</th>
+                        <th className="py-2 font-medium">Ticks</th>
+                        <th className="py-2 font-medium">Prev → Window Hash</th>
+                        <th className="py-2 text-right font-medium">Queue / W</th>
+                        <th className="py-2 text-right font-medium" title="Groth16 receipt over the window's 3-bit lanes">
+                          Groth16 receipt
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/[0.06]">
-                      {stressResult.rows.map((r) => (
-                        <tr
-                          key={r.threshold}
-                          className={r.isLiveEnvelope ? 'bg-[#FF5516]/10' : ''}
-                        >
-                          <td className="py-2.5 text-white">
-                            {r.threshold.toFixed(3)}{' '}
-                            {r.isLiveEnvelope && (
-                              <span className="text-[#FF5516]">(Live eps={envelope.epsQ15})</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 text-right text-[#D4D4DC]">
-                            {r.dispatchRatePct}%
-                          </td>
-                          <td
-                            className={`py-2.5 text-right ${
-                              r.criticalFnRatePct > 3 ? 'text-amber-400' : 'text-emerald-400'
-                            }`}
+                      {sealedWindows
+                        .slice()
+                        .reverse()
+                        .map((w) => (
+                          <tr
+                            key={w.windowId}
+                            className={!w.verificationValid ? 'bg-rose-500/10' : 'hover:bg-white/[0.02]'}
                           >
-                            {r.criticalFnRatePct}%
-                          </td>
-                          <td
-                            className={`py-2.5 text-right ${
-                              r.burstMissRatePct > 4 ? 'text-rose-400' : 'text-emerald-400'
-                            }`}
-                          >
-                            {r.burstMissRatePct}%
-                          </td>
-                        </tr>
-                      ))}
+                            <td className="py-2 text-white">#{w.windowId}</td>
+                            <td className="py-2 text-[#D4D4DC]">
+                              {w.tickStart}..{w.tickEnd}
+                            </td>
+                            <td className="py-2 text-[#8E8E98]">
+                              {w.prevWindowHash.slice(0, 8)} →{' '}
+                              <span className={w.verificationValid ? 'text-white' : 'text-rose-400'}>
+                                {w.windowHash.slice(0, 12)}
+                              </span>
+                            </td>
+                            <td className="py-2 text-right text-[#8E8E98]">
+                              {w.queueDepth}/8 · W={w.batchSizeW}
+                              {w.backpressureActive ? ' (Backpressure)' : ''}
+                            </td>
+                            <td className="py-2 text-right">
+                              <span
+                                title={w.snarkNote}
+                                className={
+                                  w.snarkStatus === 'verified'
+                                    ? 'text-emerald-400'
+                                    : w.snarkStatus === 'rejected'
+                                    ? 'text-rose-400'
+                                    : w.snarkStatus === 'proving'
+                                    ? 'text-amber-300'
+                                    : 'text-[#8E8E98]'
+                                }
+                              >
+                                {snarkStatusLabel(w)}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
                     </tbody>
                   </table>
                 </div>
-
-                <div className="flex flex-col justify-between rounded border border-white/[0.06] bg-[#111319] p-4 font-mono text-xs tabular-nums lg:col-span-4">
-                  <div className="space-y-2">
-                    <div className="text-[#FF5516]">200k Adversarial Summary</div>
-                    <div className="flex justify-between">
-                      <span className="text-[#8E8E98]">Trials / Seed</span>
-                      <span className="text-white">
-                        {stressResult.trials.toLocaleString()} / {stressResult.seed}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#8E8E98]">Logged Counterexamples</span>
-                      <span className="text-white">
-                        {stressResult.counterexampleCount.toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#8E8E98]">RMSE (Baseline → Gated)</span>
-                      <span className="text-emerald-400">
-                        {stressResult.rmseBaseline} → {stressResult.rmseGated}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="mt-3 border-t border-white/[0.06] pt-2.5 font-sans text-[11px] text-[#8E8E98]">
-                    Click Auto-Distill to evolve w_q15 weights directly against these logged burst failures.
-                  </div>
-                </div>
               </div>
-            ) : (
-              <div className="mt-4 rounded border border-white/[0.06] bg-[#111319] p-6 text-center text-xs text-[#8E8E98]">
-                Click Run 200k Stress Test to execute 200,000 heavy-tail trials and harvest counterexamples for auto-distillation.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+            </div>
+          )}
 
-      {/* ===================================================================== */}
-      {/* TAB 3: KERNEL PARITY, JOURNAL & DEEPMIND FQC ECOSYSTEM AUDIT          */}
-      {/* ===================================================================== */}
-      {activeSubTab === 'kernel_ecosystem' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Left: Live Wasm Parity + Freivalds + SEQ:HASH Journal */}
-            <div className="space-y-4 rounded-xl border border-white/[0.085] bg-[#161820] p-5 lg:col-span-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+          {stressMode === 'kernels' && (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              {/* Left: Live Wasm Parity + Freivalds + SEQ:HASH Journal */}
+              <div className="wb-studio-panel space-y-4 rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-5 lg:col-span-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Cpu className="h-4 w-4 text-emphasis" />
+                      <h2 className="font-display text-base font-semibold text-white">
+                        Rust/Wasm Parity &amp; 64-Round Freivalds Audit
+                      </h2>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[#8E8E98]">
+                      Browser WebAssembly Q15 parity + O(n²) mod-2³² matrix verification (soundness ≤ 2⁻⁶⁴).
+                    </p>
+                  </div>
                   <div className="flex items-center gap-2">
-                    <Cpu className="h-4 w-4 text-[#FF5516]" />
-                    <h2 className="font-display text-base font-semibold text-white">
-                      Rust/Wasm Parity &amp; 64-Round Freivalds Audit
-                    </h2>
-                  </div>
-                  <p className="mt-0.5 text-xs text-[#8E8E98]">
-                    Browser WebAssembly Q15 parity + O(n²) mod-2³² matrix verification (soundness ≤ 2⁻⁶⁴).
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={freivaldsBusy}
-                    onClick={() => void handleRunFreivalds(false)}
-                    className="rounded border border-white/[0.14] bg-[#111319] px-3 py-1.5 text-xs font-medium text-white hover:border-[#FF5516] disabled:opacity-50"
-                  >
-                    {freivaldsBusy && !freivaldsTamper ? 'Verifying...' : 'Run 64-Round Verify'}
-                  </button>
+                    <button
+                      type="button"
+                      disabled={freivaldsBusy}
+                      onClick={() => void handleRunFreivalds(false)}
+                      className="rounded-lg border border-white/[0.14] bg-[#111319] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap hover:border-accent disabled:opacity-50"
+                    >
+                      {freivaldsBusy && !freivaldsTamper ? 'Verifying...' : 'Run 64-Round Verify'}
+                    </button>
                   <button
                     type="button"
                     disabled={freivaldsBusy}
@@ -1392,6 +1543,10 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   >
                     Inject 1-Bit Tamper
                   </button>
+                  <StudioPanelExpandButton
+                    compact
+                    onClick={() => setQirModalTitle('Rust/Wasm Parity & Freivalds')}
+                  />
                 </div>
               </div>
 
@@ -1457,7 +1612,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               <div className="border-t border-white/[0.08] pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                    <Lock className="h-3.5 w-3.5 text-[#FF5516]" />
+                    <Lock className="h-3.5 w-3.5 text-emphasis" />
                     <span>SEQ:HASH Dispatch Journal ({displayedJournal.length} entries)</span>
                   </div>
                   <div className="flex items-center gap-2 font-mono text-[11px]">
@@ -1534,7 +1689,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
 
               <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.08] font-mono text-[11px] sm:grid-cols-2 tabular-nums">
                 <div className="bg-[#111319] p-3">
-                  <div className="text-[#FF5516]">BSD Ivl.expIv Interval Enclosure</div>
+                  <div className="text-emphasis">BSD Ivl.expIv Interval Enclosure</div>
                   <div className="mt-1 text-white">
                     [{bsdIvl.lo}, {bsdIvl.hi}]
                   </div>
@@ -1544,7 +1699,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 </div>
 
                 <div className="bg-[#111319] p-3">
-                  <div className="text-[#FF5516]">Live Weights Gram Det &amp; Λ²</div>
+                  <div className="text-emphasis">Live Weights Gram Det &amp; Λ²</div>
                   <div className="mt-1 text-white">
                     det={gramReport.gramDet} · ‖u∧v‖²={gramReport.wedgeNormSq}
                   </div>
@@ -1554,7 +1709,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 </div>
 
                 <div className="bg-[#111319] p-3">
-                  <div className="text-[#FF5516]">Geometric / Abc Tail Remainder</div>
+                  <div className="text-emphasis">Geometric / Abc Tail Remainder</div>
                   <div className="mt-1 text-white">r^K/(1-r) = {tailReport.geometricTail}</div>
                   <div className="mt-0.5 text-[#8E8E98]">
                     Abc subpoly = {tailReport.abcSubpolyBound}
@@ -1562,7 +1717,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                 </div>
 
                 <div className="bg-[#111319] p-3">
-                  <div className="text-[#FF5516]">UnifiedRH Live Chain Cover</div>
+                  <div className="text-emphasis">UnifiedRH Live Chain Cover</div>
                   <div className="mt-1 text-white">
                     Span [{rhChain.totalSpan[0]}, {rhChain.totalSpan[1]}]
                   </div>
@@ -1609,9 +1764,11 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               </div>
             </div>
           </div>
+          )}
 
           {/* Google DeepMind formal-quantum-computation & Open-Source Ecosystem Audit */}
-          <div className="space-y-5 rounded-xl border border-white/[0.085] bg-[#161820] p-5">
+          {stressMode === 'deepmind' && (
+            <div className="wb-studio-panel space-y-5 rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <h2 className="font-display text-base font-semibold text-white">
@@ -1621,14 +1778,18 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   Live audit against QuantumComputation (QHL + classical variables), QuantumComputationSpecs, and open-source github.com/google-deepmind repositories.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums text-[#D4D4DC]">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums text-[#D4D4DC]">
                 <span className="text-emerald-400">{deepmindAudit.alignedCount} Aligned</span>
                 <span aria-hidden="true" className="text-[#6B6B76]">·</span>
-                <span className="text-[#FF5516]">{deepmindAudit.partialCount} Partial Port</span>
+                <span className="text-emphasis">{deepmindAudit.partialCount} Partial Port</span>
                 <span aria-hidden="true" className="text-[#6B6B76]">·</span>
                 <span className="text-amber-400">{deepmindAudit.advisoryCount} Advisory</span>
                 <span aria-hidden="true" className="text-[#6B6B76]">·</span>
                 <span className="text-white">Readiness {deepmindAudit.overallScorePct}%</span>
+                <StudioPanelExpandButton
+                  compact
+                  onClick={() => setQirModalTitle('DeepMind FQC Ecosystem Audit')}
+                />
               </div>
             </div>
 
@@ -1639,7 +1800,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   className="rounded-lg border border-white/[0.07] bg-[#111319] p-3 font-mono text-[11px] tabular-nums"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[#FF5516]">{item.module}</span>
+                    <span className="truncate text-emphasis">{item.module}</span>
                     <span
                       className={`flex shrink-0 items-center gap-1 ${
                         item.status === 'pass' ? 'text-emerald-400' : 'text-amber-400'
@@ -1680,7 +1841,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                     onClick={() => setDmCategory(tab.id)}
                     className={`rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                       dmCategory === tab.id
-                        ? 'bg-[#FF5516] text-white'
+                        ? 'bg-control text-white'
                         : 'text-[#8E8E98] hover:text-white'
                     }`}
                   >
@@ -1696,7 +1857,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   value={dmQuery}
                   onChange={(e) => setDmQuery(e.target.value)}
                   placeholder="Filter repos, stacks, or findings..."
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#111319] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#6B6B76] focus:border-[#FF5516] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#111319] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#6B6B76] focus:border-accent focus:outline-none"
                 />
               </div>
             </div>
@@ -1721,7 +1882,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             href={item.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-medium text-white hover:text-[#FF5516]"
+                            className="inline-flex items-center gap-1 font-medium text-white hover:text-accent"
                           >
                             <span>{item.repo.replace('google-deepmind/', '')}</span>
                             <ExternalLink className="h-3 w-3 shrink-0 text-[#8E8E98]" />
@@ -1751,7 +1912,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                             item.auditStatus === 'aligned'
                               ? 'text-emerald-400'
                               : item.auditStatus === 'partial_port'
-                              ? 'text-[#FF5516]'
+                              ? 'text-emphasis'
                               : 'text-amber-400'
                           }
                         >
@@ -1768,10 +1929,39 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               </table>
             </div>
           </div>
+          )}
         </div>
       )}
 
-      {activeSubTab === 'proof_graph' && <FormalProofGraphAuditor />}
+      {activeSubTab === 'sweeps' && (
+        <SweepsCliPanel
+          tiles={tiles}
+          envelope={envelope}
+          weightsQ15={weightsQ15}
+          sealedWindows={sealedWindows}
+          onApplyEnvelope={(epsQ15, maxDeltaQ15, maxResyncTicks) => {
+            if (onApplySweepEnvelope) {
+              onApplySweepEnvelope(epsQ15, maxDeltaQ15, maxResyncTicks);
+            } else {
+              onUpdateEnvelope?.({ epsQ15, maxDeltaQ15, maxResyncTicks });
+            }
+          }}
+          onApplyPreset={(key) => onApplyPreset?.(key)}
+          onChangeTileCount={(count) => onChangeTileCount?.(count)}
+          onExecuteBatchTicks={async (spec) => {
+            await onExecuteBatchTicks?.(spec);
+          }}
+          onLoadTraceTiles={(loaded, label) => onLoadTraceTiles?.(loaded, label)}
+          onResetTrace={() => onResetTrace?.()}
+        />
+      )}
+
+      <StudioQirTelemetryModal
+        open={qirModalTitle !== null}
+        onClose={() => setQirModalTitle(null)}
+        panelTitle={qirModalTitle ?? 'Proof, Sweeps & Stress'}
+        onOpenCompiler={onOpenCompiler}
+      />
     </div>
   );
 };

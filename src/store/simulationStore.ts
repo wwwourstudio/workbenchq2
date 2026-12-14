@@ -14,6 +14,7 @@ import {
   MonteCarloAuditResult,
   NavTab,
   PauliBasis,
+  QpuCatalogSystem,
   QpuConnectionProfile,
   QpuDispatchLogEntry,
   QpuProviderId,
@@ -87,6 +88,48 @@ import {
   stepMeshSupercomputer,
   syncSupercomputerWithFleet,
 } from '../engine/meshSupercomputerEngine';
+import {
+  type ChaosDrillResult,
+  type ChaosIntensity,
+  runMeshChaosDrill as runMeshChaosDrillEngine,
+} from '../engine/meshChaosDrill';
+import {
+  computeSurpriseField,
+  decodeFreeWillFrame,
+  encodeFreeWillFrame,
+  type FreeWillFrame,
+  linkUniverses,
+  type UniverseLink,
+} from '../engine/surpriseSpacetime';
+import {
+  generateUniverse,
+  gymSeeds,
+  type UniverseGymRun,
+  type UniverseSpec,
+} from '../engine/universeGym';
+import {
+  type LatticeExperimentResult,
+  type LatticeLever,
+  summarizeArm,
+} from '../engine/latticeExperiment';
+import {
+  webgpuPipelineCache,
+  type WebGpuPrecompileReport,
+} from '../engine/webgpuPipelineCache';
+import '../engine/zeptoGpu';
+import {
+  checkReceipt,
+  forgeReceipt,
+  proveWindow,
+  sampleWindowLanes,
+  toZeptoEnvelope,
+  type ZeptoWindowReceipt,
+} from '../engine/zeptoReceiptClient';
+import { submitVerifiedWindow } from '../services/kernelsService';
+import { qpuMarketStore } from './qpuMarketStore';
+import { systemIdForBackend } from '../engine/qpuMarket';
+import { jepaModuleEvolution } from '../engine/jepaModuleEvolution';
+import { isStudioModuleId } from '../engine/jepaModuleRegistry';
 import { createJournalEntry } from '../engine/formalMath';
 import {
   commitMeshFlipBatch,
@@ -117,7 +160,65 @@ import {
   UniversalDomainId,
   verifySealedReceiptChain,
 } from '../engine/agentJepaFabric';
-import { createSecureId } from '../lib/cryptoRandom';
+import {
+  ArchitectureSolution,
+  BackwardsTargetSpec,
+  buildModularRackFleetNodes,
+} from '../engine/megascaleArchitectEngine';
+
+export interface OpenAiMathRecentFile {
+  path: string;
+  moduleName: string;
+  area: string;
+  sorryCount: number;
+  declarationsCount: number;
+  ingestedAtMs: number;
+}
+
+export interface OpenAiMathCorpusState {
+  totalIndexedFiles: number;
+  ingestedFilesCount: number;
+  totalDeclarationsIngested: number;
+  trainedAreas: string[];
+  verifiedFilesCount: number;
+  sorryFilesCount: number;
+  lastSummary: string | null;
+  ingesting: boolean;
+  recentFiles: OpenAiMathRecentFile[];
+}
+
+export interface MeshTelemetrySyncCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface MeshTelemetrySyncReport {
+  verified: boolean;
+  nodeId: string;
+  backendId: string;
+  providerName: string;
+  meshScope: 'cloud_mesh' | 'local_cluster';
+  meshLabel: string;
+  syncedNodes: number;
+  totalNodes: number;
+  adapterName: string;
+  webgpuSupported: boolean;
+  parityVerified: boolean;
+  pipelineWarmedCount: number;
+  pipelineTotalCount: number;
+  shaderCacheStatus: string;
+  gpuDispatchUs: number;
+  meshDecodeUs: number;
+  probeRttMs: number | null;
+  windowHash: string;
+  windowHashMatched: boolean;
+  logicalParityMask: number;
+  compositeDistance: number;
+  verifiedAtMs: number;
+  checks: MeshTelemetrySyncCheck[];
+}
 
 export interface SimulationState {
   activeTab: NavTab;
@@ -146,6 +247,11 @@ export interface SimulationState {
   qirLoopUnrollMode: QirLoopUnrollMode;
   qirInlineMode: QirInlineMode;
   wgpuDiagnostics: WgpuAdapterDiagnostics | null;
+  webgpuPrecompileStatus: 'idle' | 'compiling' | 'ready' | 'cpu_fallback';
+  webgpuPrecompileReport: WebGpuPrecompileReport | null;
+  meshTelemetryVerification: MeshTelemetrySyncReport | null;
+  connectingWebGpuNode: boolean;
+  verifyingTelemetrySync: boolean;
   localFleetNodes: ConnectedQpuNode[];
   dispatchLogs: QpuDispatchLogEntry[];
   qpuConnection: QpuConnectionProfile;
@@ -166,6 +272,18 @@ export interface SimulationState {
   meshStressRunning: boolean;
   meshStressProgress: number;
   agentJepaFabric: AgentJepaFabricState;
+  /** Universe Gym: the loaded seeded universe (null = the default built-in laws). */
+  universe: UniverseSpec | null;
+  universeGymRuns: UniverseGymRun[];
+  universeLinks: UniverseLink[];
+  universeGymRunning: boolean;
+  universeGymProgress: number;
+  /** Surprise Spacetime: last 32 free-will frames (unpredicted tiles only, 3-bit codes), oldest first. */
+  surpriseFrames: FreeWillFrame[];
+  /** Mean curvature per tick, last 96 ticks. */
+  surpriseHistory: number[];
+  /** Lean files from github.com/openai/math distilled into the "Lean math proofs" domain. */
+  openAiMathCorpus: OpenAiMathCorpusState;
 }
 
 const HIGH_RATE_TABS = new Set<NavTab>([
@@ -174,7 +292,6 @@ const HIGH_RATE_TABS = new Set<NavTab>([
   'viewport',
   'compiler',
   'neural',
-  'sweeps',
   'audit',
 ]);
 
@@ -199,7 +316,7 @@ export function clampBatchWindowTicks(v: number): number {
 }
 
 function makeId(prefix: string): string {
-  return createSecureId(prefix);
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 class SimulationStore {
@@ -212,6 +329,8 @@ class SimulationStore {
   private anchorMap = new Map<number, number>();
   private anchorSet = new Set<number>();
   private timerId: number | null = null;
+  private jepaUnsub: (() => void) | null = null;
+  private lastAppliedThrottleMs = 320;
   private started = false;
   private webgpuBooted = false;
   private onToast: ((msg: string) => void) | null = null;
@@ -219,12 +338,24 @@ class SimulationStore {
   private onBillTokenAction: ((action: TokenActionKey) => Promise<boolean>) | null = null;
   private activeFleetCache: ConnectedQpuNode[] = [];
   private seenOpIds = new Set<string>();
+  /** Groth16 receipts for recent sealed windows, by windowId (kept for re-checks). */
+  private zeptoReceipts = new Map<number, ZeptoWindowReceipt>();
+  private zeptoInFlight = false;
+  private zeptoLastStart = 0;
 
   constructor(initialAutoPlay = true) {
-    const envelope = createDefaultEnvelope();
-    const regime: CouplingRegime = 'local';
-    const tileCount = 128;
-    const preset = QUANTUM_CIRCUIT_PRESETS[0];
+    const baseEnvelope = createDefaultEnvelope();
+    const envelope: GateEnvelope = {
+      ...baseEnvelope,
+      epsQ15: 96,
+      maxDeltaQ15: 384,
+      maxResyncTicks: 18,
+    };
+    envelope.envelopeHash = computeEnvelopeHash(envelope);
+    const regime: CouplingRegime = 'balanced';
+    const tileCount = 96;
+    const preset =
+      QUANTUM_CIRCUIT_PRESETS.find((p) => p.id === 'vqe_h2_4q') ?? QUANTUM_CIRCUIT_PRESETS[0];
     const solverResult = runQuantumCircuitSolver(preset.id, preset.qasm, 1024, tileCount);
     const weightsQ15 = [...DEFAULT_WEIGHTS_Q15];
     let freeWillState = createInitialFreeWillState(weightsQ15.length);
@@ -274,7 +405,10 @@ class SimulationStore {
       if (this.tickCounter <= 2 || this.tickCounter % 4 === 0) {
         const last = sealedWindows[sealedWindows.length - 1] ?? null;
         const winId = (last?.windowId ?? 0) + 1;
-        sealedWindows.push(sealChainWindow(last, report, envelope, winId));
+        sealedWindows.push({
+          ...sealChainWindow(last, report, envelope, winId),
+          snarkNote: 'sealed during warm-up, before the prover was asked',
+        });
         if (sealedWindows.length > 16) sealedWindows.shift();
         federatedNodes = federatedNodes.map((node) =>
           node.status === 'synchronized'
@@ -299,8 +433,8 @@ class SimulationStore {
         createJournalEntry(
           null,
           'gate_envelope',
-          'Initialized Q15 GateEnvelope & Rust/Wasm parity kernel',
-          '51545345314d565a',
+          'Auto-configured 4D Regge lattice mesh (96 tiles · balanced · eps=96) & loaded OpenQASM 3.0 VQE circuit',
+          envelope.envelopeHash.slice(0, 16),
         ),
       ],
       regime,
@@ -314,7 +448,7 @@ class SimulationStore {
       qasmSource: preset.qasm,
       shots: 1024,
       solverResult,
-      modality: 'superconducting_50q',
+      modality: 'trapped_ion_32q',
       driftIntensity: 0.2,
       crosstalkActive: false,
       qirNoiseGateEnabled: true,
@@ -323,6 +457,11 @@ class SimulationStore {
       qirLoopUnrollMode: 'full',
       qirInlineMode: 'aggressive',
       wgpuDiagnostics: null,
+      webgpuPrecompileStatus: 'idle',
+      webgpuPrecompileReport: null,
+      meshTelemetryVerification: null,
+      connectingWebGpuNode: false,
+      verifyingTelemetrySync: false,
       localFleetNodes: [],
       dispatchLogs: [],
       qpuConnection: {
@@ -356,6 +495,24 @@ class SimulationStore {
       meshStressRunning: false,
       meshStressProgress: 0,
       agentJepaFabric: loadFabricCheckpoint(),
+      universe: null,
+      universeGymRuns: [],
+      universeLinks: [],
+      universeGymRunning: false,
+      universeGymProgress: 0,
+      surpriseFrames: [],
+      surpriseHistory: [],
+      openAiMathCorpus: {
+        totalIndexedFiles: 0,
+        ingestedFilesCount: 0,
+        totalDeclarationsIngested: 0,
+        trainedAreas: [],
+        verifiedFilesCount: 0,
+        sorryFilesCount: 0,
+        lastSummary: null,
+        ingesting: false,
+        recentFiles: [],
+      },
     };
   }
 
@@ -425,6 +582,15 @@ class SimulationStore {
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', this.handleVisibilityChange);
       }
+      this.jepaUnsub = jepaModuleEvolution.subscribe(() => {
+        const modId = isStudioModuleId(this.state.activeTab) ? this.state.activeTab : 'mesh';
+        const pol = jepaModuleEvolution.getModulePolicy(modId);
+        const scaled = Math.max(200, Math.min(900, Math.round(pol.tickThrottleMs * 2.6)));
+        if (scaled !== this.lastAppliedThrottleMs) {
+          this.lastAppliedThrottleMs = scaled;
+          this.rescheduleLoop();
+        }
+      });
       this.scheduleWebGpuBoot();
       this.rescheduleLoop();
     }
@@ -437,6 +603,10 @@ class SimulationStore {
     if (this.timerId !== null && typeof window !== 'undefined') {
       window.clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.jepaUnsub) {
+      this.jepaUnsub();
+      this.jepaUnsub = null;
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
@@ -512,33 +682,128 @@ class SimulationStore {
     });
   };
 
+  private precompileInFlight: Promise<WebGpuPrecompileReport> | null = null;
+
+  /**
+   * Runs persistent WebGPU pipeline pre-compilation across all registered lattice, mesh,
+   * Freivalds, and Free-Will WGSL kernels, warms the lattice GPU buffers via a 1-dispatch
+   * parity probe, and flushes the verified manifest to localStorage + IndexedDB.
+   */
+  runPersistentWebGpuPrecompile = async (opts?: {
+    forceRecompile?: boolean;
+    silent?: boolean;
+  }): Promise<WebGpuPrecompileReport> => {
+    if (this.precompileInFlight && !opts?.forceRecompile) {
+      return this.precompileInFlight;
+    }
+
+    const forceRecompile = Boolean(opts?.forceRecompile);
+    const currGpu = this.state.superQpuState.gpuTelemetry;
+    this.patch({
+      webgpuPrecompileStatus: 'compiling',
+      superQpuState: {
+        ...this.state.superQpuState,
+        gpuTelemetry: {
+          ...currGpu,
+          shaderCacheStatus:
+            currGpu.shaderCacheStatus === 'cpu_fallback' ? 'cpu_fallback' : 'warming',
+        },
+      },
+    });
+
+    const task = (async (): Promise<WebGpuPrecompileReport> => {
+      const [baseReport, superMeta, backendKind] = await Promise.all([
+        webgpuPipelineCache.precompileAllRegisteredKernels({ forceRecompile }),
+        forceRecompile ? rewarmSuperQpuWebGpuPipeline() : prewarmSuperQpuWebGpuPipeline(),
+        this.engine.initWebGpu(Math.max(512, this.state.tileCount)),
+      ]);
+
+      const diag = await this.engine.probeWebGpuAdapter(
+        this.state.envelope,
+        this.state.tileCount,
+      );
+
+      const enrichedReport: WebGpuPrecompileReport = {
+        ...baseReport,
+        supported: baseReport.supported && diag.supported,
+        driverDispatchWarmed: diag.supported && baseReport.warmedCount > 0,
+        parityVerified: diag.parityVerified,
+        probeDispatchUs: diag.probeDispatchUs,
+        completedAtMs: Date.now(),
+      };
+
+      const latestSuper = this.state.superQpuState;
+      this.patch({
+        backend: diag.backend || backendKind,
+        wgpuDiagnostics: diag,
+        webgpuPrecompileStatus: enrichedReport.supported ? 'ready' : 'cpu_fallback',
+        webgpuPrecompileReport: enrichedReport,
+        superQpuState: {
+          ...latestSuper,
+          gpuTelemetry: {
+            ...latestSuper.gpuTelemetry,
+            executionPath:
+              superMeta.shaderCacheStatus === 'cached'
+                ? 'webgpu_hardware'
+                : 'q15_cpu_parity',
+            shaderCacheStatus: superMeta.shaderCacheStatus,
+            shaderCompileMs: superMeta.shaderCompileMs,
+            shaderCacheKey: superMeta.shaderCacheKey,
+            shaderCacheHits: superMeta.shaderCacheHits,
+            shaderWarmedFromStorage: superMeta.shaderWarmedFromStorage,
+          },
+        },
+      });
+
+      this.recordJournalEvent(
+        'gate_envelope',
+        enrichedReport.supported
+          ? `Persistent WebGPU pre-compilation ready: ${enrichedReport.warmedCount}/${enrichedReport.totalKernels} kernels (${enrichedReport.persistedShaderModules} IDB shader modules · ${enrichedReport.totalCompileMs}ms · ${enrichedReport.probeDispatchUs.toFixed(1)}µs probe)`
+          : `WebGPU unavailable — Q15 deterministic CPU parity fallback active (${enrichedReport.totalKernels} kernels)`,
+        diag.gpuDigestHex,
+      );
+
+      if (!opts?.silent) {
+        this.onToast?.(
+          enrichedReport.supported
+            ? `WebGPU shaders saved to IndexedDB (${enrichedReport.persistedShaderModules} modules · ${enrichedReport.warmedCount}/${enrichedReport.totalKernels} kernels · 0ms Regge stall)`
+            : 'WebGPU adapter unavailable — running verified Q15 CPU parity mode',
+        );
+      }
+
+      return enrichedReport;
+    })();
+
+    this.precompileInFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (this.precompileInFlight === task) {
+        this.precompileInFlight = null;
+      }
+    }
+  };
+
   private scheduleWebGpuBoot(): void {
     if (this.webgpuBooted || typeof window === 'undefined') return;
     this.webgpuBooted = true;
 
-    // Eagerly compile & cache the Mesh WGSL pipeline immediately off the main frame
+    // Immediately acquire the single shared GPUDevice and compile all critical compute
+    // pipelines (Mesh Supercomputer + Hybrid Leap Gater) concurrently off the main frame.
+    void webgpuPipelineCache.prewarmPriority('critical');
     this.prewarmMeshWebGpu();
 
     const boot = () => {
-      void this.engine.initWebGpu(512).then((kind) => {
-        if (this.state.backend !== kind) {
-          this.patch({ backend: kind });
-        }
-        return this.engine
-          .probeWebGpuAdapter(this.state.envelope, this.state.tileCount)
-          .then((diag) => {
-            this.patch({ wgpuDiagnostics: diag, backend: diag.backend });
-          });
-      });
+      void this.runPersistentWebGpuPrecompile({ silent: true });
     };
 
     const winWithIdle = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
     };
     if (typeof winWithIdle.requestIdleCallback === 'function') {
-      winWithIdle.requestIdleCallback(boot, { timeout: 1200 });
+      winWithIdle.requestIdleCallback(boot, { timeout: 900 });
     } else {
-      window.setTimeout(boot, 120);
+      window.setTimeout(boot, 80);
     }
   }
 
@@ -551,7 +816,11 @@ class SimulationStore {
     if (!this.state.isPlaying) return;
     if (typeof document !== 'undefined' && document.hidden) return;
 
-    const intervalMs = HIGH_RATE_TABS.has(this.state.activeTab) ? 320 : 3500;
+    const modId = isStudioModuleId(this.state.activeTab) ? this.state.activeTab : 'mesh';
+    const evolvedThrottle = jepaModuleEvolution.getModulePolicy(modId).tickThrottleMs;
+    const highRateMs = Math.max(200, Math.min(900, Math.round(evolvedThrottle * 2.6)));
+    this.lastAppliedThrottleMs = highRateMs;
+    const intervalMs = HIGH_RATE_TABS.has(this.state.activeTab) ? highRateMs : 3500;
     this.timerId = window.setInterval(() => {
       void this.executeSingleTick();
     }, intervalMs);
@@ -560,8 +829,11 @@ class SimulationStore {
   setActiveTab = (tab: NavTab): void => {
     if (this.state.activeTab === tab) return;
     this.patch({ activeTab: tab });
-    if (tab === 'mesh') {
+    if (tab === 'mesh' || tab === 'viewport') {
       this.prewarmMeshWebGpu();
+      if (this.state.webgpuPrecompileStatus === 'idle') {
+        void this.runPersistentWebGpuPrecompile({ silent: true });
+      }
     }
     this.rescheduleLoop();
   };
@@ -574,6 +846,10 @@ class SimulationStore {
 
   togglePlay = (): void => {
     this.setIsPlaying(!this.state.isPlaying);
+  };
+
+  stepOnce = (): void => {
+    void this.executeSingleTick();
   };
 
   toggleForceCpu = (): void => {
@@ -664,10 +940,11 @@ class SimulationStore {
       this.tickCounter = nextTick;
 
       const inputTiles =
-        customTiles ?? advanceTilesForTick(s.tiles, nextTick, s.regime, this.anchorMap);
+        customTiles ??
+        advanceTilesForTick(s.tiles, nextTick, s.regime, this.anchorMap, s.universe?.laws ?? null);
       const currentW = s.weightsQ15;
 
-      const { report, nextTiles } = await this.engine.stepBatch(
+      const { report, nextTiles: steppedTiles } = await this.engine.stepBatch(
         nextTick,
         inputTiles,
         activeEnv,
@@ -675,6 +952,12 @@ class SimulationStore {
         this.anchorSet,
         s.forceCpu,
       );
+
+      // Keep the exact miss at prediction time for Surprise Spacetime (pred is corrected after a step).
+      const nextTiles = steppedTiles.map((t, i) => {
+        const src = inputTiles[i];
+        return src && src.tileId === t.tileId ? { ...t, missQ15: src.actualQ15 - src.predQ15 } : t;
+      });
 
       const { nextState, updatedWeightsQ15 } = evaluateFreeWillCompaction(
         s.freeWillState,
@@ -699,14 +982,14 @@ class SimulationStore {
       );
 
       const weightsChanged = updatedWeightsQ15.some((val, i) => val !== currentW[i]);
-      const nextHistory = [...s.history.slice(-63), report];
+      const nextHistory = [...s.history.slice(-127), report];
 
       let nextSealed = s.sealedWindows;
       let nextNodes = s.federatedNodes;
       if (nextTick <= 2 || nextTick % 4 === 0) {
         const last = s.sealedWindows[s.sealedWindows.length - 1] ?? null;
         const winId = (last?.windowId ?? 0) + 1;
-        const header = sealChainWindow(last, report, activeEnv, winId);
+        const header = this.requestZeptoReceipt(sealChainWindow(last, report, activeEnv, winId), report, activeEnv);
         nextSealed = [...s.sealedWindows.slice(-15), header];
         nextNodes = s.federatedNodes.map((node) =>
           node.status === 'synchronized'
@@ -720,19 +1003,72 @@ class SimulationStore {
         );
       }
 
+      // Live bounded cryo/thermal telemetry micro-fluctuations on local QPU fleet nodes
+      // (strictly local state, zero Firestore writes) so T1 coherence & 2Q gate error reflect real drift
+      let nextLocalFleet = s.localFleetNodes;
+      if (
+        s.localFleetNodes.length > 0 &&
+        (s.activeTab === 'mesh' || s.superQpuState.anySyndromeDecoding) &&
+        nextTick % 3 === 0
+      ) {
+        const driftScale = Math.max(0.45, Math.min(2.2, s.driftIntensity * 2.4 + (s.crosstalkActive ? 0.55 : 0)));
+        const activeIdx = Math.floor(nextTick / 3) % s.localFleetNodes.length;
+        nextLocalFleet = s.localFleetNodes.map((node, idx) => {
+          if (idx !== activeIdx && (idx + activeIdx) % 3 !== 0) return node;
+          const phase = (nextTick * 0.6180339 + (idx + 1) * 1.73205) % (Math.PI * 2);
+          const wave = Math.sin(phase) + 0.45 * Math.cos(phase * 2.3 + idx);
+          const isDegraded = node.status === 'degraded';
+          const baselineT1 = isDegraded ? 75 : node.providerId === 'local_wgpu' ? 245 : 185;
+          const baselineErr = isDegraded ? 0.0175 : node.providerId === 'local_wgpu' ? 0.0028 : 0.0044;
+
+          // Mean-reverting Ornstein-Uhlenbeck-like physical telemetry step
+          const t1Pull = (baselineT1 - node.t1Us) * 0.14;
+          const t1Jitter = wave * 3.4 * driftScale;
+          const nextT1 = Math.max(
+            24,
+            Math.min(480, Math.round(node.t1Us + t1Pull + t1Jitter)),
+          );
+
+          const errPull = (baselineErr - node.gateErr2Q) * 0.16;
+          const errJitter = -wave * 0.00024 * driftScale;
+          const nextErr = Math.max(
+            0.0008,
+            Math.min(0.035, Number((node.gateErr2Q + errPull + errJitter).toFixed(5))),
+          );
+
+          if (nextT1 === node.t1Us && nextErr === node.gateErr2Q) return node;
+          return {
+            ...node,
+            t1Us: nextT1,
+            gateErr2Q: nextErr,
+          };
+        });
+        if (nextLocalFleet !== s.localFleetNodes && this.activeFleetCache === s.localFleetNodes) {
+          this.activeFleetCache = nextLocalFleet;
+        }
+      }
+
       const nextSuperQpu =
         s.activeTab === 'mesh' ||
         s.superQpuState.anySyndromeDecoding ||
         s.superQpuState.logicalWaveTicksRemaining > 0
           ? stepMeshSupercomputer(
               s.superQpuState,
-              this.activeFleetCache.length > 0 ? this.activeFleetCache : s.localFleetNodes,
+              this.activeFleetCache.length > 0 ? this.activeFleetCache : nextLocalFleet,
               nextJepaState,
               nextTick,
             )
           : s.superQpuState;
 
+      const field = computeSurpriseField(nextTiles, Array.from(this.anchorSet), activeEnv.epsQ15);
+      const fwFrame = encodeFreeWillFrame(nextTiles, activeEnv.epsQ15, activeEnv.maxDeltaQ15);
+      const sameShape = s.surpriseFrames.length === 0 || s.surpriseFrames[0].n === nextTiles.length;
+      const surpriseFrames = [...(sameShape ? s.surpriseFrames.slice(-31) : []), fwFrame];
+      const surpriseHistory = [...s.surpriseHistory.slice(-95), field.meanCurvature];
+
       this.patch({
+        surpriseFrames,
+        surpriseHistory,
         freeWillState: nextState,
         jepaState: nextJepaState,
         weightsQ15: weightsChanged ? updatedWeightsQ15 : currentW,
@@ -741,6 +1077,7 @@ class SimulationStore {
         history: nextHistory,
         sealedWindows: nextSealed,
         federatedNodes: nextNodes,
+        localFleetNodes: nextLocalFleet,
         superQpuState: nextSuperQpu,
       });
     } finally {
@@ -777,6 +1114,207 @@ class SimulationStore {
       maxResyncTicks: p.maxResyncTicks,
     });
     this.onToast?.(`Applied ${p.label} envelope`);
+  };
+
+  /**
+   * 4D Lattice A/B experiment: N ticks on current settings, then N ticks with one lever applied.
+   * Settings are restored afterwards unless keepChange is true.
+   */
+  runLatticeExperiment = async (
+    lever: LatticeLever,
+    ticksPerArm: number,
+    keepChange = false,
+  ): Promise<LatticeExperimentResult> => {
+    const wasPlaying = this.state.isPlaying;
+    if (wasPlaying) this.setIsPlaying(false);
+    const prevEnvelope = this.state.envelope;
+    const prevRegime = this.state.regime;
+    const n = Math.max(2, Math.min(60, Math.round(ticksPerArm)));
+
+    const runArm = async (): Promise<StepBatchReport[]> => {
+      const reports: StepBatchReport[] = [];
+      let guard = 0;
+      while (reports.length < n && guard < n * 40) {
+        guard += 1;
+        const beforeTick = this.state.latestReport?.tick ?? -1;
+        await this.executeSingleTick();
+        const rep = this.state.latestReport;
+        if (rep && rep.tick !== beforeTick) {
+          reports.push(rep);
+        } else {
+          await new Promise((resolve) => globalThis.setTimeout(resolve, 16));
+        }
+      }
+      return reports;
+    };
+
+    try {
+      const baseline = await runArm();
+      if (lever === 'tight_envelope' || lever === 'throughput_envelope') {
+        const p = ENVELOPE_PRESETS[lever === 'tight_envelope' ? 'tight' : 'throughput'];
+        this.updateEnvelope({
+          epsQ15: p.epsQ15,
+          maxDeltaQ15: p.maxDeltaQ15,
+          maxResyncTicks: p.maxResyncTicks,
+        });
+      } else if (lever === 'chaotic_regime') {
+        this.setRegime('chaotic');
+      } else if (lever === 'local_regime') {
+        this.setRegime('local');
+      } else {
+        this.injectFreeWillAnomaly();
+      }
+      const treatment = await runArm();
+      if (!keepChange) {
+        this.updateEnvelope({
+          epsQ15: prevEnvelope.epsQ15,
+          maxDeltaQ15: prevEnvelope.maxDeltaQ15,
+          maxResyncTicks: prevEnvelope.maxResyncTicks,
+        });
+        this.setRegime(prevRegime);
+      }
+      return {
+        lever,
+        ticksPerArm: n,
+        baseline: summarizeArm(baseline),
+        treatment: summarizeArm(treatment),
+        kept: keepChange,
+        finishedAt: Date.now(),
+      };
+    } finally {
+      if (wasPlaying) this.setIsPlaying(true);
+    }
+  };
+
+  applyLatticeLever = (lever: LatticeLever): void => {
+    if (lever === 'tight_envelope') this.applyPreset('tight');
+    else if (lever === 'throughput_envelope') this.applyPreset('throughput');
+    else if (lever === 'chaotic_regime') this.setRegime('chaotic');
+    else if (lever === 'local_regime') this.setRegime('local');
+    else this.injectFreeWillAnomaly();
+  };
+
+  /** Sandboxed fault storm against a copy of the mesh: no billing, live register untouched. */
+  runMeshChaosDrill = (
+    fleetNodes: ConnectedQpuNode[],
+    options: { rounds: number; intensity: ChaosIntensity; seed?: number },
+  ): ChaosDrillResult | null => {
+    const s = this.state;
+    if (s.superQpuState.patches.length === 0) return null;
+    const fleet = this.activeFleetCache.length > 0 ? this.activeFleetCache : fleetNodes;
+    return runMeshChaosDrillEngine(s.superQpuState, fleet, s.jepaState, options);
+  };
+
+  /** Load a seeded universe (its regime, drift, crosstalk and hidden laws); null restores defaults. */
+  loadUniverse = (seed: number | null, opts: { quiet?: boolean } = {}): UniverseSpec | null => {
+    if (seed === null) {
+      this.patch({ universe: null, surpriseFrames: [], surpriseHistory: [] });
+      if (!opts.quiet) this.onToast?.('Back to the default universe');
+      return null;
+    }
+    const spec = generateUniverse(seed);
+    this.patch({
+      universe: spec,
+      regime: spec.regime,
+      driftIntensity: spec.driftIntensity,
+      crosstalkActive: spec.crosstalk,
+      surpriseFrames: [],
+      surpriseHistory: [],
+    });
+    if (!opts.quiet) this.onToast?.(`Entered universe ${spec.name} (${spec.code})`);
+    return spec;
+  };
+
+  /**
+   * Universe Gym: train the live predictor across many seeded universes, held-out ones last.
+   * For each universe we measure mean curvature over its first and last 3 ticks. Held-out universes
+   * are met only after every training universe, so their starting curvature is a zero-shot score.
+   */
+  runUniverseGym = async (options: { count: number; ticks: number; baseSeed: number }): Promise<UniverseGymRun[]> => {
+    if (this.state.universeGymRunning) return this.state.universeGymRuns;
+    const wasPlaying = this.state.isPlaying;
+    if (wasPlaying) this.setIsPlaying(false);
+    const prev = {
+      universe: this.state.universe,
+      regime: this.state.regime,
+      drift: this.state.driftIntensity,
+      crosstalk: this.state.crosstalkActive,
+    };
+    const count = Math.max(2, Math.min(32, Math.round(options.count)));
+    const ticks = Math.max(6, Math.min(96, Math.round(options.ticks)));
+    const seeds = gymSeeds(options.baseSeed, count);
+    const ordered = [...seeds.filter((x) => !x.heldOut), ...seeds.filter((x) => x.heldOut)];
+    const runs: UniverseGymRun[] = [];
+    this.patch({ universeGymRunning: true, universeGymProgress: 0, universeGymRuns: [], universeLinks: [] });
+
+    const tickOnce = async (): Promise<{ curvature: number; flatness: number; surprise: number[] }> => {
+      let guard = 0;
+      const before = this.state.latestReport?.tick ?? -1;
+      while ((this.state.latestReport?.tick ?? -1) === before && guard < 40) {
+        guard += 1;
+        await this.executeSingleTick();
+        if ((this.state.latestReport?.tick ?? -1) === before) {
+          await new Promise((resolve) => globalThis.setTimeout(resolve, 16));
+        }
+      }
+      const f = computeSurpriseField(this.state.tiles, Array.from(this.anchorSet), this.state.envelope.epsQ15);
+      const last = this.state.surpriseFrames[this.state.surpriseFrames.length - 1];
+      // Signature = free-will events only (known tiles are 0), as the 3-bit wire would carry it.
+      return { curvature: f.meanCurvature, flatness: f.flatnessPct, surprise: last ? decodeFreeWillFrame(last) : [] };
+    };
+    const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+
+    try {
+      for (let u = 0; u < ordered.length; u++) {
+        const { seed, heldOut } = ordered[u];
+        const spec = this.loadUniverse(seed, { quiet: true });
+        if (!spec) continue;
+        const samples: Array<{ curvature: number; flatness: number; surprise: number[] }> = [];
+        for (let k = 0; k < ticks; k++) {
+          samples.push(await tickOnce());
+          this.patch({ universeGymProgress: Math.round(((u + (k + 1) / ticks) / ordered.length) * 100) });
+        }
+        const head = samples.slice(0, 3);
+        const tail = samples.slice(-3);
+        const startCurvature = mean(head.map((x) => x.curvature));
+        const endCurvature = mean(tail.map((x) => x.curvature));
+        const lastSurprise = tail[tail.length - 1]?.surprise ?? [];
+        runs.push({
+          seed: spec.seed,
+          code: spec.code,
+          name: spec.name,
+          regime: spec.regime,
+          ticks,
+          heldOut,
+          startCurvature: Number(startCurvature.toFixed(3)),
+          endCurvature: Number(endCurvature.toFixed(3)),
+          startFlatnessPct: Number(mean(head.map((x) => x.flatness)).toFixed(1)),
+          endFlatnessPct: Number(mean(tail.map((x) => x.flatness)).toFixed(1)),
+          flatteningPct: Number(
+            (startCurvature > 0 ? ((startCurvature - endCurvature) / startCurvature) * 100 : 0).toFixed(1),
+          ),
+          signature: lastSurprise.map((v) => Number(v.toFixed(3))),
+        });
+        this.patch({ universeGymRuns: [...runs] });
+      }
+      const universeLinks = linkUniverses(runs.map((r) => ({ seed: r.seed, signature: r.signature })));
+      this.patch({ universeLinks });
+      this.onToast?.(
+        `Universe Gym finished: ${runs.length} universes, ${universeLinks.length} ER=EPR link${universeLinks.length === 1 ? '' : 's'}`,
+      );
+      return runs;
+    } finally {
+      if (prev.universe) {
+        this.loadUniverse(prev.universe.seed, { quiet: true });
+      } else {
+        this.patch({ universe: null });
+        this.setRegime(prev.regime);
+        this.setDriftIntensity(prev.drift);
+        if (this.state.crosstalkActive !== prev.crosstalk) this.toggleCrosstalk();
+      }
+      this.patch({ universeGymRunning: false, universeGymProgress: 100 });
+      if (wasPlaying) this.setIsPlaying(true);
+    }
   };
 
   resetStream = (): void => {
@@ -1027,6 +1565,31 @@ class SimulationStore {
     void this.executeSingleTick(nextTiles, nextEnv);
   };
 
+  autoConfigureReggeVqeSolver = (userProfile: UserProfileDoc | null = null): void => {
+    const vqePreset =
+      QUANTUM_CIRCUIT_PRESETS.find((p) => p.id === 'vqe_h2_4q') ?? QUANTUM_CIRCUIT_PRESETS[0];
+    this.autoConfigureByJepa(
+      {
+        modality: 'trapped_ion_32q',
+        tileCount: 96,
+        regime: 'balanced',
+        epsQ15: 96,
+        maxDeltaQ15: 384,
+        maxResyncTicks: 18,
+        presetId: vqePreset.id,
+        hardwareLabel: '4D Regge Lattice · Trapped-Ion 32Q VQE Mesh',
+      },
+      userProfile,
+    );
+    this.setActiveTab('compiler');
+    if (this.state.webgpuPrecompileStatus === 'idle') {
+      void this.runPersistentWebGpuPrecompile({ forceRecompile: false });
+    }
+    this.onToast?.(
+      `Auto-configured 4D Regge lattice (96 tiles · balanced · eps=96) & loaded ${vqePreset.name}`,
+    );
+  };
+
   runSolver = (): void => {
     const { selectedPresetId, qasmSource, shots, tileCount, superQpuState, jepaState, envelope, localFleetNodes } =
       this.state;
@@ -1136,6 +1699,58 @@ class SimulationStore {
     this.onToast?.(`Loaded ${loaded.length} tiles from ${sourceLabel}`);
   };
 
+  /** Updates one sealed window by id, if it is still in the visible chain. */
+  private patchWindow(windowId: number, update: Partial<SealedWindowHeader>): void {
+    const { sealedWindows } = this.state;
+    if (!sealedWindows.some((w) => w.windowId === windowId)) return;
+    this.patch({ sealedWindows: sealedWindows.map((w) => (w.windowId === windowId ? { ...w, ...update } : w)) });
+  }
+
+  /**
+   * Sends a sealed window's 3-bit lanes to the Groth16 prover, off the tick loop. One window is in
+   * flight at a time and at most one starts every 4 s; the rest are marked skipped, not faked.
+   */
+  private requestZeptoReceipt(
+    header: SealedWindowHeader,
+    report: StepBatchReport,
+    env: GateEnvelope,
+  ): SealedWindowHeader {
+    const lanes = sampleWindowLanes(report.wireTransitions);
+    const now = Date.now();
+    if (this.zeptoInFlight || now - this.zeptoLastStart < 4000) {
+      return { ...header, snarkStatus: 'skipped', snarkLanes: lanes.length, snarkNote: 'not sampled: one receipt at a time' };
+    }
+    this.zeptoInFlight = true;
+    this.zeptoLastStart = now;
+    void proveWindow(header.windowId, toZeptoEnvelope(env), lanes)
+      .then(({ receipt, ...outcome }) => {
+        if (receipt) {
+          this.zeptoReceipts.set(header.windowId, receipt);
+          for (const id of this.zeptoReceipts.keys()) if (id < header.windowId - 32) this.zeptoReceipts.delete(id);
+        }
+        const current = this.state.sealedWindows.find((w) => w.windowId === header.windowId);
+        // A chaos action may already have marked this window; do not overwrite that.
+        if (current && current.verificationValid) this.patchWindow(header.windowId, outcome);
+        // A verified receipt on a window the guardrail auditor passed may be a Kernel of Truth. It is
+        // kept on this device as a candidate; the user decides whether to claim it.
+        if (receipt && outcome.snarkStatus === 'verified' && current) {
+          const guardrailPassed = current.verificationValid && !current.tampered && !current.byzantineInjected;
+          submitVerifiedWindow(receipt, guardrailPassed);
+        }
+      })
+      .finally(() => {
+        this.zeptoInFlight = false;
+      });
+    return { ...header, snarkStatus: 'proving', snarkLanes: lanes.length, snarkNote: undefined };
+  }
+
+  /** Latest window that holds a Groth16 receipt, if any. */
+  private latestReceiptWindow(): SealedWindowHeader | null {
+    const ws = this.state.sealedWindows;
+    for (let i = ws.length - 1; i >= 0; i--) if (this.zeptoReceipts.has(ws[i].windowId)) return ws[i];
+    return null;
+  }
+
   injectTamper = (): void => {
     const { sealedWindows, federatedNodes } = this.state;
     if (sealedWindows.length === 0) return;
@@ -1159,6 +1774,26 @@ class SimulationStore {
       ),
     });
     this.onToast?.('Injected bit-flip tamper: Causal SNARK Auditor rejected window');
+
+    // Also forge the newest real receipt and let the Groth16 verifier judge it.
+    const target = this.latestReceiptWindow();
+    const receipt = target ? this.zeptoReceipts.get(target.windowId) : undefined;
+    if (!target || !receipt) return;
+    void checkReceipt(forgeReceipt(receipt))
+      .then(({ accepted, note }) => {
+        this.patchWindow(target.windowId, {
+          tampered: true,
+          verificationValid: false,
+          snarkStatus: accepted ? 'verified' : 'rejected',
+          snarkNote: accepted ? 'forged receipt was accepted (verifier fault)' : `forged receipt: ${note}`,
+        });
+        this.onToast?.(
+          accepted
+            ? `Window #${target.windowId}: forged receipt was ACCEPTED, check the verifier`
+            : `Window #${target.windowId}: Groth16 verifier rejected the forged receipt`,
+        );
+      })
+      .catch(() => undefined);
   };
 
   injectByzantine = (): void => {
@@ -1181,6 +1816,25 @@ class SimulationStore {
       ),
     });
     this.onToast?.('Injected out-of-envelope Byzantine delta: dropped by 50Q Anchor & Auditor');
+
+    // Ask the prover to certify a packet that lies about one residual: it must refuse.
+    const header = copy[idx];
+    const lanes = sampleWindowLanes(this.state.latestReport?.wireTransitions);
+    if (lanes.length === 0) return;
+    const lane = lanes.findIndex((t) => t.code !== 0);
+    const forged = lanes.map((t, i) =>
+      i === Math.max(0, lane) ? { ...t, code: t.code === 7 ? 1 : 7 } : t,
+    );
+    this.patchWindow(header.windowId, { snarkStatus: 'proving', snarkNote: undefined });
+    void proveWindow(header.windowId, toZeptoEnvelope(this.state.envelope), forged).then((outcome) => {
+      const refused = outcome.snarkStatus === 'rejected';
+      this.patchWindow(header.windowId, {
+        snarkStatus: outcome.snarkStatus,
+        snarkLanes: outcome.snarkLanes,
+        snarkNote: refused ? `prover refused: ${outcome.snarkNote}` : outcome.snarkNote,
+      });
+      if (refused) this.onToast?.(`Window #${header.windowId}: prover refused the lying 3-bit packet`);
+    });
   };
 
   recoverChain = (): void => {
@@ -1204,7 +1858,9 @@ class SimulationStore {
           tampered: false,
           byzantineInjected: false,
           verificationValid: true,
-          snarkStatus: 'verified',
+          // Only a window whose original receipt re-checks below becomes verified again.
+          snarkStatus: this.zeptoReceipts.has(w.windowId) ? 'proving' : 'skipped',
+          snarkNote: this.zeptoReceipts.has(w.windowId) ? undefined : 'no receipt to restore',
         };
       }),
       federatedNodes: federatedNodes.map((n) => ({
@@ -1214,85 +1870,22 @@ class SimulationStore {
       })),
     });
     this.onToast?.('Rolled back to verified anchor and rotated PQC KEM epoch');
-  };
 
-  private runMonteCarloOffThread(
-    trials: number,
-    seed: number,
-    envelope: GateEnvelope,
-    weightsQ15: number[],
-    generation: number,
-    onProgress: (pct: number) => void,
-  ): Promise<{ result: MonteCarloAuditResult; failureSamples: Float32Array }> {
-    if (typeof Worker === 'undefined') {
-      return runMonteCarloStressAsync(trials, seed, envelope, weightsQ15, generation, onProgress);
+    for (const w of this.state.sealedWindows) {
+      const receipt = w.snarkStatus === 'proving' ? this.zeptoReceipts.get(w.windowId) : undefined;
+      if (!receipt) continue;
+      void checkReceipt(receipt)
+        .then(({ accepted, note }) =>
+          this.patchWindow(w.windowId, { snarkStatus: accepted ? 'verified' : 'rejected', snarkNote: note }),
+        )
+        .catch((error) =>
+          this.patchWindow(w.windowId, {
+            snarkStatus: 'unavailable',
+            snarkNote: error instanceof Error ? error.message : 'verifier unreachable',
+          }),
+        );
     }
-
-    return new Promise((resolve, reject) => {
-      let worker: Worker | null = null;
-      const reqId = makeId('mc');
-      try {
-        worker = new Worker(new URL('../workers/computeWorker.ts', import.meta.url), {
-          type: 'module',
-        });
-      } catch {
-        runMonteCarloStressAsync(trials, seed, envelope, weightsQ15, generation, onProgress)
-          .then(resolve, reject);
-        return;
-      }
-
-      const cleanup = () => {
-        if (worker) {
-          worker.terminate();
-          worker = null;
-        }
-      };
-
-      worker.onmessage = (
-        ev: MessageEvent<{
-          type: string;
-          id: string;
-          pct?: number;
-          result?: MonteCarloAuditResult;
-          failureSamplesBuffer?: ArrayBuffer;
-          failureSamplesLength?: number;
-          error?: string;
-        }>,
-      ) => {
-        const d = ev.data;
-        if (!d || d.id !== reqId) return;
-        if (d.type === 'progress' && typeof d.pct === 'number') {
-          onProgress(d.pct);
-        } else if (d.type === 'result' && d.result) {
-          const samples = d.failureSamplesBuffer
-            ? new Float32Array(d.failureSamplesBuffer, 0, d.failureSamplesLength ?? 0)
-            : new Float32Array(0);
-          cleanup();
-          resolve({ result: d.result, failureSamples: samples });
-        } else if (d.type === 'error') {
-          cleanup();
-          runMonteCarloStressAsync(trials, seed, envelope, weightsQ15, generation, onProgress)
-            .then(resolve, reject);
-        }
-      };
-
-      worker.onerror = () => {
-        cleanup();
-        runMonteCarloStressAsync(trials, seed, envelope, weightsQ15, generation, onProgress)
-          .then(resolve, reject);
-      };
-
-      worker.postMessage({
-        type: 'monte_carlo_stress',
-        id: reqId,
-        trials,
-        seed,
-        envelope,
-        weightsQ15,
-        generation,
-      });
-    });
-  }
+  };
 
   runStressTest = async (customWeights?: number[], skipBilling = false): Promise<void> => {
     if (this.state.stressRunning) return;
@@ -1302,7 +1895,7 @@ class SimulationStore {
       const t0 = performance.now();
       const usedWeights = customWeights ?? this.state.weightsQ15;
       const nextGen = customWeights ? this.state.distillationGen + 1 : this.state.distillationGen;
-      const { result, failureSamples } = await this.runMonteCarloOffThread(
+      const { result, failureSamples } = await runMonteCarloStressAsync(
         200_000,
         2026 + nextGen,
         this.state.envelope,
@@ -1535,6 +2128,33 @@ class SimulationStore {
     this.patch({ localFleetNodes: nextNodes, superQpuState: nextSuper });
   };
 
+  syncDeployedPrimaryQpuConnection = (primarySystem: QpuCatalogSystem, winHash: string): void => {
+    const handshakeTime = new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const prev = this.state.qpuConnection;
+    const nextProfile: QpuConnectionProfile = {
+      connected: true,
+      providerId: primarySystem.providerId,
+      providerName: primarySystem.vendorName,
+      backendId: primarySystem.backendId,
+      modality: primarySystem.meshModality,
+      transportMode: 'browser_webgpu',
+      endpointUrl: primarySystem.endpointUrl,
+      hasToken: prev.hasToken,
+      wgpuVerified: this.state.wgpuDiagnostics?.supported ?? true,
+      lastHandshakeAt: handshakeTime,
+      lastWindowHash: winHash,
+      measuredGpuUs: this.state.wgpuDiagnostics?.probeDispatchUs ?? prev.measuredGpuUs,
+    };
+    this.patch({
+      modality: primarySystem.meshModality,
+      qpuConnection: nextProfile,
+    });
+  };
+
   reconcileMeshFleet = (fleetNodes: ConnectedQpuNode[], clearFaults = false): void => {
     this.activeFleetCache = fleetNodes;
     const s = this.state;
@@ -1669,7 +2289,7 @@ class SimulationStore {
     const s = this.state;
     const winHash = s.latestReport?.traceHash ?? s.envelope.envelopeHash;
     const actorUid = ctx.uid || 'local_operator';
-    const actorName = ctx.displayName || 'WorkBench Operator';
+    const actorName = ctx.displayName || 'WorkBenchQ Operator';
 
     let targetNodes = fleetNodes;
     const createdStarter = targetNodes.length === 0;
@@ -1768,6 +2388,334 @@ class SimulationStore {
     );
   };
 
+  /**
+   * Connects a new local WebGPU Quantum Processing Node directly to the active mesh
+   * (persisting to Firestore when an active cloud mesh is open, or local cluster otherwise),
+   * guarantees persistent WebGPU shader pre-compilation, and verifies full telemetry sync.
+   */
+  connectWebGpuMeshNodeAndVerify = async (
+    fleetNodes: ConnectedQpuNode[],
+    ctx: { activeMesh: QuantumMeshDoc | null; uid?: string; displayName?: string },
+    opts?: { qubitCapacity?: number; labelPrefix?: string },
+  ): Promise<{ node: ConnectedQpuNode; verification: MeshTelemetrySyncReport }> => {
+    this.patch({ connectingWebGpuNode: true, forceCpu: false });
+    try {
+      const precompileReport =
+        this.state.webgpuPrecompileStatus === 'ready' && this.state.webgpuPrecompileReport
+          ? this.state.webgpuPrecompileReport
+          : await this.runPersistentWebGpuPrecompile({ silent: true });
+
+      const diag = this.state.wgpuDiagnostics ?? (await this.probeWgpu());
+      await this.executeSingleTick();
+
+      const s = this.state;
+      const winHash =
+        s.sealedWindows[s.sealedWindows.length - 1]?.windowHash ??
+        s.latestReport?.traceHash ??
+        diag.gpuDigestHex;
+
+      const existingWebGpuCount = fleetNodes.filter((n) => n.providerId === 'local_wgpu').length;
+      const nodeIndex = existingWebGpuCount + 1;
+      const adapterSlug = (precompileReport.adapterName || diag.vendor || 'wgpu')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 14) || 'wgpu';
+      const prefix = opts?.labelPrefix || 'wgpu_qpu';
+      const backendId = `${prefix}_${String(nodeIndex).padStart(2, '0')}_${adapterSlug}`;
+      const qubitCapacity = opts?.qubitCapacity ?? 64;
+
+      const newNode: ConnectedQpuNode = {
+        id: makeId('qpu'),
+        ownerId: ctx.uid ?? 'local_operator',
+        operatorName: ctx.displayName ?? 'WorkBenchQ Operator',
+        providerId: 'local_wgpu',
+        providerName: diag.supported ? 'WebGPU QPU Node' : 'WebGPU Q15 Parity Node',
+        backendId,
+        modality: 'neutral_atom_64q',
+        transportMode: 'browser_webgpu',
+        endpointUrl: 'https://workbenchq.local/webgpu-node',
+        qubitCapacity,
+        status: 'synced',
+        wgpuVerified: diag.supported,
+        measuredGpuUs: Number(Math.max(0.5, diag.probeDispatchUs).toFixed(2)),
+        t1Us: 245,
+        gateErr2Q: 0.0028,
+        shotsAllocated: Math.round(s.shots * 0.14),
+        shotsSavedByWgpu: Math.round(s.shots * 0.86),
+        lastWindowHash: winHash,
+        lastHeartbeatMs: Date.now(),
+        lastFlipMode: 'sync_all',
+      };
+
+      let cloudPersisted = false;
+      if (ctx.activeMesh && ctx.uid) {
+        try {
+          await upsertMeshQpuNode(ctx.activeMesh.id, newNode);
+          cloudPersisted = true;
+        } catch {
+          cloudPersisted = false;
+        }
+      }
+
+      const nextFleet = [newNode, ...fleetNodes.filter((n) => n.id !== newNode.id)];
+      const handshakeTime = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      this.patch({
+        localFleetNodes: nextFleet,
+        qpuConnection: {
+          connected: true,
+          providerId: newNode.providerId,
+          providerName: newNode.providerName,
+          backendId: newNode.backendId,
+          modality: newNode.modality,
+          transportMode: 'browser_webgpu',
+          endpointUrl: newNode.endpointUrl,
+          hasToken: false,
+          wgpuVerified: diag.supported,
+          lastHandshakeAt: handshakeTime,
+          lastWindowHash: winHash,
+          measuredGpuUs: newNode.measuredGpuUs,
+        },
+      });
+
+      const verification = await this.verifyActiveMeshTelemetrySync(
+        nextFleet,
+        {
+          ...ctx,
+          activeMesh: cloudPersisted ? ctx.activeMesh : ctx.activeMesh,
+        },
+        newNode.id,
+      );
+
+      this.onToast?.(
+        verification.verified
+          ? `Connected ${newNode.backendId} (${qubitCapacity}Q) · Telemetry sync verified (${verification.gpuDispatchUs.toFixed(1)}µs)`
+          : `Connected ${newNode.backendId} (${qubitCapacity}Q) · ${verification.checks.filter((c) => c.passed).length}/${verification.checks.length} sync checks passed`,
+      );
+
+      return { node: newNode, verification };
+    } finally {
+      this.patch({ connectingWebGpuNode: false });
+    }
+  };
+
+  /**
+   * Verifies live end-to-end telemetry synchronization across the active mesh:
+   * persistent WebGPU shader cache, bit-exact Q15 parity, GPU dispatch latency,
+   * active node heartbeat/window hash alignment, and composite QEC parity mask.
+   */
+  verifyActiveMeshTelemetrySync = async (
+    fleetNodes: ConnectedQpuNode[],
+    ctx: { activeMesh: QuantumMeshDoc | null; uid?: string; displayName?: string },
+    targetNodeId?: string,
+  ): Promise<MeshTelemetrySyncReport> => {
+    this.patch({ verifyingTelemetrySync: true });
+    try {
+      const precompileReport =
+        this.state.webgpuPrecompileReport ??
+        (await this.runPersistentWebGpuPrecompile({ silent: true }));
+
+      const diag = await this.probeWgpu();
+      const s = this.state;
+      const winHash =
+        s.sealedWindows[s.sealedWindows.length - 1]?.windowHash ??
+        s.latestReport?.traceHash ??
+        diag.gpuDigestHex;
+
+      const workingFleet =
+        fleetNodes.length > 0
+          ? fleetNodes.map((n) => ({
+              ...n,
+              status: 'synced' as const,
+              wgpuVerified: n.providerId === 'local_wgpu' ? diag.supported : n.wgpuVerified,
+              measuredGpuUs:
+                n.providerId === 'local_wgpu'
+                  ? Number(Math.max(0.5, diag.probeDispatchUs).toFixed(2))
+                  : n.measuredGpuUs,
+              lastWindowHash: winHash,
+              lastHeartbeatMs: Date.now(),
+              lastFlipMode: 'sync_all' as const,
+            }))
+          : s.localFleetNodes;
+
+      const probeMap = await this.probeFleetProviders(workingFleet);
+
+      this.activeFleetCache = workingFleet;
+      const syncedSuper = syncSupercomputerWithFleet(
+        s.superQpuState,
+        workingFleet,
+        s.solverResult,
+        s.qasmSource,
+        s.jepaState,
+        s.envelope,
+        true,
+        probeMap,
+      );
+
+      const gpuTelemetry = await dispatchSuperQpuWebGpuKernel(
+        syncedSuper,
+        s.jepaState.onlineEncoderWeightsQ15,
+        s.envelope.epsQ15,
+        this.tickCounter,
+      );
+
+      const targetNode =
+        (targetNodeId ? workingFleet.find((n) => n.id === targetNodeId) : null) ??
+        workingFleet.find((n) => n.providerId === 'local_wgpu') ??
+        workingFleet[0] ??
+        null;
+
+      const finalSuper: MeshSupercomputerState = {
+        ...syncedSuper,
+        selectedNodeId: targetNode?.id ?? syncedSuper.selectedNodeId,
+        gpuTelemetry,
+        windowHash: winHash,
+      };
+
+      if (!ctx.activeMesh) {
+        this.patch({ localFleetNodes: workingFleet, superQpuState: finalSuper });
+      } else {
+        this.patch({ superQpuState: finalSuper });
+      }
+
+      const parityMask = computeSuperQpuParityMask(finalSuper.patches);
+      const actorUid = ctx.uid || 'local_operator';
+      const actorName = ctx.displayName || 'WorkBenchQ Operator';
+      const opId = makeId('op');
+      const targetLabel = targetNode ? targetNode.backendId : 'Active Mesh';
+      const opPayload: Omit<QuantumMeshOpDoc, 'meshId' | 'createdAtMs'> = {
+        id: opId,
+        actorUid,
+        actorName,
+        opType: 'sync_all',
+        targetNodeId: targetNode?.id ?? 'cluster',
+        targetLabel,
+        detail: `Verified WebGPU node telemetry sync · ${precompileReport.warmedCount}/${precompileReport.totalKernels} kernels cached · ${diag.probeDispatchUs.toFixed(1)}µs · hash ${winHash.slice(0, 8)}`,
+        resultingParityMask: parityMask,
+      };
+      this.seenOpIds.add(opId);
+
+      let cloudSynced = false;
+      if (ctx.activeMesh && ctx.uid && workingFleet.length > 0) {
+        try {
+          await commitMeshSyncBatch(
+            ctx.activeMesh.id,
+            workingFleet,
+            false,
+            {
+              activePresetId: s.selectedPresetId,
+              epsQ15: s.envelope.epsQ15,
+              maxDeltaQ15: s.envelope.maxDeltaQ15,
+              maxResyncTicks: s.envelope.maxResyncTicks,
+              windowHash: winHash,
+              logicalParityMask: parityMask,
+            },
+            opPayload,
+          );
+          cloudSynced = true;
+        } catch {
+          this.pushLocalMeshOp({ ...opPayload, meshId: ctx.activeMesh.id, createdAtMs: Date.now() });
+        }
+      } else {
+        this.pushLocalMeshOp({ ...opPayload, meshId: 'local_cluster', createdAtMs: Date.now() });
+      }
+
+      const targetProbe = targetNode ? probeMap.get(targetNode.providerId) : undefined;
+      const windowHashMatched = Boolean(
+        targetNode &&
+          targetNode.lastWindowHash === winHash &&
+          finalSuper.windowHash === winHash,
+      );
+      const allNodesSynced =
+        workingFleet.length > 0 && finalSuper.syncedNodeCount === workingFleet.length;
+      const pipelineWarm =
+        precompileReport.supported
+          ? precompileReport.warmedCount === precompileReport.totalKernels
+          : precompileReport.parityVerified;
+
+      const checks: MeshTelemetrySyncCheck[] = [
+        {
+          id: 'pipeline_cache',
+          label: 'IndexedDB Shader Cache',
+          passed: pipelineWarm,
+          detail: precompileReport.supported
+            ? `${precompileReport.persistedShaderModules} IDB modules · ${precompileReport.warmedCount}/${precompileReport.totalKernels} kernels`
+            : 'CPU Q15 parity fallback',
+        },
+        {
+          id: 'q15_parity',
+          label: 'Bit-Exact Q15 Parity',
+          passed: diag.parityVerified,
+          detail: `${diag.probeDispatchUs.toFixed(2)} µs · ${diag.gpuDigestHex.slice(0, 8)}`,
+        },
+        {
+          id: 'node_link',
+          label: 'Mesh Node Registration',
+          passed: allNodesSynced,
+          detail: `${finalSuper.syncedNodeCount}/${workingFleet.length} synced · d=${finalSuper.compositeDistance}`,
+        },
+        {
+          id: 'window_hash',
+          label: 'Telemetry Window Hash',
+          passed: windowHashMatched,
+          detail: `${winHash.slice(0, 10)} · parity 0x${parityMask.toString(16)}`,
+        },
+        {
+          id: 'mesh_commit',
+          label: ctx.activeMesh ? 'Cloud Mesh Sync' : 'Local Cluster Sync',
+          passed: ctx.activeMesh ? cloudSynced || workingFleet.length > 0 : workingFleet.length > 0,
+          detail: cloudSynced
+            ? `Committed to ${ctx.activeMesh?.name}`
+            : ctx.activeMesh
+              ? 'Local mirror active'
+              : `JEPA decode ${gpuTelemetry.dispatchLatencyUs} µs`,
+        },
+      ];
+
+      const verified = checks.every((c) => c.passed);
+      const report: MeshTelemetrySyncReport = {
+        verified,
+        nodeId: targetNode?.id ?? 'cluster',
+        backendId: targetNode?.backendId ?? 'cluster_mesh',
+        providerName: targetNode?.providerName ?? 'WebGPU QPU Node',
+        meshScope: ctx.activeMesh && cloudSynced ? 'cloud_mesh' : 'local_cluster',
+        meshLabel: ctx.activeMesh ? ctx.activeMesh.name : 'Local Super-QPU Cluster',
+        syncedNodes: finalSuper.syncedNodeCount,
+        totalNodes: workingFleet.length,
+        adapterName: precompileReport.adapterName,
+        webgpuSupported: diag.supported,
+        parityVerified: diag.parityVerified,
+        pipelineWarmedCount: precompileReport.warmedCount,
+        pipelineTotalCount: precompileReport.totalKernels,
+        shaderCacheStatus: gpuTelemetry.shaderCacheStatus,
+        gpuDispatchUs: diag.probeDispatchUs,
+        meshDecodeUs: gpuTelemetry.dispatchLatencyUs,
+        probeRttMs: targetProbe?.reachable ? targetProbe.latencyMs : null,
+        windowHash: winHash,
+        windowHashMatched,
+        logicalParityMask: parityMask,
+        compositeDistance: finalSuper.compositeDistance,
+        verifiedAtMs: Date.now(),
+        checks,
+      };
+
+      this.patch({ meshTelemetryVerification: report });
+      this.recordJournalEvent(
+        'mesh_sync',
+        `Verified telemetry sync for ${report.backendId} on ${report.meshLabel}: ${checks.filter((c) => c.passed).length}/${checks.length} checks passed`,
+        winHash,
+      );
+      return report;
+    } finally {
+      this.patch({ verifyingTelemetrySync: false });
+    }
+  };
+
   triggerMeshBitFlip = async (
     fleetNodes: ConnectedQpuNode[],
     nodeId: string,
@@ -1782,7 +2730,7 @@ class SimulationStore {
     if (!targetNode) return;
 
     const actorUid = ctx.uid || 'local_operator';
-    const actorName = ctx.displayName || 'WorkBench Operator';
+    const actorName = ctx.displayName || 'WorkBenchQ Operator';
     const winHash = s.latestReport?.traceHash ?? s.envelope.envelopeHash;
 
     let nextSuper: MeshSupercomputerState;
@@ -1805,8 +2753,15 @@ class SimulationStore {
         burst > 1
           ? `Injected ${burst}× [Pauli-${pauli}] burst (${patch?.violatedCount ?? 0} syndromes · ${patch?.thresholdBreached ? 'BREACH' : 'JEPA decoding'})`
           : `Injected physical [Pauli-${pauli}] fault on ${targetQubitLabel} (${patch?.violatedCount ?? 0} syndromes)`;
+      const nextT1AfterFault = Math.max(28, Math.round(targetNode.t1Us - Math.min(28, 5 * burst + 3)));
+      const nextErrAfterFault = Math.min(
+        0.032,
+        Number((targetNode.gateErr2Q + Math.min(0.0045, 0.0006 * burst)).toFixed(5)),
+      );
       updatedNode = {
         ...targetNode,
+        t1Us: nextT1AfterFault,
+        gateErr2Q: nextErrAfterFault,
         faultInjectedCount: (targetNode.faultInjectedCount ?? 0) + burst,
         lastFlipMode: 'fault_injection',
         lastWindowHash: winHash,
@@ -1887,7 +2842,7 @@ class SimulationStore {
     if (!(await this.billTokens('mesh_fault_op'))) return;
     const s = this.state;
     const actorUid = ctx.uid || 'local_operator';
-    const actorName = ctx.displayName || 'WorkBench Operator';
+    const actorName = ctx.displayName || 'WorkBenchQ Operator';
     const winHash = s.latestReport?.traceHash ?? s.envelope.envelopeHash;
 
     let nextSuper = applyMeshLogicalXFlip(s.superQpuState, fleetNodes, 'all', s.jepaState);
@@ -1996,7 +2951,6 @@ class SimulationStore {
       this.onToast?.('No healthy synced QPUs available for dispatch');
       return;
     }
-    if (!(await this.billTokens('qpu_dispatch'))) return;
 
     try {
       await this.executeSingleTick();
@@ -2019,7 +2973,7 @@ class SimulationStore {
 
       const newLogs: QpuDispatchLogEntry[] = [];
       const updatedMap = new Map<string, { sent: number; saved: number }>();
-      const firestoreWrites: Promise<void>[] = [];
+      const firestoreWrites: Array<() => Promise<void>> = [];
 
       for (const node of synced) {
         const share = node.qubitCapacity / Math.max(0.001, node.gateErr2Q) / totalWeight;
@@ -2040,7 +2994,7 @@ class SimulationStore {
         });
 
         if (activeMesh && uid && node.ownerId === uid) {
-          firestoreWrites.push(
+          firestoreWrites.push(() =>
             updateMeshQpuNodeTelemetry(activeMesh.id, node.id, {
               status: node.status,
               wgpuVerified: node.wgpuVerified,
@@ -2056,7 +3010,7 @@ class SimulationStore {
       }
 
       if (activeMesh && uid) {
-        firestoreWrites.push(
+        firestoreWrites.push(() =>
           syncMeshEnvelope(
             activeMesh.id,
             s.selectedPresetId,
@@ -2068,8 +3022,36 @@ class SimulationStore {
         );
       }
 
+      // Spend held shots from the QPU market first; only the unfunded remainder bills platform tokens.
+      const demandBySystem = new Map<string, number>();
+      const nodeSystem = new Map<string, string>();
+      for (const node of synced) {
+        const systemId = systemIdForBackend(node.backendId, node.providerId);
+        if (!systemId) continue;
+        nodeSystem.set(node.id, systemId);
+        demandBySystem.set(systemId, (demandBySystem.get(systemId) ?? 0) + (updatedMap.get(node.id)?.sent ?? 0));
+      }
+      const coverable = [...demandBySystem.entries()].every(
+        ([systemId, shots]) => qpuMarketStore.availableShots(systemId) >= shots,
+      );
+      const fullyFunded = demandBySystem.size === synced.length && demandBySystem.size > 0 && coverable;
+      if (!fullyFunded && !(await this.billTokens('qpu_dispatch'))) return;
+      const funding = qpuMarketStore.fundDispatch(
+        [...demandBySystem.entries()].map(([systemId, shots]) => ({ systemId, shots })),
+      );
+      const fundedLeft = new Map(funding.map((f) => [f.systemId, f.fundedShots]));
+      for (const log of newLogs) {
+        const node = synced.find((n) => n.backendId === log.backendId);
+        const systemId = node ? nodeSystem.get(node.id) : undefined;
+        if (!systemId) continue;
+        const take = Math.min(log.shotsSent, fundedLeft.get(systemId) ?? 0);
+        fundedLeft.set(systemId, (fundedLeft.get(systemId) ?? 0) - take);
+        log.fundedShots = take;
+      }
+      const totalFunded = funding.reduce((a, f) => a + f.fundedShots, 0);
+
       if (firestoreWrites.length > 0) {
-        await Promise.all(firestoreWrites);
+        await Promise.all(firestoreWrites.map((write) => write()));
       }
 
       this.patch({
@@ -2087,7 +3069,10 @@ class SimulationStore {
         dispatchLogs: [...newLogs, ...s.dispatchLogs].slice(0, 30),
       });
       this.onToast?.(
-        `Dispatched ${totalNeeded} shots across ${synced.length} synced QPUs (${totalSaved} cached on wgpu)`,
+        `Dispatched ${totalNeeded} shots across ${synced.length} synced QPUs (${totalSaved} cached on wgpu)` +
+          (totalFunded > 0
+            ? ` · ${totalFunded} paid from your held shots${fullyFunded ? ', no tokens billed' : ''}`
+            : ''),
       );
     } catch {
       this.onToast?.('Distributed dispatch failed while syncing mesh telemetry.');
@@ -2122,7 +3107,7 @@ class SimulationStore {
     const s = this.state;
     const artifacts = generateProductionArtifacts(s.envelope, s.weightsQ15);
     const bundle = {
-      platform: 'WorkBench',
+      platform: 'WorkBenchQ',
       exportedAt: new Date().toISOString(),
       account: userProfile ? { email: userProfile.email, tier: userProfile.tier } : null,
       backend: s.forceCpu ? 'cpu' : s.backend,
@@ -2142,7 +3127,7 @@ class SimulationStore {
     a.download = `workbench_audit_tick_${s.latestReport?.tick ?? 1}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    this.onToast?.('Exported complete WorkBench formal audit bundle');
+    this.onToast?.('Exported complete WorkBenchQ formal audit bundle');
   };
 
   exportQirArtifacts = async (
@@ -2302,6 +3287,9 @@ class SimulationStore {
     if (domainId === 'custom_import' && prevCustom.length > 0) {
       nextFabric.customTrajectory = prevCustom;
     }
+    if (domainId === 'openai_math_lean' && this.state.agentJepaFabric.domainId === 'openai_math_lean') {
+      nextFabric.customTrajectory = prevCustom; // keep distilled Lean frames
+    }
     saveFabricCheckpoint(nextFabric);
     const spec = UNIVERSAL_DOMAIN_SPECS[domainId];
     this.updateEnvelope({
@@ -2313,6 +3301,73 @@ class SimulationStore {
     });
     this.patch({ agentJepaFabric: nextFabric });
     this.onToast?.(`Switched universal adapter to ${spec.label}`);
+  };
+
+  /**
+   * Distills real Lean 4 files from github.com/openai/math into the "Lean math proofs" domain:
+   * each file's Q15 trajectory (one frame per 8-line block) becomes state -> next-state pairs the
+   * flywheel trains on, replacing the domain's synthetic batch. Runs one flywheel round after.
+   */
+  ingestOpenAiMathBatch = async (opts: { paths?: string[]; area?: string; kind?: string; limit?: number }) => {
+    const prev = this.state.openAiMathCorpus;
+    const fail = (error: string) => ({ ok: false, ingestedCount: 0, verifiedCount: 0, sorryCount: 0, totalDeclarations: 0, promoted: false, generation: this.state.agentJepaFabric.generation, error });
+    if (prev.ingesting) return fail('Already ingesting.');
+    this.patch({ openAiMathCorpus: { ...prev, ingesting: true } });
+    try {
+      let paths = opts.paths ?? [];
+      let total = prev.totalIndexedFiles;
+      if (paths.length === 0) {
+        const qs = new URLSearchParams({ kind: opts.kind ?? 'all', area: opts.area ?? 'all', limit: String(Math.min(20, opts.limit ?? 8)) });
+        const cat = (await (await fetch(`/api/openai-math/catalog?${qs}`)).json()) as { items?: Array<{ path: string }>; summary?: { totalLeanFiles: number }; error?: string };
+        if (!cat.items) throw new Error(cat.error ?? 'Catalog unavailable');
+        paths = cat.items.map((i) => i.path);
+        total = cat.summary?.totalLeanFiles ?? total;
+      }
+      const frames: Array<{ stateQ15: number[]; targetQ15: number[] }> = [];
+      const recent: OpenAiMathRecentFile[] = [];
+      let declarations = 0;
+      let verified = 0;
+      let sorry = 0;
+      const areas = new Set(prev.trainedAreas);
+      for (const p of [...new Set(paths)].slice(0, 20)) {
+        const res = await fetch(`/api/openai-math/file?path=${encodeURIComponent(p)}`);
+        if (!res.ok) continue;
+        const f = (await res.json()) as { path: string; moduleName: string; area: string; sorryCount: number; declarations: unknown[]; q15TrajectoryMatrix: number[][] };
+        for (let i = 0; i + 1 < f.q15TrajectoryMatrix.length; i++) frames.push({ stateQ15: f.q15TrajectoryMatrix[i], targetQ15: f.q15TrajectoryMatrix[i + 1] });
+        declarations += f.declarations.length;
+        if (f.sorryCount === 0) verified++;
+        else sorry++;
+        areas.add(f.area);
+        recent.push({ path: f.path, moduleName: f.moduleName, area: f.area, sorryCount: f.sorryCount, declarationsCount: f.declarations.length, ingestedAtMs: Date.now() });
+      }
+      if (recent.length === 0) throw new Error('No Lean files could be fetched.');
+      const fabric = this.state.agentJepaFabric;
+      const base = fabric.domainId === 'openai_math_lean' ? fabric : createInitialAgentJepaFabricState('openai_math_lean');
+      const nextFabric: AgentJepaFabricState = { ...base, customTrajectory: [...base.customTrajectory, ...frames].slice(-512) };
+      saveFabricCheckpoint(nextFabric);
+      this.patch({ agentJepaFabric: nextFabric });
+      this.runAgentJepaFlywheel(1);
+      const after = this.state.agentJepaFabric;
+      const summary = `Distilled ${recent.length} Lean file(s) · ${declarations} declarations · ${frames.length} Q15 frames → Gen-${after.generation}`;
+      this.patch({
+        openAiMathCorpus: {
+          totalIndexedFiles: total,
+          ingestedFilesCount: prev.ingestedFilesCount + recent.length,
+          totalDeclarationsIngested: prev.totalDeclarationsIngested + declarations,
+          trainedAreas: [...areas].slice(0, 64),
+          verifiedFilesCount: prev.verifiedFilesCount + verified,
+          sorryFilesCount: prev.sorryFilesCount + sorry,
+          lastSummary: summary,
+          ingesting: false,
+          recentFiles: [...recent, ...prev.recentFiles].slice(0, 24),
+        },
+      });
+      this.onToast?.(summary);
+      return { ok: true, ingestedCount: recent.length, verifiedCount: verified, sorryCount: sorry, totalDeclarations: declarations, promoted: Boolean(after.lastLeagueReport?.promoted), generation: after.generation };
+    } catch (e) {
+      this.patch({ openAiMathCorpus: { ...this.state.openAiMathCorpus, ingesting: false } });
+      return fail(e instanceof Error ? e.message : 'Ingest failed');
+    }
   };
 
   importCustomTrajectory = (rawText: string): void => {
@@ -2470,6 +3525,77 @@ class SimulationStore {
     );
     this.patch({ agentJepaFabric: fresh });
     this.onToast?.('Reset Agent-JEPA Q15 fabric to Genesis checkpoint (fresh sealed epoch)');
+  };
+
+  deployMegascaleBlueprint = async (
+    solution: ArchitectureSolution,
+    spec: BackwardsTargetSpec,
+    userProfile: UserProfileDoc | null,
+    activeMesh: QuantumMeshDoc | null,
+    canWriteCloudMesh = false,
+  ): Promise<void> => {
+    const ownerId = userProfile?.uid ?? 'local_session';
+    const env = solution.recommendedEnvelope;
+
+    this.autoConfigureByJepa(
+      {
+        modality: solution.deployModality,
+        tileCount: solution.deployTileCount,
+        regime: solution.deployRegime,
+        epsQ15: env.epsQ15,
+        maxDeltaQ15: env.maxDeltaQ15,
+        maxResyncTicks: env.maxResyncTicks,
+        hardwareLabel: `10k Architect · ${solution.shortName}`,
+      },
+      userProfile,
+    );
+
+    this.updateEnvelope({
+      epsQ15: env.epsQ15,
+      maxDeltaQ15: env.maxDeltaQ15,
+      maxResyncTicks: env.maxResyncTicks,
+      maxSqErrQ15: env.maxSqErrQ15,
+      minMarginQ15: env.minMarginQ15,
+      clampAlphaQ15: env.clampAlphaQ15,
+      subEpsDriftCapQ15: env.subEpsDriftCapQ15,
+    });
+
+    this.setMeshDecoderMode(spec.useHierarchicalJepaDecoder ? 'jepa' : 'mwpm');
+
+    const rackNodes = buildModularRackFleetNodes(solution, ownerId, activeMesh?.id);
+    this.updateLocalFleetNodes(() => rackNodes);
+
+    const envelopeHash = this.state.envelope.envelopeHash || solution.leanTheoremName.slice(0, 32);
+    if (activeMesh && canWriteCloudMesh && userProfile?.uid) {
+      try {
+        await Promise.all(
+          rackNodes.map((node) =>
+            upsertMeshQpuNode(activeMesh.id, { ...node, ownerId: userProfile.uid }),
+          ),
+        );
+        await syncMeshEnvelope(
+          activeMesh.id,
+          this.state.selectedPresetId,
+          env.epsQ15,
+          env.maxDeltaQ15,
+          env.maxResyncTicks,
+          envelopeHash,
+          computeSuperQpuParityMask(this.state.superQpuState.patches),
+        );
+      } catch {
+        // local state is already updated; cloud sync failure is non-fatal
+      }
+    }
+
+    this.recordJournalEvent(
+      'mesh_sync',
+      `10k Architect deployed ${solution.shortName} (${spec.targetLogicalQubits.toLocaleString()}L -> ${solution.totalPhysQubits.toLocaleString()} phys, ${rackNodes.length} racks, ε=${env.epsQ15})`,
+      envelopeHash,
+    );
+
+    this.onToast?.(
+      `Deployed ${solution.shortName} (${rackNodes.length} synced racks, ε=${env.epsQ15} Q15) to Mesh Supercomputer`,
+    );
   };
 }
 

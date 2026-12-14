@@ -217,8 +217,8 @@ export const LatencyDistributionHeatmap: React.FC<LatencyDistributionHeatmapProp
           {hoveredCell ? (
             <span className="text-white">
               t{hoveredCell.tick} ({hoveredCell.bucketLabel}) · WebGPU{' '}
-              <span className="text-[#10B981]">{hoveredCell.gpuUs} µs</span> vs CPU{' '}
-              <span className="text-[#FF5516]">{hoveredCell.cpuUs} µs</span> · Div{' '}
+              <span className="text-[#83A793]">{hoveredCell.gpuUs} µs</span> vs CPU{' '}
+              <span className="text-emphasis">{hoveredCell.cpuUs} µs</span> · Div{' '}
               {hoveredCell.divPct}%
             </span>
           ) : (
@@ -231,7 +231,7 @@ export const LatencyDistributionHeatmap: React.FC<LatencyDistributionHeatmapProp
         <HeatmapLane
           lane="webgpu"
           title="WebGPU Compute Dispatch"
-          accentHex="#10B981"
+          accentHex="#83A793"
           matrix={matrix}
           p50={stats.gpuP50}
           p99={stats.gpuP99}
@@ -243,7 +243,7 @@ export const LatencyDistributionHeatmap: React.FC<LatencyDistributionHeatmapProp
         <HeatmapLane
           lane="cpu"
           title="CPU Q15 Sequential Fallback"
-          accentHex="#FF5516"
+          accentHex="#B68D76"
           matrix={matrix}
           p50={stats.cpuP50}
           p99={stats.cpuP99}

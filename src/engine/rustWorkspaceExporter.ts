@@ -20,7 +20,7 @@ export function buildRustWorkspaceBundle(
 name = "workbench-qpu"
 version = "0.6.0"
 edition = "2021"
-description = "WorkBench 500x Free-Will Surprisal Compactor, Zero-Copy SIMD128 & WebGPU Kernel Runtime"
+description = "WorkBenchQ Free-Will Surprisal Compactor, Zero-Copy SIMD128 & WebGPU Kernel Runtime"
 
 [lib]
 name = "workbench_qpu"
@@ -36,7 +36,7 @@ codegen-units = 1
 panic = "abort"
 `;
 
-  const libRs = `//! WorkBench 500x Free-Will Surprisal Compactor + Zero-Copy wasm32 +simd128 Core
+  const libRs = `//! WorkBenchQ Free-Will Surprisal Compactor + Zero-Copy wasm32 +simd128 Core
 //! Live Envelope Hash: ${envelope.envelopeHash}
 #![cfg_attr(all(not(test), target_arch = "wasm32"), no_std)]
 
@@ -116,7 +116,7 @@ pub unsafe fn simd128_filter_residuals(pred: v128, actual: v128, eps_q15: i32) -
 }
 `;
 
-  const readmeMd = `# WorkBench Free-Will Rust + wasm32 +simd128 + Dawn WGSL Bundle
+  const readmeMd = `# WorkBenchQ Free-Will Rust + wasm32 +simd128 + Dawn WGSL Bundle
 
 ## Build Zero-Copy WebAssembly SIMD128 Core
 \`\`\`bash

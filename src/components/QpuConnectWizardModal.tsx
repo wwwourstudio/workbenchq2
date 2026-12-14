@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { systemIdForBackend, totalAvailable } from '../engine/qpuMarket';
+import { useQpuMarket } from '../store/qpuMarketStore';
 import {
   Activity,
   AlertCircle,
@@ -342,6 +344,7 @@ export const QpuConnectWizardModal: React.FC<QpuConnectWizardModalProps> = ({
   const [providerCategory, setProviderCategory] = useState<ProviderCategory>('all');
   const [providerId, setProviderId] = useState<QpuProviderId>(connection.providerId);
   const [backendId, setBackendId] = useState(connection.backendId);
+  const { market: qpuMarket } = useQpuMarket();
   const [transportMode, setTransportMode] = useState<WgpuTransportMode>(connection.transportMode);
   const [endpointUrl, setEndpointUrl] = useState(connection.endpointUrl);
   const [apiToken, setApiToken] = useState('');
@@ -879,12 +882,12 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                   key={s.id}
                   type="button"
                   onClick={() => setStep(s.id)}
-                  className="flex min-h-[36px] sm:min-h-0 items-center justify-center sm:justify-start gap-2 rounded-md text-left transition-colors focus-visible:outline-2 focus-visible:outline-[#FF5516]"
+                  className="flex min-h-[36px] sm:min-h-0 items-center justify-center sm:justify-start gap-2 rounded-md text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <span
                     className={`flex h-7 w-7 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] tabular-nums ${
                       active
-                        ? 'bg-[#FF5516] text-white'
+                        ? 'bg-control text-white'
                         : completed
                         ? 'border border-emerald-500/40 bg-emerald-500/20 text-emerald-400'
                         : 'border border-white/[0.12] bg-[#111116] text-[#8E8E98]'
@@ -925,7 +928,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                   type="button"
                   disabled={probingWgpu}
                   onClick={() => void handleRunWgpuProbe()}
-                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#141419] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-[#FF5516] disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#141419] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-accent disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${probingWgpu ? 'animate-spin' : ''}`} />
                   <span>{probingWgpu ? 'Probing GPU...' : 'Re-run wgpu Probe'}</span>
@@ -947,7 +950,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       <div className="flex items-center justify-between gap-2 text-[11px] text-[#8E8E98]">
                         <span>Adapter Status</span>
                         {probingWgpu && (
-                          <span className="font-mono text-[10.5px] text-[#FF5516]">
+                          <span className="font-mono text-[10.5px] text-emphasis">
                             Probing...
                           </span>
                         )}
@@ -980,15 +983,32 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       <div className="flex items-center justify-between gap-2 text-[11px] text-[#8E8E98]">
                         <span>WGSL Kernel &amp; Parity Check</span>
                         {probingWgpu && (
-                          <span className="font-mono text-[10.5px] text-[#FF5516]">
+                          <span className="font-mono text-[10.5px] text-emphasis">
                             Syncing...
                           </span>
                         )}
                       </div>
                       <div className="mt-1 font-mono text-sm font-semibold text-white tabular-nums">
                         {diagnostics.probeDispatchUs.toFixed(2)} µs dispatch ·{' '}
-                        <span className={diagnostics.parityVerified ? 'text-emerald-400' : 'text-rose-400'}>
-                          {diagnostics.parityVerified ? 'Bit-Exact Match' : 'Mismatch'}
+                        <span
+                          className={
+                            !diagnostics.parityVerified
+                              ? 'text-rose-400'
+                              : /^0+$/.test(diagnostics.gpuDigestHex)
+                                ? 'text-amber-300'
+                                : 'text-emerald-400'
+                          }
+                          title={
+                            /^0+$/.test(diagnostics.gpuDigestHex)
+                              ? 'Empty window: no divergent lanes were digested, so the match proves nothing. Re-run the probe.'
+                              : 'GPU and CPU digests of the same challenge window are identical'
+                          }
+                        >
+                          {!diagnostics.parityVerified
+                            ? 'Mismatch'
+                            : /^0+$/.test(diagnostics.gpuDigestHex)
+                              ? 'Empty window'
+                              : 'Bit-Exact Match'}
                         </span>
                       </div>
                       <div className="mt-2 space-y-1 font-mono text-[11px] text-[#A1A1AA] tabular-nums">
@@ -1005,7 +1025,13 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                             : 64}
                         </div>
                         <div className="truncate">
-                          Digest: {diagnostics.gpuDigestHex.slice(0, 20)}...
+                          Digest: {diagnostics.gpuDigestHex.slice(0, 16)}…
+                          {typeof diagnostics.probeLanes === 'number' && (
+                            <span className="text-[#6B6B76]">
+                              {' '}
+                              ({diagnostics.probeDivergentLanes ?? 0}/{diagnostics.probeLanes} lanes)
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1050,7 +1076,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                     onClick={() => setProviderCategory(cat.id)}
                     className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
                       providerCategory === cat.id
-                        ? 'bg-[#FF5516] text-white'
+                        ? 'bg-control text-white'
                         : 'text-[#9CA3AF] hover:text-white'
                     }`}
                   >
@@ -1069,7 +1095,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       onClick={() => handleSelectProvider(opt)}
                       className={`rounded-lg border p-3.5 text-left transition-colors ${
                         selected
-                          ? 'border-[#FF5516] bg-[#190F0B]'
+                          ? 'border-line-strong bg-[#190F0B]'
                           : 'border-white/[0.08] bg-[#111116] hover:border-white/25'
                       }`}
                     >
@@ -1079,7 +1105,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                           {selected ? activeQubitCapacity : opt.qubitCapacity}Q
                         </span>
                       </div>
-                      <div className="mt-1 truncate font-mono text-[10.5px] text-[#FF5516]">
+                      <div className="mt-1 truncate font-mono text-[10.5px] text-emphasis">
                         {selected && activeNodeProfile ? activeNodeProfile.backendId : opt.defaultBackendId}
                       </div>
                       <div className="mt-1.5 text-[11px] leading-snug text-[#8E8E98]">
@@ -1115,7 +1141,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                           onClick={() => handleSelectNodeProfile(node)}
                           className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
                             isNodeSelected
-                              ? 'border-[#FF5516] bg-[#190F0B]'
+                              ? 'border-line-strong bg-[#190F0B]'
                               : 'border-white/[0.08] bg-[#111116] hover:border-white/25'
                           }`}
                         >
@@ -1123,7 +1149,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                             <span className="truncate text-[11.5px] font-semibold text-white">
                               {node.label}
                             </span>
-                            <span className="shrink-0 font-mono text-[10px] text-[#FF5516] tabular-nums">
+                            <span className="shrink-0 font-mono text-[10px] text-emphasis tabular-nums">
                               {node.qubitCapacity}Q
                             </span>
                           </div>
@@ -1151,7 +1177,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                             setCustomT1Us(null);
                             setCustomGateErrPct(null);
                           }}
-                          className="font-mono text-[10px] text-[#FF5516] hover:text-[#FF7A45]"
+                          className="font-mono text-[10px] text-emphasis hover:text-accent"
                         >
                           Reset to backend defaults
                         </button>
@@ -1173,7 +1199,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                           step={5}
                           value={Math.min(400, Math.max(20, effectiveT1Us))}
                           onChange={(e) => setCustomT1Us(Number(e.target.value))}
-                          className="mt-1.5 w-full accent-[#FF5516]"
+                          className="mt-1.5 w-full accent-accent-muted"
                         />
                       </div>
 
@@ -1191,7 +1217,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                           step={0.02}
                           value={Math.min(1.5, Math.max(0.1, effectiveGateErrPct))}
                           onChange={(e) => setCustomGateErrPct(Number(e.target.value))}
-                          className="mt-1.5 w-full accent-[#FF5516]"
+                          className="mt-1.5 w-full accent-accent-muted"
                         />
                       </div>
                     </div>
@@ -1208,7 +1234,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                                 onClick={() => setIbmResilienceLevel(lvl)}
                                 className={`rounded px-2 py-1 font-mono text-[10.5px] transition-colors ${
                                   ibmResilienceLevel === lvl
-                                    ? 'bg-[#FF5516] text-white'
+                                    ? 'bg-control text-white'
                                     : 'border border-white/[0.08] bg-[#0B0B0F] text-[#9CA3AF] hover:text-white'
                                 }`}
                               >
@@ -1259,7 +1285,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                     value={backendId}
                     onChange={(e) => setBackendId(e.target.value)}
                     placeholder="e.g. ibm_torino"
-                    className="mt-1.5 w-full rounded border border-white/[0.1] bg-[#070709] px-3 py-2 font-mono text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                    className="mt-1.5 w-full rounded border border-white/[0.1] bg-[#070709] px-3 py-2 font-mono text-xs text-white focus:border-accent focus:outline-none"
                   />
                 </div>
 
@@ -1273,7 +1299,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       onClick={() => setTransportMode('browser_webgpu')}
                       className={`flex items-center justify-center gap-1.5 rounded border px-2.5 py-2 text-[11px] font-medium transition-colors ${
                         transportMode === 'browser_webgpu'
-                          ? 'border-[#FF5516] bg-[#FF5516]/15 text-white'
+                          ? 'border-line-strong bg-tint text-white'
                           : 'border-white/[0.08] bg-[#070709] text-[#8E8E98]'
                       }`}
                     >
@@ -1285,7 +1311,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       onClick={() => setTransportMode('native_wgpu_daemon')}
                       className={`flex items-center justify-center gap-1.5 rounded border px-2.5 py-2 text-[11px] font-medium transition-colors ${
                         transportMode === 'native_wgpu_daemon'
-                          ? 'border-[#FF5516] bg-[#FF5516]/15 text-white'
+                          ? 'border-line-strong bg-tint text-white'
                           : 'border-white/[0.08] bg-[#070709] text-[#8E8E98]'
                       }`}
                     >
@@ -1305,7 +1331,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       value={endpointUrl}
                       readOnly={providerId !== 'local_wgpu'}
                       onChange={(e) => setEndpointUrl(e.target.value)}
-                      className={`min-w-0 flex-1 rounded border border-white/[0.1] bg-[#070709] px-3 py-2 font-mono text-xs text-white focus:border-[#FF5516] focus:outline-none ${
+                      className={`min-w-0 flex-1 rounded border border-white/[0.1] bg-[#070709] px-3 py-2 font-mono text-xs text-white focus:border-accent focus:outline-none ${
                         providerId !== 'local_wgpu' ? 'opacity-80' : ''
                       }`}
                     />
@@ -1313,9 +1339,9 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       type="button"
                       disabled={probingEndpoint}
                       onClick={() => void handleCheckEndpoint()}
-                      className="flex shrink-0 items-center gap-1.5 rounded border border-white/[0.12] bg-[#191920] px-3 py-2 text-xs font-medium text-white transition-colors hover:border-[#FF5516] disabled:opacity-60"
+                      className="flex shrink-0 items-center gap-1.5 rounded border border-white/[0.12] bg-[#191920] px-3 py-2 text-xs font-medium text-white transition-colors hover:border-accent disabled:opacity-60"
                     >
-                      <Activity className={`h-3.5 w-3.5 ${probingEndpoint ? 'text-[#FF5516]' : ''}`} />
+                      <Activity className={`h-3.5 w-3.5 ${probingEndpoint ? 'text-emphasis' : ''}`} />
                       <span>{probingEndpoint ? 'Pinging...' : 'Ping QPU'}</span>
                     </button>
                   </div>
@@ -1330,7 +1356,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                     value={apiToken}
                     onChange={(e) => setApiToken(e.target.value)}
                     placeholder="Optional for simulation; held in RAM only"
-                    className="mt-1.5 w-full rounded border border-white/[0.1] bg-[#070709] px-3 py-2 font-mono text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                    className="mt-1.5 w-full rounded border border-white/[0.1] bg-[#070709] px-3 py-2 font-mono text-xs text-white focus:border-accent focus:outline-none"
                   />
                 </div>
               </div>
@@ -1339,7 +1365,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                 <div
                   className={`wb-telemetry-card rounded-lg border px-4 py-3 text-xs ${
                     probingEndpoint
-                      ? 'wb-telemetry-card--pinging border-[#FF5516]/45 bg-[#17110F] text-[#F4F5F7]'
+                      ? 'wb-telemetry-card--pinging border-line-strong bg-[#17110F] text-[#F4F5F7]'
                       : endpointProbe?.reachable
                       ? `border-emerald-500/40 bg-emerald-950/20 text-emerald-200 ${
                           endpointProbeSettled ? 'wb-telemetry-card--settled' : ''
@@ -1354,7 +1380,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 font-medium">
                       {probingEndpoint ? (
-                        <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#FF5516]" />
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin text-emphasis" />
                       ) : endpointProbe?.reachable ? (
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                       ) : (
@@ -1371,7 +1397,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
 
                     <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-[#D4D4DC]">
                       {probingEndpoint ? (
-                        <span className="text-[#FF5516]">
+                        <span className="text-emphasis">
                           {transportMode === 'browser_webgpu' ? 'Browser WebGPU' : 'Native wgpu-rs'} · probing
                         </span>
                       ) : (
@@ -1431,7 +1457,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       }
                       className={`rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors ${
                         active
-                          ? 'border-[#FF5516] bg-[#FF5516] text-white'
+                          ? 'border-line-strong bg-control text-white'
                           : 'border-white/[0.1] bg-[#111116] text-[#D4D4DC] hover:border-white/25'
                       }`}
                     >
@@ -1445,7 +1471,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                 <div>
                   <div className="flex justify-between text-xs">
                     <span className="text-[#A1A1AA]">eps_q15 Deadband</span>
-                    <span className="font-mono text-[#FF5516] tabular-nums">{envelope.epsQ15}</span>
+                    <span className="font-mono text-emphasis tabular-nums">{envelope.epsQ15}</span>
                   </div>
                   <input
                     type="range"
@@ -1454,14 +1480,14 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                     step={32}
                     value={envelope.epsQ15}
                     onChange={(e) => onUpdateEnvelope({ epsQ15: Number(e.target.value) })}
-                    className="mt-2 w-full accent-[#FF5516]"
+                    className="mt-2 w-full accent-accent-muted"
                   />
                 </div>
 
                 <div>
                   <div className="flex justify-between text-xs">
                     <span className="text-[#A1A1AA]">max_delta_q15 Clamp</span>
-                    <span className="font-mono text-[#FF5516] tabular-nums">
+                    <span className="font-mono text-emphasis tabular-nums">
                       {envelope.maxDeltaQ15}
                     </span>
                   </div>
@@ -1472,14 +1498,14 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                     step={512}
                     value={envelope.maxDeltaQ15}
                     onChange={(e) => onUpdateEnvelope({ maxDeltaQ15: Number(e.target.value) })}
-                    className="mt-2 w-full accent-[#FF5516]"
+                    className="mt-2 w-full accent-accent-muted"
                   />
                 </div>
 
                 <div>
                   <div className="flex justify-between text-xs">
                     <span className="text-[#A1A1AA]">max_resync_ticks</span>
-                    <span className="font-mono text-[#FF5516] tabular-nums">
+                    <span className="font-mono text-emphasis tabular-nums">
                       {envelope.maxResyncTicks}
                     </span>
                   </div>
@@ -1490,7 +1516,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                     step={8}
                     value={envelope.maxResyncTicks}
                     onChange={(e) => onUpdateEnvelope({ maxResyncTicks: Number(e.target.value) })}
-                    className="mt-2 w-full accent-[#FF5516]"
+                    className="mt-2 w-full accent-accent-muted"
                   />
                 </div>
               </div>
@@ -1554,7 +1580,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                     type="button"
                     disabled={connecting}
                     onClick={() => void handleFinishHandshake()}
-                    className="flex items-center gap-2 rounded-lg bg-[#FF5516] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#FF6A33] disabled:opacity-50"
+                    className="flex items-center gap-2 rounded-lg bg-control px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent disabled:opacity-50"
                   >
                     <Cpu className="h-3.5 w-3.5" />
                     <span>
@@ -1572,7 +1598,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                 <div
                   className={`wb-telemetry-card rounded-lg border p-4 ${
                     connecting
-                      ? 'wb-telemetry-card--pinging border-[#FF5516]/45 bg-[#17110F]'
+                      ? 'wb-telemetry-card--pinging border-line-strong bg-[#17110F]'
                       : `border-emerald-500/40 bg-emerald-950/20 ${
                           handshakeSettled ? 'wb-telemetry-card--settled' : ''
                         }`
@@ -1581,12 +1607,12 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                   {connecting ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2 font-semibold text-white">
-                        <RefreshCw className="h-4 w-4 animate-spin text-[#FF5516]" />
+                        <RefreshCw className="h-4 w-4 animate-spin text-emphasis" />
                         <span>
                           Pinging {activeProvider.name} ({backendId || activeProvider.defaultBackendId}) &amp; verifying WGSL parity...
                         </span>
                       </div>
-                      <span className="font-mono text-[11px] text-[#FF5516]">Handshake in progress</span>
+                      <span className="font-mono text-[11px] text-emphasis">Handshake in progress</span>
                     </div>
                   ) : (
                     handshakeDone && (
@@ -1624,7 +1650,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
               <div className="rounded-lg border border-white/[0.08] bg-[#070709]">
                 <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-2.5">
                   <div className="flex items-center gap-2">
-                    <Server className="h-3.5 w-3.5 text-[#FF5516]" />
+                    <Server className="h-3.5 w-3.5 text-emphasis" />
                     <span className="text-xs font-medium text-white">
                       Local wgpu Hardware Bridge Code
                     </span>
@@ -1635,7 +1661,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       onClick={() => setBridgeTab('rust')}
                       className={`rounded px-2.5 py-1 font-mono text-[11px] ${
                         bridgeTab === 'rust'
-                          ? 'bg-[#FF5516] text-white'
+                          ? 'bg-control text-white'
                           : 'text-[#8E8E98] hover:text-white'
                       }`}
                     >
@@ -1646,7 +1672,7 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
                       onClick={() => setBridgeTab('python')}
                       className={`rounded px-2.5 py-1 font-mono text-[11px] ${
                         bridgeTab === 'python'
-                          ? 'bg-[#FF5516] text-white'
+                          ? 'bg-control text-white'
                           : 'text-[#8E8E98] hover:text-white'
                       }`}
                     >
@@ -1683,9 +1709,19 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
         {/* Footer Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.08] bg-[#070709] px-4 py-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5">
           <div className="flex min-w-0 items-center gap-2 font-mono text-[11px] text-[#8E8E98]">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#FF5516]" />
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emphasis" />
             <span className="truncate">
               {activeProvider.name} · {backendId || activeProvider.defaultBackendId} · {activeQubitCapacity}Q
+              {(() => {
+                const sid = systemIdForBackend(backendId || activeProvider.defaultBackendId, activeProvider.id);
+                const held = sid ? totalAvailable(qpuMarket, sid) : 0;
+                return (
+                  <span className={held > 0 ? 'text-white' : 'text-[#6B6B76]'}>
+                    {' · '}
+                    {held > 0 ? `${held.toLocaleString()} held shots fund dispatch` : 'no held shots (dispatch bills tokens)'}
+                  </span>
+                );
+              })()}
             </span>
           </div>
 

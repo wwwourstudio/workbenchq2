@@ -140,7 +140,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Code2 className="h-4 w-4 shrink-0 text-[#FF5516]" />
+            <Code2 className="h-4 w-4 shrink-0 text-emphasis" />
             <div className="min-w-0">
               <h2 className="truncate font-display text-sm sm:text-base font-semibold text-white">
                 Export OpenQASM 3.0 Gate Sequence
@@ -214,7 +214,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
                   type="checkbox"
                   checked={opt.checked}
                   onChange={(e) => opt.onChange(e.target.checked)}
-                  className="h-3.5 w-3.5 shrink-0 accent-[#FF5516]"
+                  className="h-3.5 w-3.5 shrink-0 accent-accent-muted"
                 />
               </label>
             ))}
@@ -234,7 +234,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
                       setStartCol(next);
                       if (next > endCol) setEndCol(next);
                     }}
-                    className="rounded border border-white/[0.12] bg-[#070709] px-2 py-1 text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                    className="rounded border border-white/[0.12] bg-[#070709] px-2 py-1 text-xs text-white focus:border-accent focus:outline-none"
                   >
                     {Array.from({ length: maxOpCol + 1 }, (_, c) => (
                       <option key={c} value={c}>
@@ -253,7 +253,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
                       setEndCol(next);
                       if (next < startCol) setStartCol(next);
                     }}
-                    className="rounded border border-white/[0.12] bg-[#070709] px-2 py-1 text-xs text-white focus:border-[#FF5516] focus:outline-none"
+                    className="rounded border border-white/[0.12] bg-[#070709] px-2 py-1 text-xs text-white focus:border-accent focus:outline-none"
                   >
                     {Array.from({ length: maxOpCol + 1 }, (_, c) => (
                       <option key={c} value={c}>
@@ -286,7 +286,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
                         : line.startsWith('OPENQASM') || line.startsWith('include')
                         ? 'text-cyan-300'
                         : line.startsWith('qubit') || line.startsWith('bit')
-                        ? 'text-[#FF7A45]'
+                        ? 'text-emphasis'
                         : line.includes('measure') || line.startsWith('barrier')
                         ? 'text-emerald-300'
                         : 'text-[#E4E4EA]'
@@ -318,7 +318,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141419] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-[#FF5516]"
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141419] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-accent"
             >
               {downloaded ? (
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -331,7 +331,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg bg-[#FF5516] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#FF6A33]"
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg bg-control px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent"
             >
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copied ? 'Copied OpenQASM 3.0' : 'Copy OpenQASM 3.0 String'}</span>

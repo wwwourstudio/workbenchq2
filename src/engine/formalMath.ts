@@ -11,6 +11,7 @@ import {
   ZeroFluxReport,
 } from '../types/workbench';
 import { clampQ15, mixU32, mulQ15, Q15_MAX, Q15_MIN, sigmoidQ15 } from './hybridEngine';
+import { computeSurpriseField } from './surpriseSpacetime';
 
 function encodeUleb128(value: number): number[] {
   const out: number[] = [];
@@ -53,221 +54,56 @@ function encodeAscii(str: string): number[] {
 }
 
 /**
- * Valid zero-import ZVM1 v2 WebAssembly binary with 1 page (64 KiB) linear memory exporting:
- * - `memory` (64 KiB scratch buffer)
+ * Valid zero-import WebAssembly binary exporting:
  * - `wb_zvm1_magic() -> i32` (0x314D565A)
  * - `wb_clamp_q15(x, lo, hi) -> i32`
  * - `wb_mul_q15(a, b) -> i32` (pre-clamped saturating rounded Q15 multiply)
- * - `wb_batch_gate_q15(count, eps, maxDelta, maxResync) -> i32` (batched Q15 gater over memory offsets 0/2048/4096/6144)
- * - `wb_neural_risk_q15(featPtr, weightsPtr) -> i32` (305-weight 9->16->8->1 Q15 MLP in Wasm)
  */
 function buildWorkbenchWasmBytes(): Uint8Array {
-  // Type section:
-  // 0: () -> i32
-  // 1: (i32, i32, i32) -> i32
-  // 2: (i32, i32) -> i32
-  // 3: (i32, i32, i32, i32) -> i32
   const typeSection = encodeWasmSection(1, [
-    4,
-    0x60, 0x00, 0x01, 0x7f,
-    0x60, 0x03, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
-    0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
-    0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+    3,
+    0x60, 0x00, 0x01, 0x7f, // () -> i32
+    0x60, 0x03, 0x7f, 0x7f, 0x7f, 0x01, 0x7f, // (i32, i32, i32) -> i32
+    0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f, // (i32, i32) -> i32
   ]);
 
-  const funcSection = encodeWasmSection(3, [5, 0, 1, 2, 3, 2]);
-
-  // Memory section: 1 table entry, min 1 page (no max)
-  const memorySection = encodeWasmSection(5, [1, 0x00, 0x01]);
+  const funcSection = encodeWasmSection(3, [3, 0, 1, 2]);
 
   const exportSection = encodeWasmSection(7, [
-    6,
-    ...encodeAscii('memory'), 0x02, 0x00,
+    3,
     ...encodeAscii('wb_zvm1_magic'), 0x00, 0x00,
     ...encodeAscii('wb_clamp_q15'), 0x00, 0x01,
     ...encodeAscii('wb_mul_q15'), 0x00, 0x02,
-    ...encodeAscii('wb_batch_gate_q15'), 0x00, 0x03,
-    ...encodeAscii('wb_neural_risk_q15'), 0x00, 0x04,
   ]);
 
-  // Helper encoding instructions cleanly
-  const i32Const = (v: number) => [0x41, ...encodeSleb128(v)];
-  const localGet = (idx: number) => [0x20, ...encodeUleb128(idx)];
-  const localSet = (idx: number) => [0x21, ...encodeUleb128(idx)];
-  const i32Load = (offset: number) => [0x28, 0x02, ...encodeUleb128(offset)];
-  const i32Store = (offset: number) => [0x36, 0x02, ...encodeUleb128(offset)];
-  const callFn = (idx: number) => [0x10, ...encodeUleb128(idx)];
-
-  // fn 0: wb_zvm1_magic()
-  const body0 = [0x00, ...i32Const(0x314d565a), 0x0b];
-
-  // fn 1: wb_clamp_q15(x: p0, lo: p1, hi: p2)
+  const body0 = [0x00, 0x41, ...encodeSleb128(0x314d565a), 0x0b];
   const body1 = [
     0x00,
-    ...localGet(0), ...localGet(1), 0x48, 0x04, 0x7f, // if x < lo
-    ...localGet(1),
-    0x05,
-    ...localGet(0), ...localGet(2), 0x4a, 0x04, 0x7f, // if x > hi
-    ...localGet(2),
-    0x05,
-    ...localGet(0),
+    0x20, 0x00, 0x20, 0x01, 0x48, 0x04, 0x7f,
+    0x20, 0x01, 0x05,
+    0x20, 0x00, 0x20, 0x02, 0x4a, 0x04, 0x7f,
+    0x20, 0x02, 0x05,
+    0x20, 0x00,
     0x0b, 0x0b, 0x0b,
   ];
-
-  // fn 2: wb_mul_q15(a: p0, b: p1)
   const body2 = [
     0x00,
-    ...localGet(0), ...i32Const(Q15_MIN), ...i32Const(Q15_MAX), ...callFn(1),
-    ...localGet(1), ...i32Const(Q15_MIN), ...i32Const(Q15_MAX), ...callFn(1),
+    0x20, 0x00, 0x41, ...encodeSleb128(Q15_MIN), 0x41, ...encodeSleb128(Q15_MAX), 0x10, 0x01,
+    0x20, 0x01, 0x41, ...encodeSleb128(Q15_MIN), 0x41, ...encodeSleb128(Q15_MAX), 0x10, 0x01,
     0x6c, // i32.mul
-    ...i32Const(16384), 0x6a, // + Q15_HALF
-    ...i32Const(15), 0x75, // >> 15 (shr_s)
-    ...i32Const(Q15_MIN), ...i32Const(Q15_MAX), ...callFn(1),
-    0x0b,
-  ];
-
-  // fn 3: wb_batch_gate_q15(count: p0, eps: p1, maxDelta: p2, maxResync: p3) -> divCount
-  // Locals: 1 group of 7 i32s: l4=i, l5=divCount, l6=byteOff, l7=diff, l8=clamped, l9=absDiff, l10=divFlag
-  const body3 = [
-    0x01, 0x07, 0x7f,
-    ...i32Const(0), ...localSet(4),
-    ...i32Const(0), ...localSet(5),
-    0x02, 0x40, // block $break
-      0x03, 0x40, // loop $cont
-        ...localGet(4), ...localGet(0), 0x4e, 0x0d, 0x01, // if i >= count br $break
-        ...localGet(4), ...i32Const(2), 0x74, ...localSet(6), // byteOff = i << 2
-        ...localGet(6), ...i32Load(0),
-        ...localGet(6), ...i32Load(2048),
-        0x6b, ...localSet(7), // diff = actual[byteOff] - pred[byteOff]
-        // absDiff = diff < 0 ? (0 - diff) : diff
-        ...localGet(7), ...i32Const(0), 0x48, 0x04, 0x7f,
-          ...i32Const(0), ...localGet(7), 0x6b,
-        0x05,
-          ...localGet(7),
-        0x0b, ...localSet(9),
-        // divFlag = (absDiff > eps) | (ticks >= maxResync unsigned)
-        ...localGet(9), ...localGet(1), 0x4a,
-        ...localGet(6), ...i32Load(4096), ...localGet(3), 0x4f, // i32.ge_u
-        0x72, ...localSet(10), // i32.or
-        ...localGet(10), 0x04, 0x40, // if divFlag
-          ...localGet(7), ...i32Const(0), ...localGet(2), 0x6b, ...localGet(2), ...callFn(1),
-          ...localSet(8),
-          ...localGet(6), ...localGet(8), ...i32Store(6144),
-          ...localGet(5), ...i32Const(1), 0x6a, ...localSet(5),
-        0x05, // else
-          ...localGet(6), ...i32Const(0), ...i32Store(6144),
-        0x0b,
-        ...localGet(4), ...i32Const(1), 0x6a, ...localSet(4),
-        0x0c, 0x00, // br $cont
-      0x0b,
-    0x0b,
-    ...localGet(5),
-    0x0b,
-  ];
-
-  // fn 4: wb_neural_risk_q15(featPtr: p0, weightsPtr: p1) -> i32
-  // Locals: 1 group of 5 i32s: l2=j, l3=i, l4=acc, l5=scratchBase, l6=wOff
-  const body4 = [
-    0x01, 0x05, 0x7f,
-    ...localGet(1), ...i32Const(1280), 0x6a, ...localSet(5), // scratchBase = weightsPtr + 1280
-    // Layer 1: j = 0..15
-    ...i32Const(0), ...localSet(2),
-    0x02, 0x40,
-      0x03, 0x40,
-        ...localGet(2), ...i32Const(16), 0x4e, 0x0d, 0x01,
-        // acc = mem[weightsPtr + (144 + j)*4]
-        ...localGet(1), ...localGet(2), ...i32Const(2), 0x74, 0x6a, ...i32Load(144 * 4), ...localSet(4),
-        ...i32Const(0), ...localSet(3),
-        0x02, 0x40,
-          0x03, 0x40,
-            ...localGet(3), ...i32Const(9), 0x4e, 0x0d, 0x01,
-            // f = mem[featPtr + i*4]
-            ...localGet(0), ...localGet(3), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
-            // w = mem[weightsPtr + (j*9 + i)*4]
-            ...localGet(1),
-              ...localGet(2), ...i32Const(9), 0x6c, ...localGet(3), 0x6a, ...i32Const(2), 0x74,
-            0x6a, ...i32Load(0),
-            ...callFn(2),
-            ...localGet(4), 0x6a, ...localSet(4),
-            ...localGet(3), ...i32Const(1), 0x6a, ...localSet(3),
-            0x0c, 0x00,
-          0x0b,
-        0x0b,
-        // h1[j] = acc > 0 ? clamp(acc, 0, Q15_MAX) : 0
-        ...localGet(5), ...localGet(2), ...i32Const(2), 0x74, 0x6a,
-        ...localGet(4), ...i32Const(0), 0x4a, 0x04, 0x7f,
-          ...localGet(4), ...i32Const(0), ...i32Const(Q15_MAX), ...callFn(1),
-        0x05,
-          ...i32Const(0),
-        0x0b,
-        ...i32Store(0),
-        ...localGet(2), ...i32Const(1), 0x6a, ...localSet(2),
-        0x0c, 0x00,
-      0x0b,
-    0x0b,
-    // Layer 2: j = 0..7
-    ...i32Const(0), ...localSet(2),
-    0x02, 0x40,
-      0x03, 0x40,
-        ...localGet(2), ...i32Const(8), 0x4e, 0x0d, 0x01,
-        // acc = mem[weightsPtr + (288 + j)*4]
-        ...localGet(1), ...localGet(2), ...i32Const(2), 0x74, 0x6a, ...i32Load(288 * 4), ...localSet(4),
-        ...i32Const(0), ...localSet(3),
-        0x02, 0x40,
-          0x03, 0x40,
-            ...localGet(3), ...i32Const(16), 0x4e, 0x0d, 0x01,
-            // h1[i] = mem[scratchBase + i*4]
-            ...localGet(5), ...localGet(3), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
-            // w2 = mem[weightsPtr + (160 + j*16 + i)*4]
-            ...localGet(1),
-              ...localGet(2), ...i32Const(4), 0x74, ...localGet(3), 0x6a, ...i32Const(2), 0x74,
-            0x6a, ...i32Load(160 * 4),
-            ...callFn(2),
-            ...localGet(4), 0x6a, ...localSet(4),
-            ...localGet(3), ...i32Const(1), 0x6a, ...localSet(3),
-            0x0c, 0x00,
-          0x0b,
-        0x0b,
-        // h2[j] at scratchBase + 64 + j*4
-        ...localGet(5), ...localGet(2), ...i32Const(2), 0x74, 0x6a,
-        ...localGet(4), ...i32Const(0), 0x4a, 0x04, 0x7f,
-          ...localGet(4), ...i32Const(0), ...i32Const(Q15_MAX), ...callFn(1),
-        0x05,
-          ...i32Const(0),
-        0x0b,
-        ...i32Store(64),
-        ...localGet(2), ...i32Const(1), 0x6a, ...localSet(2),
-        0x0c, 0x00,
-      0x0b,
-    0x0b,
-    // Output layer: acc = weights[304]
-    ...localGet(1), ...i32Load(304 * 4), ...localSet(4),
-    ...i32Const(0), ...localSet(3),
-    0x02, 0x40,
-      0x03, 0x40,
-        ...localGet(3), ...i32Const(8), 0x4e, 0x0d, 0x01,
-        ...localGet(5), ...localGet(3), ...i32Const(2), 0x74, 0x6a, ...i32Load(64),
-        ...localGet(1), ...localGet(3), ...i32Const(2), 0x74, 0x6a, ...i32Load(296 * 4),
-        ...callFn(2),
-        ...localGet(4), 0x6a, ...localSet(4),
-        ...localGet(3), ...i32Const(1), 0x6a, ...localSet(3),
-        0x0c, 0x00,
-      0x0b,
-    0x0b,
-    // sigmoid(clamp(acc, Q15_MIN, Q15_MAX)) = clamp((logit + 32768) >> 1, 0, Q15_MAX)
-    ...localGet(4), ...i32Const(Q15_MIN), ...i32Const(Q15_MAX), ...callFn(1),
-    ...i32Const(32768), 0x6a, ...i32Const(1), 0x75,
-    ...i32Const(0), ...i32Const(Q15_MAX), ...callFn(1),
+    0x41, ...encodeSleb128(16384),
+    0x6a, // i32.add
+    0x41, 0x0f,
+    0x75, // i32.shr_s
+    0x41, ...encodeSleb128(Q15_MIN), 0x41, ...encodeSleb128(Q15_MAX), 0x10, 0x01,
     0x0b,
   ];
 
   const codePayload = [
-    5,
+    3,
     ...encodeUleb128(body0.length), ...body0,
     ...encodeUleb128(body1.length), ...body1,
     ...encodeUleb128(body2.length), ...body2,
-    ...encodeUleb128(body3.length), ...body3,
-    ...encodeUleb128(body4.length), ...body4,
   ];
   const codeSection = encodeWasmSection(10, codePayload);
 
@@ -276,7 +112,6 @@ function buildWorkbenchWasmBytes(): Uint8Array {
     0x01, 0x00, 0x00, 0x00,
     ...typeSection,
     ...funcSection,
-    ...memorySection,
     ...exportSection,
     ...codeSection,
   ]);
@@ -289,8 +124,6 @@ let cachedWasmCheck: {
   magicHex: string;
   clampParity: boolean;
   mulParity: boolean;
-  batchGateParity: boolean;
-  neuralRiskParity: boolean;
 } | null = null;
 
 export async function verifyWasmCoreParity(): Promise<{
@@ -298,32 +131,20 @@ export async function verifyWasmCoreParity(): Promise<{
   magicHex: string;
   clampParity: boolean;
   mulParity: boolean;
-  batchGateParity: boolean;
-  neuralRiskParity: boolean;
 }> {
   if (cachedWasmCheck) return cachedWasmCheck;
   try {
     if (typeof WebAssembly === 'undefined') {
-      cachedWasmCheck = {
-        ready: false,
-        magicHex: '00000000',
-        clampParity: false,
-        mulParity: false,
-        batchGateParity: false,
-        neuralRiskParity: false,
-      };
+      cachedWasmCheck = { ready: false, magicHex: '00000000', clampParity: false, mulParity: false };
       return cachedWasmCheck;
     }
     const wasmBytes = new Uint8Array(WORKBENCH_WASM_BYTES);
     const wasmModule = await WebAssembly.compile(wasmBytes);
     const wasmInstance = await WebAssembly.instantiate(wasmModule);
     const exports = wasmInstance.exports as {
-      memory?: WebAssembly.Memory;
       wb_zvm1_magic?: () => number;
       wb_clamp_q15?: (x: number, lo: number, hi: number) => number;
       wb_mul_q15?: (a: number, b: number) => number;
-      wb_batch_gate_q15?: (count: number, eps: number, maxDelta: number, maxResync: number) => number;
-      wb_neural_risk_q15?: (featPtr: number, weightsPtr: number) => number;
     };
     const magic = (exports.wb_zvm1_magic?.() ?? 0) >>> 0;
     const clampedHi = exports.wb_clamp_q15?.(12000, -4096, 4096) ?? 0;
@@ -343,71 +164,15 @@ export async function verifyWasmCoreParity(): Promise<{
     ];
     const mulParity = mulCases.every(([a, b]) => (exports.wb_mul_q15?.(a, b) ?? 0) === mulQ15(a, b));
 
-    let batchGateParity = false;
-    let neuralRiskParity = false;
-    if (exports.memory && exports.wb_batch_gate_q15 && exports.wb_neural_risk_q15) {
-      const i32View = new Int32Array(exports.memory.buffer);
-      const u32View = new Uint32Array(exports.memory.buffer);
-      const tileN = 32;
-      const eps = 128;
-      const maxDelta = 2048;
-      const maxResync = 16;
-      const expectedDeltas: number[] = [];
-      let expectedDiv = 0;
-
-      for (let i = 0; i < tileN; i++) {
-        const actual = clampQ15(((i * 713) % 16000) - 8000);
-        const pred = clampQ15(((i * 419) % 14000) - 7000);
-        const ticks = (i * 5) % 20;
-        i32View[i] = actual;
-        i32View[512 + i] = pred;
-        u32View[1024 + i] = ticks >>> 0;
-        const diff = (actual - pred) | 0;
-        const isDiv = Math.abs(diff) > eps || ticks >= maxResync;
-        if (isDiv) {
-          expectedDiv += 1;
-          expectedDeltas.push(clampQ15(diff, -maxDelta, maxDelta));
-        } else {
-          expectedDeltas.push(0);
-        }
-      }
-      const wasmDivCount = exports.wb_batch_gate_q15(tileN, eps, maxDelta, maxResync);
-      batchGateParity =
-        wasmDivCount === expectedDiv &&
-        expectedDeltas.every((exp, idx) => i32View[1536 + idx] === exp);
-
-      const featPtr = 8192;
-      const weightsPtr = 8320;
-      const sampleFeat = [4096, 8192, 16384, 21000, 32767, 12000, 6400, 14000, 0];
-      for (let i = 0; i < 9; i++) {
-        i32View[(featPtr >> 2) + i] = sampleFeat[i];
-      }
-      for (let i = 0; i < DEFAULT_RISK_MLP_WEIGHTS.length; i++) {
-        i32View[(weightsPtr >> 2) + i] = DEFAULT_RISK_MLP_WEIGHTS[i];
-      }
-      const wasmRisk = exports.wb_neural_risk_q15(featPtr, weightsPtr);
-      const tsRisk = neuralDispatchRiskQ15(sampleFeat, DEFAULT_RISK_MLP_WEIGHTS);
-      neuralRiskParity = wasmRisk === tsRisk;
-    }
-
     cachedWasmCheck = {
-      ready: magic === 0x314d565a && clampParity && mulParity && batchGateParity && neuralRiskParity,
+      ready: magic === 0x314d565a && clampParity && mulParity,
       magicHex: `0x${magic.toString(16).toUpperCase().padStart(8, '0')}`,
       clampParity,
       mulParity,
-      batchGateParity,
-      neuralRiskParity,
     };
     return cachedWasmCheck;
   } catch {
-    cachedWasmCheck = {
-      ready: false,
-      magicHex: '00000000',
-      clampParity: false,
-      mulParity: false,
-      batchGateParity: false,
-      neuralRiskParity: false,
-    };
+    cachedWasmCheck = { ready: false, magicHex: '00000000', clampParity: false, mulParity: false };
     return cachedWasmCheck;
   }
 }
@@ -576,47 +341,38 @@ export function computeLocalKummerWitnesses(digestHex: string): Array<{
 }
 
 /**
- * QuantumTrussSpacetime `QTS.lean` Discrete Regge Ricci Curvature + Zeno Horizon Check.
+ * Surprise Spacetime curvature (formerly a fixed-constant Regge estimate).
+ *
+ * Curvature now comes from the world model's real prediction error: each link between spatial
+ * neighbours carries the mean surprise |actual - pred| / ε of its two tiles, over the whole lattice.
+ * A lattice the model predicts well is flat; training the predictor flattens it. Links touching
+ * anchor tiles keep the "wormhole" label for the overlay, with no extra curvature added.
+ * The Zeno horizon check is unchanged.
  */
 export function computeReggeCurvature(
   tiles: TileFrame4D[],
   anchorTileIds: number[],
   cycleNs: number,
+  epsQ15 = 96,
 ): ReggeCurvatureReport {
-  const anchorSet = new Set(anchorTileIds);
-  const strutRicciValues: ReggeCurvatureReport['strutRicciValues'] = [];
-  let actionSum = 0;
-  let maxCurved = 0;
-
-  const limit = Math.min(tiles.length, 32);
-  for (let i = 0; i < limit; i++) {
-    const a = tiles[i];
-    const b = tiles[(i + 1) % tiles.length];
-    const isWormhole = anchorSet.has(a.tileId) || anchorSet.has(b.tileId);
-    const errDelta = Math.abs(a.actualQ15 - b.actualQ15) / 32768;
-    const areaP = isWormhole ? 0.42 : 1.0;
-    const deficit = (isWormhole ? 0.38 : 0.09) + errDelta * 1.15;
-    const ricci = (2 * deficit) / areaP;
-    actionSum += areaP * ricci;
-    if (ricci > maxCurved) maxCurved = ricci;
-    if (i < 16) {
-      strutRicciValues.push({
-        tileA: a.tileId,
-        tileB: b.tileId,
-        kind: isWormhole ? 'wormhole' : 'regular',
-        ricci: Number(ricci.toFixed(3)),
-      });
-    }
-  }
-
+  const field = computeSurpriseField(tiles, anchorTileIds, epsQ15);
   const zenoHorizonBoundNs = 1000; // 1 us cycle floor * 2 factor
   return {
-    totalAction: Number(actionSum.toFixed(3)),
-    meanRicciScalar: Number((actionSum / Math.max(1, limit)).toFixed(3)),
-    maxCurvatureCurvedLink: Number(maxCurved.toFixed(3)),
+    totalAction: field.totalAction,
+    meanRicciScalar: field.meanCurvature,
+    maxCurvatureCurvedLink: field.maxCurvature,
     zenoHorizonBoundNs,
     zenoAdmissible: cycleNs < zenoHorizonBoundNs * 2,
-    strutRicciValues,
+    strutRicciValues: field.links.map((l) => ({
+      tileA: l.tileA,
+      tileB: l.tileB,
+      kind: l.kind,
+      ricci: l.curvature,
+    })),
+    flatnessPct: field.flatnessPct,
+    linkCount: field.linkCount,
+    meanSurpriseQ15: field.meanSurpriseQ15,
+    hotspots: field.hotspots,
   };
 }
 

@@ -3,9 +3,11 @@ import { Layers, Play, RotateCcw, Sparkles } from 'lucide-react';
 import {
   JEPA_AXIS_LABELS,
   JepaConfig,
+  JepaMaskMode,
   JepaWorldModelState,
 } from '../engine/jepaEngine';
 import { GateEnvelope } from '../types/workbench';
+import { Button, Disclosure, Panel, PanelHeader, Segmented, Stat, StatRow } from './neural/NeuralUi';
 
 interface JepaWorldModelSectionProps {
   jepaConfig: JepaConfig;
@@ -31,6 +33,12 @@ const TAU_OPTIONS: Array<{ value: 0.99 | 0.996 | 0.999; label: string }> = [
 ];
 
 const HORIZON_OPTIONS = [2, 4, 6, 8] as const;
+
+const MASK_MODE_OPTIONS: Array<{ value: JepaMaskMode; label: string; title: string }> = [
+  { value: 'spacetime', label: 'Spacetime tubes', title: 'Hide whole regions of space across two time slabs' },
+  { value: 'surprise', label: 'Surprise first', title: 'Curriculum: hide the tiles the model gets most wrong' },
+  { value: 'blocks', label: 'Tile blocks', title: 'Original rotating 4-tile blocks' },
+];
 
 export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
   jepaConfig,
@@ -71,180 +79,124 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
   const activeCtx = jepaState.contextLatentQ15[activeAxisIdx] ?? 0;
 
   return (
-    <section className="rounded-xl border border-white/[0.1] bg-[#181A21]/92 p-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-medium text-[#FF5516]">
-            <Layers className="h-3.5 w-3.5" />
-            <span>JEPA Quantum World Model · Joint-Embedding Predictive Architecture</span>
-          </div>
-          <h2 className="mt-1 font-display text-base font-semibold text-white">
-            Latent-Space Prediction Without Statevector Reconstruction
-          </h2>
-          <p className="mt-0.5 max-w-3xl text-xs text-[#9499A8]">
-            Encodes context tiles via online encoder E_θ and masked target patches via stop-gradient EMA target encoder E_θ̄. Predicts future latent coordinates P_φ(s_x, z) → ŝ_y while filtering raw quantum shot noise and guarding against VICReg representation collapse.
-          </p>
-        </div>
+    <Panel>
+      <PanelHeader
+        icon={<Layers className="h-4 w-4" />}
+        title="World model"
+        description="Predicts where your quantum system is heading in a compact 8-number latent space, instead of rebuilding the full state. Step it forward or shake it to see how well it tracks."
+        actions={
+          <>
+            <Button variant="primary" icon={<Play className="h-3.5 w-3.5" />} onClick={onStepRollout}>
+              Step forward
+            </Button>
+            <Button icon={<Sparkles className="h-3.5 w-3.5" />} onClick={onInjectPerturbation}>
+              Inject shift
+            </Button>
+            <Button
+              variant="ghost"
+              icon={<RotateCcw className="h-3.5 w-3.5" />}
+              onClick={onResetEncoders}
+              title="Reset JEPA online & EMA encoders"
+              aria-label="Reset JEPA encoders"
+            >
+              Reset
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onStepRollout}
-            className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-[#FF5516]/60"
-          >
-            <Play className="h-3.5 w-3.5 text-[#FF5516]" />
-            <span>Step Rollout</span>
-          </button>
-          <button
-            type="button"
-            onClick={onInjectPerturbation}
-            className="flex items-center gap-1.5 rounded-lg bg-[#FF5516] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#FF6A33]"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Inject Latent Shift</span>
-          </button>
-          <button
-            type="button"
-            onClick={onSelectJepaKernel}
-            className="rounded-lg border border-white/[0.12] bg-[#111319] px-3 py-1.5 font-mono text-[11px] text-[#D4D6DF] transition-colors hover:border-[#FF5516]/60 hover:text-white"
-          >
-            WGSL JEPA Kernel
-          </button>
-          <button
-            type="button"
-            onClick={onResetEncoders}
-            className="rounded-lg border border-white/[0.1] bg-[#111319] p-1.5 text-[#9499A8] transition-colors hover:text-white"
-            title="Reset JEPA online & EMA encoders"
-            aria-label="Reset JEPA encoders"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-        </div>
+      <div className="mt-5">
+        <StatRow>
+          <Stat
+            label="Prediction match"
+            value={`${jepaState.latentCosinePct}%`}
+            hint={`energy ${jepaState.latentEnergyQ15} Q15`}
+            tone={jepaState.latentCosinePct >= 90 ? 'positive' : 'warning'}
+          />
+          <Stat
+            label="Collapse guard"
+            value={jepaState.vicregHealthy ? 'Healthy' : 'Low variance'}
+            hint={`σ ${jepaState.vicregStdQ15} · cov ${jepaState.vicregCovariancePenalty}`}
+            tone={jepaState.vicregHealthy ? 'positive' : 'warning'}
+          />
+          <Stat label="Shot-noise filtered" value={`${jepaState.shotNoiseInvariancePct}%`} hint="jitter suppressed" />
+          <Stat
+            label="Stays in bound"
+            value={`${jepaState.torchLeanLatentBoundPct}%`}
+            hint={`over ${jepaConfig.rolloutHorizon} ticks`}
+            tone={jepaState.torchLeanLatentBoundPct === 100 ? 'positive' : 'warning'}
+          />
+        </StatRow>
       </div>
 
-      {/* Hyperparameter Segmented Controls */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3.5">
-        <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
-          <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5">
-            {MASK_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => onUpdateConfig({ maskRatio: opt.value })}
-                className={`rounded px-2.5 py-1 whitespace-nowrap transition-colors ${
-                  jepaConfig.maskRatio === opt.value
-                    ? 'bg-[#FF5516] text-white'
-                    : 'text-[#8E8E98] hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+      <Disclosure
+        className="mt-4"
+        title="Training settings"
+        summary={`${jepaConfig.maskMode ?? 'blocks'} mask ${Math.round(jepaConfig.maskRatio * 100)}% · τ ${jepaConfig.emaMomentum} · horizon ${jepaConfig.rolloutHorizon} · tick ${jepaState.tick}`}
+      >
+        <div className="mb-4">
+          <div className="mb-1.5 text-[11.5px] text-[#8E94A4]">What to hide</div>
+          <Segmented
+            ariaLabel="Mask mode"
+            size="sm"
+            value={jepaConfig.maskMode ?? 'blocks'}
+            onChange={(v) => onUpdateConfig({ maskMode: v })}
+            options={MASK_MODE_OPTIONS}
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <div className="mb-1.5 text-[11.5px] text-[#8E94A4]">Masked share of input</div>
+            <Segmented
+              ariaLabel="Mask ratio"
+              mono
+              size="sm"
+              value={jepaConfig.maskRatio}
+              onChange={(v) => onUpdateConfig({ maskRatio: v })}
+              options={MASK_OPTIONS.map((o) => ({ value: o.value, label: o.label.replace('Mask ', '') }))}
+            />
           </div>
-
-          <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5">
-            {TAU_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => onUpdateConfig({ emaMomentum: opt.value })}
-                className={`rounded px-2.5 py-1 whitespace-nowrap transition-colors ${
-                  jepaConfig.emaMomentum === opt.value
-                    ? 'bg-[#FF5516] text-white font-medium'
-                    : 'text-[#8E8E98] hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div>
+            <div className="mb-1.5 text-[11.5px] text-[#8E94A4]">Target smoothing (EMA τ)</div>
+            <Segmented
+              ariaLabel="EMA momentum"
+              mono
+              size="sm"
+              value={jepaConfig.emaMomentum}
+              onChange={(v) => onUpdateConfig({ emaMomentum: v })}
+              options={TAU_OPTIONS.map((o) => ({ value: o.value, label: o.label.replace('τ=', '') }))}
+            />
           </div>
-
-          <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5">
-            {HORIZON_OPTIONS.map((h) => (
-              <button
-                key={h}
-                type="button"
-                onClick={() => onUpdateConfig({ rolloutHorizon: h })}
-                className={`rounded px-2.5 py-1 whitespace-nowrap transition-colors ${
-                  jepaConfig.rolloutHorizon === h
-                    ? 'bg-[#FF5516] text-white font-medium'
-                    : 'text-[#8E8E98] hover:text-white'
-                }`}
-              >
-                H={h}
-              </button>
-            ))}
+          <div>
+            <div className="mb-1.5 text-[11.5px] text-[#8E94A4]">Look-ahead (ticks)</div>
+            <Segmented
+              ariaLabel="Rollout horizon"
+              mono
+              size="sm"
+              value={jepaConfig.rolloutHorizon}
+              onChange={(v) => onUpdateConfig({ rolloutHorizon: v })}
+              options={HORIZON_OPTIONS.map((h) => ({ value: h, label: String(h) }))}
+            />
           </div>
         </div>
-
-        <div className="flex items-center gap-2 font-mono text-[11px] text-[#8E8E98] tabular-nums">
-          <span>Tick {jepaState.tick}</span>
-          <span aria-hidden="true">·</span>
-          <span>Context {jepaState.contextPatchCount} blocks</span>
-          <span aria-hidden="true">·</span>
-          <span>Target EMA {jepaState.targetPatchCount} blocks</span>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-[11px] tabular-nums text-[#7E8494]">
+            {jepaState.contextPatchCount} context blocks · {jepaState.targetPatchCount} target blocks
+          </span>
+          <Button size="sm" onClick={onSelectJepaKernel}>
+            Benchmark the JEPA GPU kernel
+          </Button>
         </div>
-      </div>
-
-      {/* 4 Precision KPI Metrics (Unboxed Hairline Dividers) */}
-      <div className="mt-4 grid grid-cols-2 divide-y divide-white/[0.06] border-b border-white/[0.08] pb-3.5 font-mono text-xs tabular-nums sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-        <div className="py-1.5 sm:py-0 sm:pr-4">
-          <div className="text-[11px] text-[#8C919F]">Latent Energy D(s_y, ŝ_y)</div>
-          <div className="mt-1 text-base font-semibold text-white">
-            {jepaState.latentEnergyQ15} <span className="text-xs font-normal text-[#8E8E98]">Q15</span>
-          </div>
-          <div className="mt-0.5 text-[10.5px] text-emerald-400">
-            Cosine alignment {jepaState.latentCosinePct}%
-          </div>
-        </div>
-
-        <div className="py-1.5 sm:py-0 sm:px-4">
-          <div className="text-[11px] text-[#8C919F]">VICReg Collapse Guard</div>
-          <div
-            className={`mt-1 text-base font-semibold ${
-              jepaState.vicregHealthy ? 'text-emerald-400' : 'text-amber-400'
-            }`}
-          >
-            σ={jepaState.vicregStdQ15}
-          </div>
-          <div className="mt-0.5 text-[10.5px] text-[#8C919F]">
-            {jepaState.vicregHealthy ? 'Nominal' : 'Low-Var'} · cov {jepaState.vicregCovariancePenalty}
-          </div>
-        </div>
-
-        <div className="py-1.5 sm:py-0 sm:px-4">
-          <div className="text-[11px] text-[#8C919F]">Shot-Noise Invariance</div>
-          <div className="mt-1 text-base font-semibold text-[#FF5516]">
-            {jepaState.shotNoiseInvariancePct}%
-          </div>
-          <div className="mt-0.5 text-[10.5px] text-[#8C919F]">
-            Jitter suppressed vs raw state
-          </div>
-        </div>
-
-        <div className="py-1.5 sm:py-0 sm:pl-4">
-          <div className="text-[11px] text-[#8C919F]">TorchLean Latent Tube</div>
-          <div
-            className={`mt-1 text-base font-semibold ${
-              jepaState.torchLeanLatentBoundPct === 100 ? 'text-emerald-400' : 'text-amber-400'
-            }`}
-          >
-            {jepaState.torchLeanLatentBoundPct}%
-          </div>
-          <div className="mt-0.5 text-[10.5px] text-[#8C919F]">
-            Bounded across H={jepaConfig.rolloutHorizon} ticks
-          </div>
-        </div>
-      </div>
+      </Disclosure>
 
       {/* Main Split: 8D Latent Alignment Chart + Multi-Step Rollout & Patch Mask Map */}
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Left: 8D Latent Coordinate Alignment (s_y_hat vs s_y EMA Target) */}
         <div className="rounded-lg border border-white/[0.08] bg-[#111319] p-3.5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-            <span className="text-[#D4D6DF]">8D Q15 Latent Space (ŝ_y Predicted vs s_y EMA Target)</span>
+            <span className="text-[#D4D6DF]">Predicted vs target, per latent axis</span>
             <div className="flex items-center gap-3 text-[#8C919F] tabular-nums">
-              <span className="text-[#FF5516]">■ ŝ_y Pred</span>
+              <span className="text-emphasis">■ ŝ_y Pred</span>
               <span className="text-emerald-400">◆ s_y Target EMA</span>
             </div>
           </div>
@@ -309,13 +261,13 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
                     width={22}
                     height={Math.max(2, predH)}
                     rx={2}
-                    fill="#FF5516"
+                    fill="#B68D76"
                     fillOpacity={isSelected ? 0.95 : 0.72}
                   />
                   {/* EMA target diamond marker */}
                   <polygon
                     points={`${colX + 17},${targetY - 5} ${colX + 23},${targetY} ${colX + 17},${targetY + 5} ${colX + 11},${targetY}`}
-                    fill="#34D399"
+                    fill="#9ABFAA"
                     stroke="#0B0D12"
                     strokeWidth="1"
                   />
@@ -338,7 +290,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
             <span className="text-white">
               Axis {JEPA_AXIS_LABELS[activeAxisIdx]}: s_x={activeCtx}
             </span>
-            <span className="text-[#FF5516]">ŝ_y={activePred}</span>
+            <span className="text-emphasis">ŝ_y={activePred}</span>
             <span className="text-emerald-400">s_y(EMA)={activeTarget}</span>
             <span className="text-[#8C919F]">|Δ|={Math.abs(activeTarget - activePred)} Q15</span>
           </div>
@@ -348,7 +300,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
         <div className="flex flex-col justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#111319] p-3.5 lg:col-span-5">
           <div>
             <div className="flex items-center justify-between text-[11px] font-mono">
-              <span className="text-[#D4D6DF]">Latent Rollout Energy vs TorchLean Bound</span>
+              <span className="text-[#D4D6DF]">Prediction error vs proven bound</span>
               <span className="text-[#8C919F] tabular-nums">1..{jepaConfig.rolloutHorizon} ticks</span>
             </div>
 
@@ -365,7 +317,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
                   {/* TorchLean upper latent bound curve */}
                   <polyline
                     fill="none"
-                    stroke="#34D399"
+                    stroke="#9ABFAA"
                     strokeWidth="1.5"
                     strokeDasharray="4 3"
                     points={jepaState.rolloutSteps
@@ -379,7 +331,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
                   {/* Predicted JEPA rollout energy curve */}
                   <polyline
                     fill="none"
-                    stroke="#FF5516"
+                    stroke="#B68D76"
                     strokeWidth="2"
                     points={jepaState.rolloutSteps
                       .map((step, i) => {
@@ -398,7 +350,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
                           cx={x}
                           cy={y}
                           r="3.2"
-                          fill={step.withinBound ? '#FF5516' : '#F43F5E'}
+                          fill={step.withinBound ? '#B68D76' : '#B77C79'}
                           stroke="#111319"
                           strokeWidth="1"
                         />
@@ -423,7 +375,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
           {/* 32-Patch Spatio-Temporal Mask Partition */}
           <div className="border-t border-white/[0.06] pt-2.5">
             <div className="flex items-center justify-between font-mono text-[10.5px] text-[#8C919F]">
-              <span>4D Tile Block Masking (32 Patches)</span>
+              <span>Which patches the model sees vs predicts</span>
               <span>Context · Masked Target · Shift</span>
             </div>
             <div className="mt-2 grid grid-cols-8 gap-1 sm:grid-cols-[repeat(16,minmax(0,1fr))]">
@@ -441,7 +393,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
                     kind === 0
                       ? 'border-white/[0.08] bg-[#1C2029]'
                       : kind === 2
-                      ? 'border-[#FF5516]/80 bg-[#FF5516]'
+                      ? 'border-line-strong bg-accent-muted'
                       : 'border-emerald-500/45 bg-emerald-500/25'
                   }`}
                 />
@@ -450,6 +402,6 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
           </div>
         </div>
       </div>
-    </section>
+    </Panel>
   );
 };

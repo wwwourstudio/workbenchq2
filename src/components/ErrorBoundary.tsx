@@ -41,7 +41,7 @@ export class ErrorBoundary extends React.Component<
     let safeMessage = raw;
     if (isModuleFetchError) {
       safeMessage =
-        'A workspace module fell out of sync after an update. Click Reload WorkBench or wait a moment for automatic recovery.';
+        'A workspace module fell out of sync after an update. Click Reload WorkBenchQ or wait a moment for automatic recovery.';
     } else if (raw.startsWith('{') && raw.includes('"operationType"')) {
       try {
         const parsed = JSON.parse(raw) as {
@@ -107,7 +107,7 @@ export class ErrorBoundary extends React.Component<
         <div className="flex min-h-screen items-center justify-center bg-[#050505] p-6 text-white">
           <div className="w-full max-w-lg rounded-lg border border-rose-500/40 bg-[#0B0B0E] p-6">
             <h1 className="font-display text-lg font-semibold text-white">
-              WorkBench Runtime Notice
+              WorkBenchQ Runtime Notice
             </h1>
             <p className="mt-2 font-mono text-xs leading-relaxed text-rose-300 break-words">
               {this.state.message}
@@ -116,7 +116,7 @@ export class ErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={this.handleSoftRetry}
-                className="rounded-md bg-[#FF5516] px-4 py-2 text-xs font-medium text-white hover:bg-[#FF6A33]"
+                className="rounded-md bg-control px-4 py-2 text-xs font-medium text-white hover:bg-accent"
               >
                 Retry View
               </button>
@@ -125,7 +125,7 @@ export class ErrorBoundary extends React.Component<
                 onClick={() => window.location.reload()}
                 className="rounded-md border border-white/[0.14] bg-[#141418] px-4 py-2 text-xs font-medium text-[#D4D4DC] hover:text-white"
               >
-                Reload WorkBench
+                Reload WorkBenchQ
               </button>
             </div>
           </div>

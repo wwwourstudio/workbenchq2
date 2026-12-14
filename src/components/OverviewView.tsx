@@ -55,6 +55,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const wireSilencePct = latestReport ? latestReport.silentWirePct.toFixed(1) : '90.6';
   const errorReductionPct = abBenchmark.errorReductionPct.toFixed(1);
   const latestWindow = sealedWindows[sealedWindows.length - 1];
+  const latestProvedMs = [...sealedWindows].reverse().find((w) => w.snarkStatus === 'verified')?.proofLatencyMs ?? null;
 
   // Dynamic comparison points driven by current envelope & benchmark state
   const xLabels = ['16', '64', '128', '256', '512', '1024'];
@@ -93,7 +94,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('viewport')}
-              className="rounded-md bg-[#FF5516] px-5 py-2.5 text-[13.5px] font-medium text-white transition-colors hover:bg-[#FF6A33]"
+              className="rounded-md bg-control px-5 py-2.5 text-[13.5px] font-medium text-white transition-colors hover:bg-accent"
             >
               Open Live Viewport
             </button>
@@ -109,7 +110,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           {/* Signature HydraDB Inline CLI Command Bar */}
           <div className="mt-6 max-w-xl rounded-md border border-white/[0.09] bg-[#181A21]/92 p-1.5">
             <div className="flex items-center gap-2">
-              <span className="pl-2.5 font-mono text-xs text-[#FF5516]">&gt;</span>
+              <span className="pl-2.5 font-mono text-xs text-emphasis">&gt;</span>
               <input
                 type="text"
                 value={quickCmd}
@@ -131,7 +132,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <button
                 type="button"
                 onClick={() => onRunQuickCommand(quickCmd)}
-                className="flex items-center gap-1 rounded bg-white/[0.08] px-2.5 py-1.5 font-mono text-[11px] font-medium text-white hover:bg-[#FF5516]"
+                className="flex items-center gap-1 rounded bg-white/[0.08] px-2.5 py-1.5 font-mono text-[11px] font-medium text-white hover:bg-accent"
               >
                 <Play className="h-3 w-3" />
                 <span>Run</span>
@@ -210,7 +211,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         {/* Complete Architecture Flow */}
         <div className="mt-12 border-t border-white/[0.08] pt-8">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[#FF5516]">Signal flow architecture</span>
+            <span className="text-xs font-medium text-emphasis">Signal flow architecture</span>
             <span className="font-mono text-[11px] text-[#6B6B76] tabular-nums">
               Inspect live subsystem · Tick {latestReport?.tick ?? 1}
             </span>
@@ -220,7 +221,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('viewport')}
-              className="lg:col-span-2 rounded-lg border border-white/[0.085] bg-[#181A21]/92 p-4 text-left transition-colors hover:border-[#FF5516]/60"
+              className="lg:col-span-2 rounded-lg border border-white/[0.085] bg-[#181A21]/92 p-4 text-left transition-colors hover:border-accent/60"
             >
               <div className="text-xs font-medium text-white">4D Slab Ingress</div>
               <div className="mt-1 font-mono text-[11px] text-[#8E8E98] tabular-nums">
@@ -229,30 +230,30 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </button>
 
             <div className="hidden lg:flex lg:col-span-1 items-center justify-center">
-              <div className="h-[1px] w-full border-t border-dashed border-[#FF5516]/60" />
-              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#FF5516]" />
+              <div className="h-[1px] w-full border-t border-dashed border-line-strong" />
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-emphasis" />
             </div>
 
             <button
               type="button"
               onClick={() => onNavigate('viewport')}
-              className="lg:col-span-2 rounded-lg border border-[#FF5516]/45 bg-[#FF5516]/[0.09] p-4 text-left transition-colors hover:border-[#FF5516]"
+              className="lg:col-span-2 rounded-lg border border-line-strong bg-tint p-4 text-left transition-colors hover:border-accent"
             >
               <div className="text-xs font-medium text-white">4-Net Q15 Gater</div>
-              <div className="mt-1 font-mono text-[11px] text-[#FF5516] tabular-nums">
+              <div className="mt-1 font-mono text-[11px] text-emphasis tabular-nums">
                 {qpuSavedPct}% calm skipped
               </div>
             </button>
 
             <div className="hidden lg:flex lg:col-span-1 items-center justify-center">
-              <div className="h-[1px] w-full border-t border-dashed border-[#FF5516]/60" />
-              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#FF5516]" />
+              <div className="h-[1px] w-full border-t border-dashed border-line-strong" />
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-emphasis" />
             </div>
 
             <button
               type="button"
               onClick={() => onNavigate('neural')}
-              className="lg:col-span-2 rounded-lg border border-white/[0.085] bg-[#181A21]/92 p-4 text-left transition-colors hover:border-[#FF5516]/60"
+              className="lg:col-span-2 rounded-lg border border-white/[0.085] bg-[#181A21]/92 p-4 text-left transition-colors hover:border-accent/60"
             >
               <div className="text-xs font-medium text-white">Speculative Branches</div>
               <div className="mt-1 font-mono text-[11px] text-[#8E8E98] tabular-nums">
@@ -261,8 +262,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </button>
 
             <div className="hidden lg:flex lg:col-span-1 items-center justify-center">
-              <div className="h-[1px] w-full border-t border-dashed border-[#FF5516]/60" />
-              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#FF5516]" />
+              <div className="h-[1px] w-full border-t border-dashed border-line-strong" />
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-emphasis" />
             </div>
 
             <div className="lg:col-span-2 flex flex-col divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.085] bg-[#181A21]/92">
@@ -278,7 +279,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('sweeps')}
+                onClick={() => onNavigate('audit')}
                 className="px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
               >
                 <div className="text-[11.5px] font-medium text-white">WebGPU Bitmask Ring</div>
@@ -303,7 +304,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         {/* Core Runtime Strip */}
         <div className="mt-10 border-t border-white/[0.08] pt-8">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[#FF5516]">Core runtime execution planes</span>
+            <span className="text-xs font-medium text-emphasis">Core runtime execution planes</span>
             <span className="font-mono text-[11px] text-[#6B6B76]">
               Deterministic Q15, multi-node causal PQC sync, and async SNARK receipts
             </span>
@@ -356,9 +357,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
             </div>
             <div className="py-1 sm:pl-4">
-              <div className="text-[11px] text-[#8E8E98]">Async Proof (SNARK Queue)</div>
+              <div className="text-[11px] text-[#8E8E98]">Async Proof (Groth16 receipt)</div>
               <div className="mt-0.5 font-mono text-xs text-white tabular-nums">
-                {latestWindow?.proofLatencyMs ?? 12.6} ms off-thread
+                {latestProvedMs != null ? `${latestProvedMs} ms off-thread` : 'awaiting first receipt'}
               </div>
             </div>
           </div>
@@ -377,25 +378,25 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <div className="mt-8 grid grid-cols-2 divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.085] bg-[#181A21]/92 md:grid-cols-4 md:divide-x md:divide-y-0">
           <div className="p-5">
             <div className="font-display text-3xl font-semibold text-white tabular-nums sm:text-4xl">
-              {qpuSavedPct}<span className="text-lg text-[#FF5516]">%</span>
+              {qpuSavedPct}<span className="text-lg text-emphasis">%</span>
             </div>
             <div className="mt-1.5 text-xs text-[#8E8E98]">QPU Tile Calls Saved</div>
           </div>
           <div className="p-5">
             <div className="font-display text-3xl font-semibold text-white tabular-nums sm:text-4xl">
-              {readbackSavedPct}<span className="text-lg text-[#FF5516]">%</span>
+              {readbackSavedPct}<span className="text-lg text-emphasis">%</span>
             </div>
             <div className="mt-1.5 text-xs text-[#8E8E98]">Readback Compression</div>
           </div>
           <div className="p-5">
             <div className="font-display text-3xl font-semibold text-white tabular-nums sm:text-4xl">
-              {abBenchmark.speedupFactor}<span className="text-lg text-[#FF5516]">×</span>
+              {abBenchmark.speedupFactor}<span className="text-lg text-emphasis">×</span>
             </div>
             <div className="mt-1.5 text-xs text-[#8E8E98]">Hot-Path Speedup</div>
           </div>
           <div className="p-5">
             <div className="font-display text-3xl font-semibold text-white tabular-nums sm:text-4xl">
-              {errorReductionPct}<span className="text-lg text-[#FF5516]">%</span>
+              {errorReductionPct}<span className="text-lg text-emphasis">%</span>
             </div>
             <div className="mt-1.5 text-xs text-[#8E8E98]">Drift RMSE Reduction</div>
           </div>
@@ -422,7 +423,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   onClick={() => setChartTab('efficiency')}
                   className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                     chartTab === 'efficiency'
-                      ? 'bg-[#FF5516] text-white'
+                      ? 'bg-control text-white'
                       : 'text-[#8E8E98] hover:text-white'
                   }`}
                 >
@@ -433,7 +434,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   onClick={() => setChartTab('drift')}
                   className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                     chartTab === 'drift'
-                      ? 'bg-[#FF5516] text-white'
+                      ? 'bg-control text-white'
                       : 'text-[#8E8E98] hover:text-white'
                   }`}
                 >
@@ -443,7 +444,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
             <div className="flex items-center gap-5 font-mono text-[11px]">
               <span className="flex items-center gap-2 text-white">
-                <span className="inline-block h-2 w-4 bg-[#FF5516]" /> WorkBenchQ 500x
+                <span className="inline-block h-2 w-4 bg-accent-muted" /> WorkBenchQ 500x
               </span>
               <span className="flex items-center gap-2 text-[#8E8E98]">
                 <span className="inline-block h-2 w-4 bg-[#52525B]" /> Un-Gated Baseline
@@ -478,7 +479,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {/* WorkBenchQ 500x curve */}
               <polyline
                 fill="none"
-                stroke="#FF5516"
+                stroke="#B68D76"
                 strokeWidth="2.5"
                 points={toPolyline(activeSeries)}
               />
@@ -488,7 +489,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 const y = 175 - (Math.min(yMax, Math.max(0, v)) / yMax) * 145;
                 return (
                   <g key={i}>
-                    <circle cx={x} cy={y} r="3.5" fill="#FF5516" />
+                    <circle cx={x} cy={y} r="3.5" fill="#B68D76" />
                     <text x={x - 10} y="196" fill="#6B6B76" fontSize="10" fontFamily="JetBrains Mono, monospace">
                       {xLabels[i]}t
                     </text>

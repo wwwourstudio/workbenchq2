@@ -1,5 +1,6 @@
 import { ComputeBackendKind, FreivaldsResult } from '../types/workbench';
 import { mixU32 } from './hybridEngine';
+import { ComputePipelineRequest, webgpuPipelineCache } from './webgpuPipelineCache';
 
 /**
  * Zeptoverse Tiled Mod-2^32 Matrix Multiplication WGSL Compute Shader.
@@ -43,74 +44,25 @@ function fillRandomU32(arr: Uint32Array<ArrayBuffer>) {
   }
 }
 
-interface ZeptoGpuPool {
-  device: {
-    lost?: Promise<unknown>;
-    queue: { writeBuffer: (buf: unknown, off: number, data: BufferSource) => void; submit: (cmds: unknown[]) => void };
-    createShaderModule: (d: { code: string }) => unknown;
-    createComputePipeline: (d: { layout: 'auto'; compute: { module: unknown; entryPoint: string } }) => {
-      getBindGroupLayout: (i: number) => unknown;
-    };
-    createBuffer: (d: { size: number; usage: number }) => {
-      mapAsync: (m: number) => Promise<void>;
-      getMappedRange: () => ArrayBuffer;
-      unmap: () => void;
-      destroy: () => void;
-    };
-    createBindGroup: (d: { layout: unknown; entries: Array<{ binding: number; resource: { buffer: unknown } }> }) => unknown;
-    createCommandEncoder: () => {
-      beginComputePass: () => {
-        setPipeline: (p: unknown) => void;
-        setBindGroup: (i: number, bg: unknown) => void;
-        dispatchWorkgroups: (x: number, y: number, z: number) => void;
-        end: () => void;
-      };
-      copyBufferToBuffer: (s: unknown, so: number, d: unknown, doff: number, sz: number) => void;
-      finish: () => unknown;
-    };
-  };
-  pipe: { getBindGroupLayout: (i: number) => unknown };
-}
+export const ZEPTO_MATMUL_KERNEL_REQUEST: ComputePipelineRequest = {
+  label: 'zepto-matmul-mod32',
+  sourceCode: ZEPTO_MATMUL_WGSL,
+  entryPoint: 'matmul_mod32',
+  priority: 'background',
+  bindings: [
+    { binding: 0, type: 'uniform' },
+    { binding: 1, type: 'read-only-storage' },
+    { binding: 2, type: 'read-only-storage' },
+    { binding: 3, type: 'storage' },
+  ],
+};
 
-let cachedZeptoPool: ZeptoGpuPool | null = null;
-let zeptoPoolPromise: Promise<ZeptoGpuPool | null> | null = null;
+webgpuPipelineCache.registerKernel(ZEPTO_MATMUL_KERNEL_REQUEST);
 
-async function getZeptoGpuPool(): Promise<ZeptoGpuPool | null> {
-  if (cachedZeptoPool) return cachedZeptoPool;
-  if (zeptoPoolPromise) return zeptoPoolPromise;
-
-  zeptoPoolPromise = (async (): Promise<ZeptoGpuPool | null> => {
-    try {
-      const gpuApi = (navigator as unknown as {
-        gpu?: {
-          requestAdapter: () => Promise<{
-            requestDevice: () => Promise<ZeptoGpuPool['device']>;
-          } | null>;
-        };
-      })?.gpu;
-      if (!gpuApi) return null;
-      const adapter = await gpuApi.requestAdapter();
-      const device = adapter ? await adapter.requestDevice() : null;
-      if (!device) return null;
-      const mod = device.createShaderModule({ code: ZEPTO_MATMUL_WGSL });
-      const pipe = device.createComputePipeline({
-        layout: 'auto',
-        compute: { module: mod, entryPoint: 'matmul_mod32' },
-      });
-      const pool: ZeptoGpuPool = { device, pipe };
-      cachedZeptoPool = pool;
-      device.lost?.then(() => {
-        if (cachedZeptoPool === pool) cachedZeptoPool = null;
-      });
-      return pool;
-    } catch {
-      return null;
-    } finally {
-      zeptoPoolPromise = null;
-    }
-  })();
-
-  return zeptoPoolPromise;
+export function prewarmZeptoWebGpuPipeline(): Promise<boolean> {
+  return webgpuPipelineCache
+    .getOrCompilePipeline(ZEPTO_MATMUL_KERNEL_REQUEST)
+    .then((compiled) => Boolean(compiled));
 }
 
 /**
@@ -192,7 +144,7 @@ export function verifyQ15MatrixFreivalds(
 
   let d0 = 0x5a455054;
   let d1 = 0x314d565a;
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < Math.min(256, count); i++) {
     d0 = mixU32(d0, c[i]);
     d1 = mixU32(d1, c[count - 1 - i]);
   }
@@ -240,17 +192,17 @@ export async function runFreivaldsBenchmark(
   let backend: ComputeBackendKind = 'cpu';
   const tGpuStart = performance.now();
 
-  // Attempt live pooled WebGPU dispatch of ZEPTO_MATMUL_WGSL with guaranteed try/finally cleanup
+  // Attempt live shared WebGPU dispatch of ZEPTO_MATMUL_WGSL with guaranteed try/finally cleanup
   try {
-    const pool = await getZeptoGpuPool();
-    if (pool) {
-      const { device, pipe } = pool;
+    const compiled = await webgpuPipelineCache.getOrCompilePipeline(ZEPTO_MATMUL_KERNEL_REQUEST);
+    if (compiled) {
+      const { device, pipeline, bindGroupLayout } = compiled;
       const bytes = count * 4;
-      let uniformBuf: ReturnType<ZeptoGpuPool['device']['createBuffer']> | null = null;
-      let aBuf: ReturnType<ZeptoGpuPool['device']['createBuffer']> | null = null;
-      let bBuf: ReturnType<ZeptoGpuPool['device']['createBuffer']> | null = null;
-      let cBuf: ReturnType<ZeptoGpuPool['device']['createBuffer']> | null = null;
-      let readBuf: ReturnType<ZeptoGpuPool['device']['createBuffer']> | null = null;
+      let uniformBuf: GPUBuffer | null = null;
+      let aBuf: GPUBuffer | null = null;
+      let bBuf: GPUBuffer | null = null;
+      let cBuf: GPUBuffer | null = null;
+      let readBuf: GPUBuffer | null = null;
       let mapped = false;
 
       try {
@@ -265,7 +217,7 @@ export async function runFreivaldsBenchmark(
         device.queue.writeBuffer(bBuf, 0, b);
 
         const bg = device.createBindGroup({
-          layout: pipe.getBindGroupLayout(0),
+          layout: bindGroupLayout,
           entries: [
             { binding: 0, resource: { buffer: uniformBuf } },
             { binding: 1, resource: { buffer: aBuf } },
@@ -276,7 +228,7 @@ export async function runFreivaldsBenchmark(
 
         const enc = device.createCommandEncoder();
         const pass = enc.beginComputePass();
-        pass.setPipeline(pipe);
+        pass.setPipeline(pipeline);
         pass.setBindGroup(0, bg);
         const wg = Math.ceil(n / 8);
         pass.dispatchWorkgroups(wg, wg, 1);
@@ -301,7 +253,6 @@ export async function runFreivaldsBenchmark(
       }
     }
   } catch {
-    cachedZeptoPool = null;
     backend = 'cpu';
   }
 
@@ -362,7 +313,7 @@ export async function runFreivaldsBenchmark(
 
   let d0 = 0x5a455054;
   let d1 = 0x314d565a;
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < Math.min(256, count); i++) {
     d0 = mixU32(d0, c[i]);
     d1 = mixU32(d1, c[count - 1 - i]);
   }

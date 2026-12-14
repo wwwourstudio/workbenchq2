@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, X } from 'lucide-react';
+import { RotateCcw, X } from 'lucide-react';
 import { isSoftwareWebGL } from '../lib/webglCapability';
-import { BlochTraceStep, QubitBlochState, QubitNode } from '../types/workbench';
+import { QubitBlochState, QubitNode } from '../types/workbench';
 
 interface BlochSphereModalProps {
   open: boolean;
@@ -13,7 +13,6 @@ interface BlochSphereModalProps {
   hardwareNodes: QubitNode[];
   selectedQubitId: number;
   onSelectQubit: (qubitId: number) => void;
-  traceSteps?: BlochTraceStep[];
 }
 
 export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
@@ -23,42 +22,12 @@ export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
   hardwareNodes,
   selectedQubitId,
   onSelectQubit,
-  traceSteps,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const steps = traceSteps && traceSteps.length > 0 ? traceSteps : null;
-  const maxStep = steps ? steps.length - 1 : 0;
-  const [stepIdx, setStepIdx] = useState<number>(maxStep);
-  const [playing, setPlaying] = useState(false);
-
-  useEffect(() => {
-    if (open) {
-      setStepIdx(maxStep);
-      setPlaying(false);
-    }
-  }, [open, maxStep]);
-
-  useEffect(() => {
-    if (!open || !playing || !steps || steps.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setStepIdx((prev) => {
-        if (prev >= maxStep) {
-          setPlaying(false);
-          return maxStep;
-        }
-        return prev + 1;
-      });
-    }, 550);
-    return () => window.clearInterval(timer);
-  }, [open, playing, steps, maxStep]);
-
-  const clampedStep = steps ? Math.max(0, Math.min(maxStep, stepIdx)) : 0;
-  const currentTraceStep = steps ? steps[clampedStep] : null;
-  const displayedQubitStates = currentTraceStep?.qubitStates ?? qubitStates;
 
   const logicalIdx =
-    displayedQubitStates.length > 0 ? Math.abs(selectedQubitId) % displayedQubitStates.length : 0;
-  const activeState = displayedQubitStates[logicalIdx] ?? {
+    qubitStates.length > 0 ? Math.abs(selectedQubitId) % qubitStates.length : 0;
+  const activeState = qubitStates[logicalIdx] ?? {
     qubitId: 0,
     x: 0,
     y: 0,
@@ -480,14 +449,14 @@ export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
 
         <div className="no-scrollbar flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-[#08080A] px-4 py-2 sm:px-5 sm:py-2.5">
           <span className="mr-1 shrink-0 font-mono text-[11px] text-[#6B6B76]">Circuit Qubits:</span>
-          {displayedQubitStates.map((qs) => (
+          {qubitStates.map((qs) => (
             <button
               key={qs.qubitId}
               type="button"
               onClick={() => onSelectQubit(qs.qubitId)}
               className={`min-h-[36px] sm:min-h-0 shrink-0 rounded px-2.5 py-1 font-mono text-[11px] transition-colors ${
                 logicalIdx === qs.qubitId
-                  ? 'bg-[#FF5516] text-white'
+                  ? 'bg-control text-white'
                   : 'border border-white/[0.08] bg-[#111114] text-[#8E8E98] hover:text-white'
               }`}
             >
@@ -496,82 +465,14 @@ export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
           ))}
         </div>
 
-        {steps && steps.length > 1 && currentTraceStep && (
-          <div className="flex flex-wrap items-center gap-2.5 border-b border-white/[0.06] bg-[#0C0C10] px-4 py-2 sm:px-5 font-mono text-[11px] tabular-nums">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!playing && clampedStep >= maxStep) {
-                    setStepIdx(0);
-                  }
-                  setPlaying((p) => !p);
-                }}
-                aria-label={playing ? 'Pause gate evolution' : 'Play gate evolution'}
-                className="flex min-h-[36px] sm:min-h-0 items-center gap-1 rounded border border-[#FF5516]/45 bg-[#FF5516]/15 px-2.5 py-1 text-white hover:bg-[#FF5516] transition-colors"
-              >
-                {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                <span>{playing ? 'Pause' : 'Play'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPlaying(false);
-                  setStepIdx((s) => Math.max(0, s - 1));
-                }}
-                disabled={clampedStep <= 0}
-                aria-label="Previous gate step"
-                className="flex min-h-[36px] sm:min-h-0 items-center justify-center rounded border border-white/[0.1] bg-[#111114] px-2 py-1 text-[#D4D4DC] hover:text-white disabled:opacity-35"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPlaying(false);
-                  setStepIdx((s) => Math.min(maxStep, s + 1));
-                }}
-                disabled={clampedStep >= maxStep}
-                aria-label="Next gate step"
-                className="flex min-h-[36px] sm:min-h-0 items-center justify-center rounded border border-white/[0.1] bg-[#111114] px-2 py-1 text-[#D4D4DC] hover:text-white disabled:opacity-35"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <input
-              type="range"
-              min={0}
-              max={maxStep}
-              step={1}
-              value={clampedStep}
-              onChange={(e) => {
-                setPlaying(false);
-                setStepIdx(Number(e.target.value));
-              }}
-              aria-label="Gate evolution timeline scrubber"
-              className="min-w-[140px] flex-1 accent-[#FF5516]"
-            />
-
-            <div className="flex items-center gap-2 text-[#D4D4DC]">
-              <span className="text-[#8E8E98]">
-                Step {clampedStep}/{maxStep}
-              </span>
-              <span className="text-emerald-400 truncate max-w-[200px]" title={currentTraceStep.gateLabel}>
-                {currentTraceStep.gateLabel}
-              </span>
-            </div>
-          </div>
-        )}
-
         <div className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
           <div className="grid grid-cols-1 lg:grid-cols-12">
             <div className="relative border-b border-white/[0.08] lg:col-span-7 lg:border-b-0 lg:border-r">
               <div ref={mountRef} className="h-[240px] sm:h-[340px] w-full bg-[#060609]" />
               <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 sm:right-auto flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-white/[0.08] bg-[#08080C]/95 px-2.5 py-1 font-mono text-[10px] sm:text-[10.5px] text-[#8E8E98]">
                 <span>Drag to orbit 3D gimbal</span>
-                <span className="inline-flex items-center gap-1.5 text-[#FF5516]">
-                  <span className="h-0.5 w-3 bg-[#FF5516]" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-emphasis">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent-muted" aria-hidden="true" />
                   |ψ⟩ Vector
                 </span>
                 <span className="text-emerald-400">— φ Phase trace</span>
@@ -616,11 +517,11 @@ export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
               <div>
                 <div className="flex justify-between text-[11px]">
                   <span className="text-[#D4D4DC]">P(|1⟩) = |β|²</span>
-                  <span className="text-[#FF5516]">{(activeState.prob1 * 100).toFixed(1)}%</span>
+                  <span className="text-emphasis">{(activeState.prob1 * 100).toFixed(1)}%</span>
                 </div>
                 <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-[#18181D]">
                   <div
-                    className="h-full bg-[#FF5516]"
+                    className="h-full bg-accent-muted"
                     style={{ width: `${Math.min(100, activeState.prob1 * 100)}%` }}
                   />
                 </div>

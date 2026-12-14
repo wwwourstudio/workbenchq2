@@ -46,7 +46,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Formal Quantum / Lean 4',
     primaryStack: 'Lean 4 · Lake · Mathlib4 · QuantumInfo (Physlib)',
     verificationStandard: 'Total-correctness QHL with classical variables + zero-sorryAx kernel proofs',
-    workbenchMapping: 'Powers WorkBench QHoare preconditions, T-count/spacetime bounds, and LeanSpec exporter',
+    workbenchMapping: 'Powers WorkBenchQ QHoare preconditions, T-count/spacetime bounds, and LeanSpec exporter',
     auditStatus: 'partial_port',
     auditFinding:
       'Architecture & axioms mirrored with 0 sorryAx; browser exports Lean 4 specs cleanly but requires local `elan`/`lake build` to compile against live Mathlib4.',
@@ -70,7 +70,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Neuro-Symbolic Deduction',
     primaryStack: 'Python · JAX · DDAR Symbolic Engine',
     verificationStandard: 'Untrusted neural construction proposer + deterministic symbolic DDAR checker',
-    workbenchMapping: 'Mirrors WorkBench split between Neural Q15 predictor (untrusted proposer) & Lean-bounded gater (checker)',
+    workbenchMapping: 'Mirrors WorkBenchQ split between Neural Q15 predictor (untrusted proposer) & Lean-bounded gater (checker)',
     auditStatus: 'aligned',
     auditFinding:
       'Strict safety separation enforced: neural predictions are clamped inside `maxDeltaQ15` & `epsQ15` before QPU dispatch.',
@@ -85,7 +85,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     workbenchMapping: 'Couples with OpenFermion molecular Hamiltonians (`H2`, `LiH`, `FeMoco`) & Pauli observable estimation',
     auditStatus: 'partial_port',
     auditFinding:
-      'WorkBench includes analytical/VQE Hamiltonian compilation in TS; full multi-determinant JAX MCMC sampling remains off-browser.',
+      'WorkBenchQ includes analytical/VQE Hamiltonian compilation in TS; full multi-determinant JAX MCMC sampling remains off-browser.',
   },
   {
     repo: 'google-deepmind/torax',
@@ -94,7 +94,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Fusion Plasma PDE',
     primaryStack: 'Python · JAX · Differentiable 1D Transport',
     verificationStandard: 'Implicit/explicit PDE solver verification & conserved flux residuals',
-    workbenchMapping: 'Comparable to WorkBench Zero-Flux [0,1]^3 conservation & T1/T2 continuous drift trajectories',
+    workbenchMapping: 'Comparable to WorkBenchQ Zero-Flux [0,1]^3 conservation & T1/T2 continuous drift trajectories',
     auditStatus: 'aligned',
     auditFinding:
       'Zero-flux residual diagnostics and clamped time-step rollouts mirror differentiable PDE step bounds.',
@@ -118,7 +118,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Gradient Processing',
     primaryStack: 'Python · JAX',
     verificationStandard: 'Stateless composable gradient transforms + finite-precision stability checks',
-    workbenchMapping: 'Inspired WorkBench Fisher-LMS online Q15 weight adaptation & gradient norm clamping',
+    workbenchMapping: 'Inspired WorkBenchQ Fisher-LMS online Q15 weight adaptation & gradient norm clamping',
     auditStatus: 'aligned',
     auditFinding:
       'Online weight updates enforce fixed-point Q15 range clamping `[-32768, 32767]` and Fisher curvature damping.',
@@ -142,7 +142,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'MCTS Planning',
     primaryStack: 'Python · JAX · Gumbel MuZero',
     verificationStandard: 'Vectorized tree search value bounds & batched policy invariants',
-    workbenchMapping: 'Guides WorkBench Quantum Speculative Decoding Top-K branch-tree lookahead',
+    workbenchMapping: 'Guides WorkBenchQ Quantum Speculative Decoding Top-K branch-tree lookahead',
     auditStatus: 'aligned',
     auditFinding:
       'Speculative Top-K lookahead hides QPU roundtrip latency while verifying branch acceptance within eps_q15.',
@@ -169,7 +169,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     workbenchMapping: 'Baseline analytical bounds for linearized surprisal predictors & Fisher diagonal conditioning',
     auditStatus: 'partial_port',
     auditFinding:
-      'WorkBench uses empirical Fisher-LMS diagonal damping rather than full NNGP/NTK Jacobian covariance inversion.',
+      'WorkBenchQ uses empirical Fisher-LMS diagonal damping rather than full NNGP/NTK Jacobian covariance inversion.',
   },
   {
     repo: 'google-deepmind/dm-haiku',
@@ -217,7 +217,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     workbenchMapping: 'Demonstrates multi-scale confidence gating alongside physics-constrained Hamiltonian workloads',
     auditStatus: 'advisory',
     auditFinding:
-      'Weight distribution requires separate DeepMind academic/non-commercial access; not bundled in WorkBench runtime.',
+      'Weight distribution requires separate DeepMind academic/non-commercial access; not bundled in WorkBenchQ runtime.',
   },
   {
     repo: 'google-deepmind/WeatherNext',
@@ -226,7 +226,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'GNN / Diffusion Weather',
     primaryStack: 'Python · JAX · GraphCast / GenCast',
     verificationStandard: 'Icosahedral mesh rollout calibration & ensemble CRPS skill bounds',
-    workbenchMapping: 'Shares spatiotemporal multi-step rollout & bounded horizon resync patterns with WorkBench tiles',
+    workbenchMapping: 'Shares spatiotemporal multi-step rollout & bounded horizon resync patterns with WorkBenchQ tiles',
     auditStatus: 'aligned',
     auditFinding:
       'Closed-loop `maxResyncTicks` prevents autoregressive multi-step forecast divergence.',
@@ -238,7 +238,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Hardware Placement RL',
     primaryStack: 'Python · TensorFlow · Edge-GNN',
     verificationStandard: 'Wirelength, congestion, and timing slack verification against EDA constraints',
-    workbenchMapping: 'Parallels WorkBench QPU qubit routing & SWAP elimination on superconducting/neutral-atom grids',
+    workbenchMapping: 'Parallels WorkBenchQ QPU qubit routing & SWAP elimination on superconducting/neutral-atom grids',
     auditStatus: 'aligned',
     auditFinding:
       'Hardware-aware qubit placement pairs directly with Lean-verified SWAP rewrite templates.',
@@ -262,10 +262,10 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Open Weights Models',
     primaryStack: 'JAX · Flax · PyTorch · C++',
     verificationStandard: 'Safety eval harnesses, quantization parity checks & tokenizer determinism',
-    workbenchMapping: 'Compatible target for quantized INT4/DP4a WGSL matmul kernels alongside Gemini server API',
+    workbenchMapping: 'Compatible target for quantized INT4/DP4a WGSL matmul kernels; WorkBenchQ uses no cloud model',
     auditStatus: 'advisory',
     auditFinding:
-      'WorkBench routes live inference via server-side Gemini SDK; local Gemma WebGPU weights would require GGUF/Safetensors loader.',
+      'WorkBenchQ runs no cloud model. The optional local chat model runs on the user\'s GPU through WebGPU (Workbench Local LLM); open-weight Gemma builds are a candidate for it.',
   },
   {
     repo: 'google-deepmind/acme',
@@ -274,7 +274,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Distributed RL Agents',
     primaryStack: 'Python · JAX · Reverb',
     verificationStandard: 'Decoupled actor/learner rate-limiting & replay buffer consistency',
-    workbenchMapping: 'Matches WorkBench split between edge WGSL actor ticks and asynchronous QPU/meta-learner updates',
+    workbenchMapping: 'Matches WorkBenchQ split between edge WGSL actor ticks and asynchronous QPU/meta-learner updates',
     auditStatus: 'aligned',
     auditFinding:
       'Backpressure queues (`queueDepth/8`) prevent learner/QPU saturation during burst events.',
@@ -289,7 +289,7 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     workbenchMapping: 'Baseline continuous-time drift testbed design',
     auditStatus: 'aligned',
     auditFinding:
-      'Deterministic schema & fixed horizon episodes mirror WorkBench stress test windows.',
+      'Deterministic schema & fixed horizon episodes mirror WorkBenchQ stress test windows.',
   },
   {
     repo: 'google-deepmind/deepmind-research',

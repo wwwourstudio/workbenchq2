@@ -1,26 +1,38 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { buildApiHeaders } from '../lib/authHeaders';
 import {
   Activity,
   ArrowRight,
+  BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Cpu,
+  HelpCircle,
+  History,
+  Info,
   Layers,
-  MessageSquarePlus,
+  Lock,
+  MessageSquare,
   Network,
   Play,
+  Plug,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Search,
-  Server,
   ShieldCheck,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
   formatTokenCount,
+  getTierMeshAllowance,
   getTotalAvailableTokens,
   hasActiveMembership,
   PAYG_TOKEN_PACKS,
+  TIER_DEFINITIONS,
 } from '../config/tiers';
 import {
   PROBLEM_PRESET_PROMPTS,
@@ -35,8 +47,19 @@ import {
   solveJepaProblemToMesh,
 } from '../engine/qpuCatalogAndPricing';
 import { QUANTUM_CIRCUIT_PRESETS } from '../engine/quantumSolver';
+import {
+  profileCircuit,
+  scoreCatalogForCircuit,
+  type CatalogCircuitScore,
+} from '../engine/quantumComputeInsights';
 import { getWorkbenchSessionId } from '../lib/sessionId';
+import { HardwareFrontierPanel, type FrontierCircuitSource } from './HardwareFrontierPanel';
+import { QpuPortfolioPanel } from './QpuPortfolioPanel';
+import { QpuCardMarketTelemetry } from './QpuCardMarketTelemetry';
+import { QuantumHeroHeader } from './QuantumHeroHeader';
+import { getVendorBrandMeta, QpuVendorLogo } from './QpuVendorBrand';
 import type {
+  ChatKnowledgeAttachment,
   ConnectedQpuNode,
   JepaMeshRecommendation,
   JepaRefinementMode,
@@ -48,14 +71,68 @@ import type {
   UserProfileDoc,
 } from '../types/workbench';
 
+const HARDWARE_GUIDE_DISMISSED_KEY = 'wb_hardware_guide_dismissed_v1';
+
+export interface JepaAssistantTurn {
+  id: string;
+  prompt: string;
+  refinement: JepaRefinementMode;
+  recommendation: JepaMeshRecommendation;
+}
+
+export interface ProbeTelemetryResult {
+  providerId: string;
+  reachable: boolean;
+  status: number;
+  latencyMs: number;
+  endpoint: string;
+}
+
 interface QuantumHardwareViewProps {
   userProfile: UserProfileDoc | null;
   isSignedIn: boolean;
   fleetNodes: ConnectedQpuNode[];
+  selectedIds: string[];
+  onSetSelectedIds: (updater: string[] | ((prev: string[]) => string[])) => void;
+  problemInput: string;
+  onChangeProblemInput: (query: string) => void;
+  activeRefinement: JepaRefinementMode;
+  onChangeRefinement: (mode: JepaRefinementMode) => void;
+  includeUpcomingInJepa: boolean;
+  onChangeIncludeUpcomingInJepa: (include: boolean) => void;
+  jepaRecommendation: JepaMeshRecommendation;
+  assistantHistory: JepaAssistantTurn[];
+  onApplyRecommendation: (
+    rec: JepaMeshRecommendation,
+    promptText: string,
+    refinement: JepaRefinementMode,
+    allowRoadmapQpus: boolean,
+    maxMeshQpus: number,
+  ) => void;
+  configuredProviders: Record<string, boolean>;
+  onSetConfiguredProviders: (map: Record<string, boolean>) => void;
+  probeResults: Record<string, ProbeTelemetryResult>;
+  onMergeProbeResults: (results: ProbeTelemetryResult[]) => void;
+  lastDispatchSummary: string | null;
+  onSetLastDispatchSummary: (summary: string | null) => void;
+  ledgerReceipts: TokenPurchaseSettlementReceipt[];
+  ledgerTotals: {
+    totalGrossUsd: number;
+    totalPlatformFeeUsd: number;
+    totalQpuApiPayoutUsd: number;
+    receiptCount: number;
+  };
+  checkoutMode: 'pack' | 'custom';
+  onChangeCheckoutMode: (mode: 'pack' | 'custom') => void;
+  selectedPackId: string;
+  onChangeSelectedPackId: (packId: string) => void;
+  shotThousands: number;
+  onChangeShotThousands: (shotsK: number) => void;
+  onRefreshServerState: () => Promise<void>;
   onDeploySelectionToMesh: (
     selectedSystems: QpuCatalogSystem[],
     recommendation: JepaMeshRecommendation | null,
-    targetTab: 'mesh' | 'compiler',
+    targetTab: 'mesh' | 'compiler' | 'viewport',
   ) => Promise<void>;
   onPurchaseTokensWithSplit: (params: {
     packId: string;
@@ -63,189 +140,264 @@ interface QuantumHardwareViewProps {
     shotThousands?: number;
     problemQuery?: string;
   }) => Promise<TokenPurchaseSettlementReceipt | null>;
+  onSellTokensWithSplit: (params: {
+    systemId: string;
+    shotThousands: number;
+    heldShotThousands: number;
+  }) => Promise<{ receipt: TokenPurchaseSettlementReceipt; netRedemptionUsd: number } | null>;
+  heldShotsBySystem: Record<string, number>;
+  onAdjustHeldShots: (systemId: string, deltaK: number) => void;
   onOpenAuth: (reason?: string) => void;
   onOpenPricing: () => void;
+  onOpenQpuConnect?: () => void;
+  onOpenMeshSync?: () => void;
+  onDiscussInChat?: (attachment: ChatKnowledgeAttachment, prefillPrompt?: string) => void;
+  onSelectPreset?: (presetId: string) => void;
   onNavigateTab: (tab: NavTab) => void;
   onShowToast: (msg: string) => void;
+  /** Current Compiler composer circuit, used to score every QPU on the frontier & catalog. */
+  composerQasm?: string;
+  composerShots?: number;
 }
 
 type AvailabilityFilter = 'all' | QpuHardwareAvailability;
 type ModalityFilter = 'all' | QpuHardwareModality;
-type SortMode = 'fidelity' | 'qubits' | 'price_low' | 'upcoming_first';
+type ErrorBandFilter = 'all' | 'ultra_low' | 'sub_half';
+type SortMode =
+  | 'circuit_value'
+  | 'fidelity'
+  | 'fidelity_desc'
+  | 'qubits'
+  | 'price_low'
+  | 'upcoming_first';
 
-interface JepaAssistantTurn {
-  id: string;
-  prompt: string;
-  refinement: JepaRefinementMode;
-  recommendation: JepaMeshRecommendation;
-  timestampIso: string;
-}
+const COMPACT_STARTERS = [
+  { id: 'metals_alloy', shortLabel: 'Metals & Alloys', preset: PROBLEM_PRESET_PROMPTS[0] },
+  { id: 'portfolio_qaoa', shortLabel: 'QAOA Routing', preset: PROBLEM_PRESET_PROMPTS[1] },
+  { id: 'battery_solid', shortLabel: 'Battery Chem', preset: PROBLEM_PRESET_PROMPTS[2] },
+  { id: 'surface_qec', shortLabel: 'Surface QEC', preset: PROBLEM_PRESET_PROMPTS[3] },
+];
 
-interface ProbeTelemetryResult {
-  providerId: string;
-  reachable: boolean;
-  status: number;
-  latencyMs: number;
-  endpoint: string;
-  checkedAtIso: string;
-}
-
-const REFINEMENT_ACTIONS: Array<{ mode: JepaRefinementMode; label: string }> = [
+const OPTIMIZE_MODES: Array<{ mode: JepaRefinementMode; label: string }> = [
   { mode: 'balanced', label: 'Balanced' },
-  { mode: 'lower_cost', label: 'Lower Cost' },
+  { mode: 'lower_cost', label: 'Low Cost' },
   { mode: 'max_fidelity', label: 'Max Fidelity' },
-  { mode: 'live_only', label: 'Live QPUs Only' },
-  { mode: 'include_upcoming', label: 'Include 2027 Roadmap' },
 ];
 
 export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
   userProfile,
   isSignedIn,
   fleetNodes,
+  selectedIds,
+  onSetSelectedIds,
+  problemInput,
+  onChangeProblemInput,
+  activeRefinement,
+  onChangeRefinement,
+  includeUpcomingInJepa,
+  onChangeIncludeUpcomingInJepa,
+  jepaRecommendation,
+  assistantHistory,
+  onApplyRecommendation,
+  configuredProviders,
+  onSetConfiguredProviders,
+  probeResults,
+  onMergeProbeResults,
+  lastDispatchSummary,
+  onSetLastDispatchSummary,
+  ledgerReceipts,
+  ledgerTotals,
+  checkoutMode,
+  onChangeCheckoutMode,
+  selectedPackId,
+  onChangeSelectedPackId,
+  shotThousands,
+  onChangeShotThousands,
+  onRefreshServerState,
   onDeploySelectionToMesh,
   onPurchaseTokensWithSplit,
+  onSellTokensWithSplit,
+  heldShotsBySystem,
+  onAdjustHeldShots,
   onOpenAuth,
   onOpenPricing,
+  onOpenQpuConnect,
+  onOpenMeshSync,
+  onDiscussInChat,
+  onSelectPreset,
+  onNavigateTab,
   onShowToast,
+  composerQasm,
+  composerShots,
 }) => {
-  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>('all');
-  const [modalityFilter, setModalityFilter] = useState<ModalityFilter>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('fidelity');
-  const [catalogSearch, setCatalogSearch] = useState('');
-
-  const [selectedIds, setSelectedIds] = useState<string[]>([
-    'ibm_marrakesh_156q',
-    'quantinuum_h2_1',
-    'quera_aquila_256q',
-  ]);
-
-  const [problemInput, setProblemInput] = useState<string>(PROBLEM_PRESET_PROMPTS[0].prompt);
-  const [includeUpcomingInJepa, setIncludeUpcomingInJepa] = useState<boolean>(true);
-  const [activeRefinement, setActiveRefinement] = useState<JepaRefinementMode>('balanced');
-  const [jepaLoading, setJepaLoading] = useState<boolean>(false);
-
-  const initialRec = useMemo(
-    () =>
-      solveJepaProblemToMesh(PROBLEM_PRESET_PROMPTS[0].prompt, {
-        includeUpcoming: true,
-        maxNodes: 3,
-        refinement: 'balanced',
-      }),
-    [],
+  const allowance = useMemo(
+    () => getTierMeshAllowance(userProfile, isSignedIn),
+    [isSignedIn, userProfile],
   );
+  const tierDef = TIER_DEFINITIONS[allowance.tierId];
 
-  const [jepaRecommendation, setJepaRecommendation] = useState<JepaMeshRecommendation>(initialRec);
-  const [assistantHistory, setAssistantHistory] = useState<JepaAssistantTurn[]>(() => [
-    {
-      id: 'jepa-init',
-      prompt: PROBLEM_PRESET_PROMPTS[0].prompt,
-      refinement: 'balanced',
-      recommendation: initialRec,
-      timestampIso: new Date().toISOString(),
-    },
-  ]);
+  const frontierSectionRef = useRef<HTMLDivElement>(null);
+  const catalogSectionRef = useRef<HTMLDivElement>(null);
 
-  const [configuredProviders, setConfiguredProviders] = useState<Record<string, boolean>>({
-    local_wgpu: true,
-  });
-  const [probeResults, setProbeResults] = useState<Record<string, ProbeTelemetryResult>>({});
-  const [probingMesh, setProbingMesh] = useState<boolean>(false);
-  const [dispatchingTestJob, setDispatchingTestJob] = useState<boolean>(false);
-  const [lastDispatchSummary, setLastDispatchSummary] = useState<string | null>(null);
-
-  const [ledgerReceipts, setLedgerReceipts] = useState<TokenPurchaseSettlementReceipt[]>([]);
-  const [ledgerTotals, setLedgerTotals] = useState({
-    totalGrossUsd: 0,
-    totalPlatformFeeUsd: 0,
-    totalQpuApiPayoutUsd: 0,
-    receiptCount: 0,
-  });
-
-  const [checkoutMode, setCheckoutMode] = useState<'pack' | 'custom'>('pack');
-  const [selectedPackId, setSelectedPackId] = useState<string>('pack_50k');
-  const [shotThousands, setShotThousands] = useState<number>(4);
-  const [purchasing, setPurchasing] = useState<boolean>(false);
-  const [deployingMesh, setDeployingMesh] = useState<boolean>(false);
-
-  const refreshServerState = useCallback(async () => {
-    const sessionHeaders = { 'x-wb-session-id': getWorkbenchSessionId() };
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
     try {
-      const [catRes, ledgerRes] = await Promise.all([
-        fetch('/api/qpu/catalog', { headers: sessionHeaders }),
-        fetch('/api/qpu/settlement-ledger', { headers: sessionHeaders }),
-      ]);
-      if (catRes.ok) {
-        const catJson = (await catRes.json()) as {
-          configuredProviders?: Record<string, boolean>;
-        };
-        if (catJson.configuredProviders) {
-          setConfiguredProviders(catJson.configuredProviders);
-        }
-      }
-      if (ledgerRes.ok) {
-        const lJson = (await ledgerRes.json()) as {
-          totals?: {
-            totalGrossUsd: number;
-            totalPlatformFeeUsd: number;
-            totalQpuApiPayoutUsd: number;
-            receiptCount: number;
-          };
-          receipts?: TokenPurchaseSettlementReceipt[];
-        };
-        if (lJson.totals) setLedgerTotals(lJson.totals);
-        if (Array.isArray(lJson.receipts)) setLedgerReceipts(lJson.receipts);
+      return window.localStorage.getItem(HARDWARE_GUIDE_DISMISSED_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const handleToggleGuide = useCallback((next: boolean) => {
+    setGuideOpen(next);
+    try {
+      if (next) {
+        window.localStorage.removeItem(HARDWARE_GUIDE_DISMISSED_KEY);
+      } else {
+        window.localStorage.setItem(HARDWARE_GUIDE_DISMISSED_KEY, '1');
       }
     } catch {
-      // keep local catalog & state if offline
+      // ignore storage errors
     }
   }, []);
 
-  useEffect(() => {
-    void refreshServerState();
-  }, [refreshServerState]);
+  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>('all');
+  const [modalityFilter, setModalityFilter] = useState<ModalityFilter>('all');
+  const [errorBandFilter, setErrorBandFilter] = useState<ErrorBandFilter>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('fidelity');
+  const [catalogSearch, setCatalogSearch] = useState('');
 
-  const applyRecommendationResult = useCallback(
-    (rec: JepaMeshRecommendation, promptText: string, refinement: JepaRefinementMode) => {
-      setJepaRecommendation(rec);
-      setSelectedIds(rec.recommendedSystemIds);
-      setAssistantHistory((prev) =>
-        [
-          {
-            id: `jepa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            prompt: promptText,
-            refinement,
-            recommendation: rec,
-            timestampIso: new Date().toISOString(),
-          },
-          ...prev,
-        ].slice(0, 6),
-      );
-    },
-    [],
+  const [jepaLoading, setJepaLoading] = useState<boolean>(false);
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
+  const [rationaleOpen, setRationaleOpen] = useState<boolean>(false);
+  const [expandedSpecId, setExpandedSpecId] = useState<string | null>(null);
+  const [probingProviderId, setProbingProviderId] = useState<string | null>(null);
+  const [probingMesh, setProbingMesh] = useState<boolean>(false);
+  const [dispatchingTestJob, setDispatchingTestJob] = useState<boolean>(false);
+  const [ledgerExpanded, setLedgerExpanded] = useState<boolean>(false);
+  const [purchasing, setPurchasing] = useState<boolean>(false);
+  const [deployingTarget, setDeployingTarget] = useState<'mesh' | 'compiler' | 'viewport' | null>(null);
+
+  const matchedPreset = useMemo(
+    () =>
+      QUANTUM_CIRCUIT_PRESETS.find((p) => p.id === jepaRecommendation.recommendedCircuitPresetId) ??
+      QUANTUM_CIRCUIT_PRESETS[0],
+    [jepaRecommendation.recommendedCircuitPresetId],
   );
 
+  const frontierSources = useMemo<FrontierCircuitSource[]>(() => {
+    const list: FrontierCircuitSource[] = [];
+    if (composerQasm && composerQasm.trim()) {
+      list.push({ id: 'composer', label: 'Your Compiler circuit', qasm: composerQasm });
+    }
+    list.push({
+      id: `preset_${matchedPreset.id}`,
+      label: `Matched: ${matchedPreset.name}`,
+      qasm: matchedPreset.qasm,
+    });
+    for (const p of QUANTUM_CIRCUIT_PRESETS) {
+      if (p.id !== matchedPreset.id) {
+        list.push({ id: `preset_${p.id}`, label: p.name, qasm: p.qasm });
+      }
+    }
+    return list;
+  }, [composerQasm, matchedPreset]);
+
+  const [activeCircuitId, setActiveCircuitId] = useState<string>(
+    composerQasm && composerQasm.trim() ? 'composer' : `preset_${matchedPreset.id}`,
+  );
+  const [frontierShots, setFrontierShots] = useState<number>(() => {
+    const base = composerShots ?? 1024;
+    return [256, 1024, 4096, 16384].includes(base) ? base : 1024;
+  });
+
+  const activeCircuitSource = useMemo(
+    () => frontierSources.find((s) => s.id === activeCircuitId) ?? frontierSources[0],
+    [activeCircuitId, frontierSources],
+  );
+
+  const activeCircuitProfile = useMemo(
+    () => profileCircuit(activeCircuitSource?.qasm ?? ''),
+    [activeCircuitSource?.qasm],
+  );
+
+  const circuitScores = useMemo(
+    () => scoreCatalogForCircuit(activeCircuitProfile, frontierShots, QPU_CATALOG_SYSTEMS),
+    [activeCircuitProfile, frontierShots],
+  );
+
+  const circuitScoreMap = useMemo(() => {
+    const map = new Map<string, CatalogCircuitScore>();
+    for (const s of circuitScores) map.set(s.systemId, s);
+    return map;
+  }, [circuitScores]);
+
+  // Keep selected QPUs aligned with subscription tier cap & roadmap rules
+  useEffect(() => {
+    onSetSelectedIds((prev) => {
+      const eligible = prev.filter((id) => {
+        const sys = QPU_SYSTEM_BY_ID[id];
+        if (!sys) return false;
+        if (!allowance.allowRoadmapQpus && sys.availability === 'upcoming') return false;
+        return true;
+      });
+      const clamped = eligible.slice(0, allowance.maxMeshQpus);
+      if (clamped.length === 0) {
+        return ['ibm_marrakesh_156q', 'quantinuum_h2_1'].slice(0, allowance.maxMeshQpus);
+      }
+      if (
+        clamped.length === prev.length &&
+        clamped.every((id, index) => id === prev[index])
+      ) {
+        return prev;
+      }
+      return clamped;
+    });
+  }, [allowance.allowRoadmapQpus, allowance.maxMeshQpus, onSetSelectedIds]);
+
+  useEffect(() => {
+    if (!allowance.allowRoadmapQpus && includeUpcomingInJepa) {
+      onChangeIncludeUpcomingInJepa(false);
+    }
+  }, [allowance.allowRoadmapQpus, includeUpcomingInJepa, onChangeIncludeUpcomingInJepa]);
+
+  useEffect(() => {
+    void onRefreshServerState();
+  }, [onRefreshServerState]);
+
   const handleRunJepaSearch = useCallback(
-    async (customPrompt?: string, refinementOverride?: JepaRefinementMode) => {
+    async (
+      customPrompt?: string,
+      refinementOverride?: JepaRefinementMode,
+      includeUpcomingOverride?: boolean,
+    ) => {
       const queryToRun = (customPrompt ?? problemInput).trim();
       if (!queryToRun) {
-        onShowToast('Describe a materials, optimization, molecular, or QEC problem for JEPA to match.');
+        onShowToast('Describe a materials, optimization, chemistry, or QEC problem for JEPA to match.');
         return;
       }
-      const nextRefinement = refinementOverride ?? activeRefinement;
-      const nextIncludeUpcoming =
-        nextRefinement === 'live_only'
-          ? false
-          : nextRefinement === 'include_upcoming'
-            ? true
-            : includeUpcomingInJepa;
 
-      if (customPrompt !== undefined) {
-        setProblemInput(customPrompt);
+      const rawRefinement = refinementOverride ?? activeRefinement;
+      const nextRefinement: JepaRefinementMode =
+        rawRefinement === 'live_only' || rawRefinement === 'include_upcoming'
+          ? 'balanced'
+          : rawRefinement;
+      const nextIncludeUpcoming =
+        allowance.allowRoadmapQpus &&
+        (includeUpcomingOverride ??
+          (rawRefinement === 'live_only'
+            ? false
+            : rawRefinement === 'include_upcoming'
+              ? true
+              : includeUpcomingInJepa));
+
+      const maxNodesForPlan = Math.min(3, allowance.maxMeshQpus);
+
+      if (customPrompt !== undefined) onChangeProblemInput(customPrompt);
+      if (refinementOverride !== undefined && nextRefinement !== activeRefinement) {
+        onChangeRefinement(nextRefinement);
       }
-      if (refinementOverride !== undefined) {
-        setActiveRefinement(refinementOverride);
-        if (refinementOverride === 'live_only') setIncludeUpcomingInJepa(false);
-        if (refinementOverride === 'include_upcoming') setIncludeUpcomingInJepa(true);
+      if (includeUpcomingOverride !== undefined) {
+        onChangeIncludeUpcomingInJepa(nextIncludeUpcoming);
       }
 
       setJepaLoading(true);
@@ -258,8 +410,9 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
           },
           body: JSON.stringify({
             query: queryToRun,
+            tier: allowance.tierId,
             includeUpcoming: nextIncludeUpcoming,
-            maxNodes: 3,
+            maxNodes: maxNodesForPlan,
             refinement: nextRefinement,
           }),
         });
@@ -269,53 +422,132 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
             configuredProviders?: Record<string, boolean>;
           };
           if (data.configuredProviders) {
-            setConfiguredProviders(data.configuredProviders);
+            onSetConfiguredProviders(data.configuredProviders);
           }
           if (data.recommendation) {
-            applyRecommendationResult(data.recommendation, queryToRun, nextRefinement);
+            onApplyRecommendation(
+              data.recommendation,
+              queryToRun,
+              nextRefinement,
+              allowance.allowRoadmapQpus,
+              allowance.maxMeshQpus,
+            );
             return;
           }
         }
         const fallback = solveJepaProblemToMesh(queryToRun, {
           includeUpcoming: nextIncludeUpcoming,
-          maxNodes: 3,
+          maxNodes: maxNodesForPlan,
           configuredProviders,
           refinement: nextRefinement,
         });
-        applyRecommendationResult(fallback, queryToRun, nextRefinement);
+        onApplyRecommendation(
+          fallback,
+          queryToRun,
+          nextRefinement,
+          allowance.allowRoadmapQpus,
+          allowance.maxMeshQpus,
+        );
       } catch {
         const fallback = solveJepaProblemToMesh(queryToRun, {
           includeUpcoming: nextIncludeUpcoming,
-          maxNodes: 3,
+          maxNodes: maxNodesForPlan,
           configuredProviders,
           refinement: nextRefinement,
         });
-        applyRecommendationResult(fallback, queryToRun, nextRefinement);
+        onApplyRecommendation(
+          fallback,
+          queryToRun,
+          nextRefinement,
+          allowance.allowRoadmapQpus,
+          allowance.maxMeshQpus,
+        );
       } finally {
         setJepaLoading(false);
       }
     },
     [
       activeRefinement,
-      applyRecommendationResult,
+      allowance.allowRoadmapQpus,
+      allowance.maxMeshQpus,
+      allowance.tierId,
       configuredProviders,
       includeUpcomingInJepa,
+      onApplyRecommendation,
+      onChangeIncludeUpcomingInJepa,
+      onChangeProblemInput,
+      onChangeRefinement,
+      onSetConfiguredProviders,
       onShowToast,
       problemInput,
     ],
   );
 
-  const toggleSystemSelection = useCallback((id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-  }, []);
+  const toggleSystemSelection = useCallback(
+    (sys: QpuCatalogSystem) => {
+      const currentlySelected = selectedIds.includes(sys.id);
+      if (currentlySelected) {
+        onSetSelectedIds((prev) => prev.filter((item) => item !== sys.id));
+        return;
+      }
+
+      if (sys.availability === 'upcoming' && !allowance.allowRoadmapQpus) {
+        onShowToast(
+          `${sys.name} (2027 Roadmap) requires Pro ($200/mo) or Quantum Lab. Upgrading unlocks roadmap pooling.`,
+        );
+        onOpenPricing();
+        return;
+      }
+
+      if (selectedIds.length >= allowance.maxMeshQpus) {
+        onShowToast(
+          `${allowance.tierName} allows up to ${allowance.maxMeshQpus} QPUs per mesh. Deselect one or upgrade your plan.`,
+        );
+        onOpenPricing();
+        return;
+      }
+
+      onSetSelectedIds((prev) => [...prev, sys.id]);
+    },
+    [
+      allowance.allowRoadmapQpus,
+      allowance.maxMeshQpus,
+      allowance.tierName,
+      onOpenPricing,
+      onSetSelectedIds,
+      onShowToast,
+      selectedIds,
+    ],
+  );
+
+  const handleSelectBestSystems = useCallback(
+    (systems: QpuCatalogSystem[]) => {
+      const ids = systems
+        .filter((s) => allowance.allowRoadmapQpus || s.availability === 'available_now')
+        .slice(0, allowance.maxMeshQpus)
+        .map((s) => s.id);
+      if (ids.length === 0) return;
+      onSetSelectedIds(ids);
+      onShowToast(
+        `Selected top ${ids.length} Pareto value QPU${ids.length === 1 ? '' : 's'} for ${activeCircuitSource?.label ?? 'active circuit'}.`,
+      );
+    },
+    [
+      activeCircuitSource?.label,
+      allowance.allowRoadmapQpus,
+      allowance.maxMeshQpus,
+      onSetSelectedIds,
+      onShowToast,
+    ],
+  );
 
   const filteredSystems = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase();
     const list = QPU_CATALOG_SYSTEMS.filter((sys) => {
       if (availabilityFilter !== 'all' && sys.availability !== availabilityFilter) return false;
       if (modalityFilter !== 'all' && sys.hardwareModality !== modalityFilter) return false;
+      if (errorBandFilter === 'ultra_low' && sys.twoQubitErrorPct > 0.2) return false;
+      if (errorBandFilter === 'sub_half' && sys.twoQubitErrorPct > 0.5) return false;
       if (q) {
         const haystack = [
           sys.name,
@@ -323,7 +555,6 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
           sys.architecture,
           sys.nativeGates,
           sys.connectivity,
-          sys.summary,
           ...sys.bestDomains.map((d) => QPU_DOMAIN_LABELS[d]),
         ]
           .join(' ')
@@ -334,21 +565,29 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
     });
 
     return [...list].sort((a, b) => {
-      if (sortMode === 'fidelity') {
-        return a.twoQubitErrorPct - b.twoQubitErrorPct;
+      if (sortMode === 'circuit_value') {
+        const sa = circuitScoreMap.get(a.id);
+        const sb = circuitScoreMap.get(b.id);
+        const fa = sa?.feasible ? 1 : 0;
+        const fb = sb?.feasible ? 1 : 0;
+        if (fa !== fb) return fb - fa;
+        return (sb?.goodShotsPerUsd ?? 0) - (sa?.goodShotsPerUsd ?? 0);
       }
-      if (sortMode === 'qubits') {
-        return b.physicalQubits - a.physicalQubits;
-      }
-      if (sortMode === 'price_low') {
-        return a.pricing.per1kShotsUsd - b.pricing.per1kShotsUsd;
-      }
-      if (a.availability !== b.availability) {
-        return a.availability === 'upcoming' ? -1 : 1;
-      }
+      if (sortMode === 'fidelity') return a.twoQubitErrorPct - b.twoQubitErrorPct;
+      if (sortMode === 'fidelity_desc') return b.twoQubitErrorPct - a.twoQubitErrorPct;
+      if (sortMode === 'qubits') return b.physicalQubits - a.physicalQubits;
+      if (sortMode === 'price_low') return a.pricing.per1kShotsUsd - b.pricing.per1kShotsUsd;
+      if (a.availability !== b.availability) return a.availability === 'upcoming' ? -1 : 1;
       return a.twoQubitErrorPct - b.twoQubitErrorPct;
     });
-  }, [availabilityFilter, catalogSearch, modalityFilter, sortMode]);
+  }, [
+    availabilityFilter,
+    catalogSearch,
+    circuitScoreMap,
+    errorBandFilter,
+    modalityFilter,
+    sortMode,
+  ]);
 
   const availableNowCount = useMemo(
     () => QPU_CATALOG_SYSTEMS.filter((s) => s.availability === 'available_now').length,
@@ -358,6 +597,46 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
     () => QPU_CATALOG_SYSTEMS.filter((s) => s.availability === 'upcoming').length,
     [],
   );
+  const catalogQuickCounts = useMemo(
+    () => ({
+      superconducting: QPU_CATALOG_SYSTEMS.filter((s) => s.hardwareModality === 'superconducting').length,
+      trappedIon: QPU_CATALOG_SYSTEMS.filter((s) => s.hardwareModality === 'trapped_ion').length,
+      neutralAtom: QPU_CATALOG_SYSTEMS.filter((s) => s.hardwareModality === 'neutral_atom').length,
+      photonic: QPU_CATALOG_SYSTEMS.filter((s) => s.hardwareModality === 'photonic').length,
+      annealing: QPU_CATALOG_SYSTEMS.filter((s) => s.hardwareModality === 'annealing').length,
+    }),
+    [],
+  );
+
+  const hasActiveFilters =
+    availabilityFilter !== 'all' ||
+    modalityFilter !== 'all' ||
+    errorBandFilter !== 'all' ||
+    sortMode !== 'fidelity' ||
+    catalogSearch.trim().length > 0;
+
+  const resetCatalogFilters = useCallback(() => {
+    setAvailabilityFilter('all');
+    setModalityFilter('all');
+    setErrorBandFilter('all');
+    setSortMode('fidelity');
+    setCatalogSearch('');
+  }, []);
+
+  const catalogAnimKey = `${availabilityFilter}|${modalityFilter}|${errorBandFilter}|${sortMode}`;
+
+  const handleCardPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    e.currentTarget.style.setProperty('--wb-mx', `${x.toFixed(1)}px`);
+    e.currentTarget.style.setProperty('--wb-my', `${y.toFixed(1)}px`);
+  }, []);
+
+  const handleCardPointerLeave = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    e.currentTarget.style.setProperty('--wb-mx', '72%');
+    e.currentTarget.style.setProperty('--wb-my', '12%');
+  }, []);
 
   const selectedSystems = useMemo(
     () =>
@@ -369,21 +648,21 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
 
   const selectedSummary = useMemo(() => {
     const totalPhysicalQ = selectedSystems.reduce((acc, s) => acc + s.physicalQubits, 0);
-    const totalLogicalEst = selectedSystems.reduce((acc, s) => acc + s.logicalQubitsEstimate, 0);
     const avgErr =
       selectedSystems.length > 0
         ? selectedSystems.reduce((acc, s) => acc + s.twoQubitErrorPct, 0) / selectedSystems.length
         : 0;
-    const per1kRunUsd = selectedSystems.reduce(
-      (acc, s) => acc + s.pricing.perTaskUsd + s.pricing.per1kShotsUsd,
-      0,
-    );
     const per1kRunTokens = selectedSystems.reduce(
       (acc, s) => acc + s.pricing.tokensPer1kShots,
       0,
     );
-    return { totalPhysicalQ, totalLogicalEst, avgErr, per1kRunUsd, per1kRunTokens };
+    return { totalPhysicalQ, avgErr, per1kRunTokens };
   }, [selectedSystems]);
+
+  const directConfiguredCount = useMemo(
+    () => Object.values(configuredProviders).filter(Boolean).length,
+    [configuredProviders],
+  );
 
   const activePack = useMemo(
     () => PAYG_TOKEN_PACKS.find((p) => p.id === selectedPackId) ?? PAYG_TOKEN_PACKS[0],
@@ -402,97 +681,97 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
     return computeRevenueSplitForSystems(grossUsd, tokens, selectedIds, configuredProviders);
   }, [activePack, checkoutMode, configuredProviders, customBundlePreview, selectedIds]);
 
-  const matchedPreset = useMemo(
-    () =>
-      QUANTUM_CIRCUIT_PRESETS.find((p) => p.id === jepaRecommendation.recommendedCircuitPresetId) ??
-      QUANTUM_CIRCUIT_PRESETS[0],
-    [jepaRecommendation.recommendedCircuitPresetId],
-  );
-
   const memberActive = isSignedIn && hasActiveMembership(userProfile);
   const availableUserTokens = getTotalAvailableTokens(userProfile);
+
+  const probeProviders = useCallback(
+    async (providerIds: string[], singleMode = false) => {
+      const uniqueProviders = Array.from(new Set(providerIds));
+      if (uniqueProviders.length === 0) return;
+      if (singleMode) {
+        setProbingProviderId(uniqueProviders[0]);
+      } else {
+        setProbingMesh(true);
+      }
+      try {
+        const results = await Promise.all(
+          uniqueProviders.map(async (providerId) => {
+            try {
+              const resp = await fetch('/api/qpu/probe', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-wb-session-id': getWorkbenchSessionId(),
+                },
+                body: JSON.stringify({ providerId }),
+              });
+              const data = (await resp.json()) as {
+                reachable?: boolean;
+                status?: number;
+                latencyMs?: number;
+                endpoint?: string;
+              };
+              return {
+                providerId,
+                reachable: Boolean(data.reachable),
+                status: Number(data.status ?? 0),
+                latencyMs: Number(data.latencyMs ?? 0),
+                endpoint: String(data.endpoint ?? ''),
+              } satisfies ProbeTelemetryResult;
+            } catch {
+              return {
+                providerId,
+                reachable: false,
+                status: 0,
+                latencyMs: 0,
+                endpoint: '',
+              } satisfies ProbeTelemetryResult;
+            }
+          }),
+        );
+        onMergeProbeResults(results);
+        const reachableCount = results.filter((r) => r.reachable).length;
+        onShowToast(
+          results.length === 1
+            ? `${results[0].providerId}: ${results[0].reachable ? `HTTP ${results[0].status} (${results[0].latencyMs}ms)` : 'unreachable'}`
+            : `Probed ${results.length} QPU API gateways: ${reachableCount}/${results.length} reachable.`,
+        );
+      } finally {
+        setProbingProviderId(null);
+        setProbingMesh(false);
+      }
+    },
+    [onMergeProbeResults, onShowToast],
+  );
 
   const handleProbeSelectedMesh = useCallback(async () => {
     if (selectedSystems.length === 0) {
       onShowToast('Select at least one QPU to probe its live API gateway.');
       return;
     }
-    const uniqueProviders = Array.from(new Set(selectedSystems.map((s) => s.providerId)));
-    setProbingMesh(true);
-    try {
-      const results = await Promise.all(
-        uniqueProviders.map(async (providerId) => {
-          try {
-            const resp = await fetch('/api/qpu/probe', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-wb-session-id': getWorkbenchSessionId(),
-              },
-              body: JSON.stringify({ providerId }),
-            });
-            const data = (await resp.json()) as {
-              reachable?: boolean;
-              status?: number;
-              latencyMs?: number;
-              endpoint?: string;
-            };
-            return {
-              providerId,
-              reachable: Boolean(data.reachable),
-              status: Number(data.status ?? 0),
-              latencyMs: Number(data.latencyMs ?? 0),
-              endpoint: String(data.endpoint ?? ''),
-              checkedAtIso: new Date().toISOString(),
-            } satisfies ProbeTelemetryResult;
-          } catch {
-            return {
-              providerId,
-              reachable: false,
-              status: 0,
-              latencyMs: 0,
-              endpoint: '',
-              checkedAtIso: new Date().toISOString(),
-            } satisfies ProbeTelemetryResult;
-          }
-        }),
-      );
-      setProbeResults((prev) => {
-        const next = { ...prev };
-        for (const r of results) {
-          next[r.providerId] = r;
-        }
-        return next;
-      });
-      const reachableCount = results.filter((r) => r.reachable).length;
-      onShowToast(
-        `Probed ${results.length} provider API gateway${results.length === 1 ? '' : 's'}: ${reachableCount}/${results.length} reachable.`,
-      );
-    } finally {
-      setProbingMesh(false);
-    }
-  }, [onShowToast, selectedSystems]);
+    await probeProviders(selectedSystems.map((s) => s.providerId));
+  }, [onShowToast, probeProviders, selectedSystems]);
 
   const handleRunCalibratedMeshDispatch = useCallback(async () => {
     if (selectedSystems.length === 0) {
-      onShowToast('Select at least one QPU before dispatching a mesh workload.');
+      onShowToast('Select at least one QPU before running a live API test.');
       return;
     }
     const primary = selectedSystems[0];
+    const programQasm = activeCircuitSource?.qasm || matchedPreset.qasm;
+    const circuitLabel = activeCircuitSource?.label || matchedPreset.name;
+
     setDispatchingTestJob(true);
     try {
       const resp = await fetch('/api/qpu/submit', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-wb-session-id': getWorkbenchSessionId(),
-        },
+        headers: await buildApiHeaders(),
         body: JSON.stringify({
           providerId: primary.providerId,
           backendId: primary.backendId,
           dialect: 'openqasm3',
-          program: matchedPreset.qasm,
-          shots: 1024,
+          program: programQasm,
+          shots: frontierShots,
           selectedSystemIds: selectedSystems.map((s) => s.id),
           problemQuery: jepaRecommendation.query,
         }),
@@ -511,21 +790,32 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
       if (!resp.ok || !data.job) {
         throw new Error(data.error || 'Mesh QPU API dispatch failed.');
       }
-      setLastDispatchSummary(
-        `Job ${data.job.jobId} -> ${data.job.backendId} (${data.job.executionMode.replace(/_/g, ' ')}) · |${data.job.topBitstring ?? '0000'}> · <Z>=${(data.job.expectationZ ?? 0).toFixed(3)}`,
+      onSetLastDispatchSummary(
+        `${data.job.jobId} -> ${data.job.backendId} (${frontierShots} shots) · |${data.job.topBitstring ?? '0000'}> · <Z>=${(data.job.expectationZ ?? 0).toFixed(3)}`,
       );
       onShowToast(
         data.settlement
-          ? `Dispatched ${matchedPreset.name}: settled $${data.settlement.qpuApiPayoutUsd.toFixed(2)} (75%) to QPU APIs & $${data.settlement.platformFeeUsd.toFixed(2)} (25%) WorkBenchQ`
-          : `Dispatched ${matchedPreset.name} to ${data.job.backendId}`,
+          ? `Dispatched ${circuitLabel}: settled $${data.settlement.qpuApiPayoutUsd.toFixed(2)} (75%) to QPU APIs & $${data.settlement.platformFeeUsd.toFixed(2)} (25%) WorkBenchQ`
+          : `Dispatched ${circuitLabel} (${frontierShots} shots) to ${data.job.backendId}`,
       );
-      await refreshServerState();
+      await onRefreshServerState();
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'Unable to execute mesh API dispatch.');
     } finally {
       setDispatchingTestJob(false);
     }
-  }, [jepaRecommendation.query, matchedPreset.name, matchedPreset.qasm, onShowToast, refreshServerState, selectedSystems]);
+  }, [
+    activeCircuitSource?.label,
+    activeCircuitSource?.qasm,
+    frontierShots,
+    jepaRecommendation.query,
+    matchedPreset.name,
+    matchedPreset.qasm,
+    onRefreshServerState,
+    onSetLastDispatchSummary,
+    onShowToast,
+    selectedSystems,
+  ]);
 
   const handleCheckoutTokens = async () => {
     if (!isSignedIn || !userProfile) {
@@ -551,105 +841,359 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
         problemQuery: jepaRecommendation?.query,
       });
       if (receipt) {
-        await refreshServerState();
+        await onRefreshServerState();
       }
     } finally {
       setPurchasing(false);
     }
   };
 
-  const handleDeployToCluster = async (targetTab: 'mesh' | 'compiler') => {
+  const handleInlineBuyForSystem = useCallback(
+    async (sys: QpuCatalogSystem, qtyK: number): Promise<TokenPurchaseSettlementReceipt | null> => {
+      const receipt = await onPurchaseTokensWithSplit({
+        packId: 'custom_qpu_bundle',
+        selectedSystemIds: [sys.id],
+        shotThousands: qtyK,
+        problemQuery: `Inline spot buy: ${qtyK}k shots on ${sys.name}`,
+      });
+      if (receipt) {
+        onAdjustHeldShots(sys.id, qtyK);
+        await onRefreshServerState();
+      }
+      return receipt;
+    },
+    [onAdjustHeldShots, onPurchaseTokensWithSplit, onRefreshServerState],
+  );
+
+  const handleInlineSellForSystem = useCallback(
+    async (
+      sys: QpuCatalogSystem,
+      qtyK: number,
+      heldK: number,
+    ): Promise<{ receipt: TokenPurchaseSettlementReceipt; netRedemptionUsd: number } | null> => {
+      const result = await onSellTokensWithSplit({
+        systemId: sys.id,
+        shotThousands: qtyK,
+        heldShotThousands: heldK,
+      });
+      if (result) {
+        onAdjustHeldShots(sys.id, -qtyK);
+        await onRefreshServerState();
+      }
+      return result;
+    },
+    [onAdjustHeldShots, onRefreshServerState, onSellTokensWithSplit],
+  );
+
+  const handleDeployToCluster = async (targetTab: 'mesh' | 'compiler' | 'viewport') => {
     if (selectedSystems.length === 0) {
       onShowToast('Select at least one quantum computer from the catalog first.');
       return;
     }
-    setDeployingMesh(true);
+    setDeployingTarget(targetTab);
     try {
       await onDeploySelectionToMesh(selectedSystems, jepaRecommendation, targetTab);
     } finally {
-      setDeployingMesh(false);
+      setDeployingTarget(null);
     }
   };
 
+  const handleSendMatchToChat = useCallback(() => {
+    if (!onDiscussInChat) {
+      onNavigateTab('chat');
+      return;
+    }
+    const selectionLine = selectedSystems
+      .map((s) => `${s.name} (${s.physicalQubits}Q, ${s.twoQubitErrorPct}% 2Q err, $${s.pricing.per1kShotsUsd.toFixed(2)}/1k)`)
+      .join('; ');
+    const summary = [
+      `Workload: ${jepaRecommendation.problemCategoryLabel} — ${jepaRecommendation.query}`,
+      `Recommended Mesh: ${jepaRecommendation.headline}`,
+      `Selected QPUs (${selectedSystems.length}/${allowance.maxMeshQpus}): ${selectionLine || 'None'}`,
+      `Active Circuit: ${activeCircuitSource?.label ?? matchedPreset.name} (${activeCircuitProfile.numQubits}Q, ${activeCircuitProfile.twoQubitGates} 2Q gates, depth ${activeCircuitProfile.depth}, ${frontierShots} shots)`,
+      `Rationale: ${jepaRecommendation.reasoning}`,
+    ].join('\n');
+
+    onDiscussInChat(
+      {
+        id: `hw_match_${Date.now()}`,
+        kind: 'report',
+        title: `Hardware Match · ${jepaRecommendation.problemCategoryLabel}`,
+        summary,
+        domain: 'Hardware & Matchmaker',
+      },
+      `Review my selected quantum hardware mesh (${selectedSystems.map((s) => s.name).join(' + ')}) for "${jepaRecommendation.query}". Should I adjust circuit depth, error mitigation, or QPU mix before dispatching ${frontierShots} shots?`,
+    );
+  }, [
+    activeCircuitProfile.depth,
+    activeCircuitProfile.numQubits,
+    activeCircuitProfile.twoQubitGates,
+    activeCircuitSource?.label,
+    allowance.maxMeshQpus,
+    frontierShots,
+    jepaRecommendation.headline,
+    jepaRecommendation.problemCategoryLabel,
+    jepaRecommendation.query,
+    jepaRecommendation.reasoning,
+    matchedPreset.name,
+    onDiscussInChat,
+    onNavigateTab,
+    selectedSystems,
+  ]);
+
+  const planActionLabel = useMemo(() => {
+    if (!isSignedIn || !memberActive) return 'Start 7-day trial ($29/mo)';
+    if (allowance.tierId === 'free') return 'Upgrade to Pro';
+    if (allowance.tierId === 'pro') return 'Upgrade to Quantum Lab';
+    return 'Manage plan';
+  }, [allowance.tierId, isSignedIn, memberActive]);
+
+  const activeOptimizedMode: JepaRefinementMode =
+    jepaRecommendation.optimizationObjective === 'lower_cost' ||
+    jepaRecommendation.optimizationObjective === 'max_fidelity'
+      ? jepaRecommendation.optimizationObjective
+      : 'balanced';
+
   return (
-    <div className="mx-auto max-w-[1440px] space-y-6 px-4 py-5 sm:px-6 lg:px-8">
-      {/* Page Header Strip */}
-      <header className="flex flex-col gap-4 border-b border-white/[0.08] pb-5 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[#FF8C5A]">
-            <span>Quantum Matchmaker &amp; Multi-QPU Mesh Selector</span>
-            <span className="text-white/25" aria-hidden="true">·</span>
-            <span className="text-[#9BA1B0] tabular-nums">
-              {availableNowCount} Live · {upcomingCount} Roadmap
+    <div className="space-y-6">
+      {/* ===================================================================== */}
+      {/* GLASSMORPHIC HERO HEADER                                              */}
+      {/* ===================================================================== */}
+      <QuantumHeroHeader
+        accent="copper"
+        meta={
+          <>
+            <span className="font-medium text-white">{allowance.tierName}</span>
+            <span className="text-white/20" aria-hidden="true">·</span>
+            <span className="font-mono">
+              {selectedSystems.length}/{allowance.maxMeshQpus} QPUs ({selectedSummary.totalPhysicalQ.toLocaleString('en-US')}Q)
+            </span>
+            <span className="text-white/20" aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={onOpenPricing}
+              className="font-medium text-emphasis underline-offset-4 hover:underline whitespace-nowrap"
+            >
+              {planActionLabel}
+            </button>
+          </>
+        }
+        title="Hardware & Matchmaker"
+        subtitle="Match workloads to real quantum processors and compare cost against fidelity."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => handleToggleGuide(!guideOpen)}
+              aria-expanded={guideOpen}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                guideOpen
+                  ? 'border-line-strong bg-tint text-white'
+                  : 'border-white/[0.12] bg-white/[0.04] text-[#D6DAE6] hover:border-white/25 hover:bg-white/[0.08] hover:text-white'
+              }`}
+            >
+              <HelpCircle className="h-3.5 w-3.5 text-emphasis" />
+              <span>Guide</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={probingMesh}
+              onClick={() => void handleProbeSelectedMesh()}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:bg-white/[0.08] hover:text-white disabled:opacity-60"
+            >
+              <Activity className="h-3.5 w-3.5 text-emerald-400" />
+              <span>{probingMesh ? 'Probing...' : 'Probe APIs'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={deployingTarget !== null || selectedSystems.length === 0}
+              onClick={() => void handleDeployToCluster('compiler')}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-control px-3.5 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-accent disabled:opacity-55"
+            >
+              <span>{deployingTarget === 'compiler' ? 'Opening...' : 'Launch in Compiler'}</span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+            </button>
+          </>
+        }
+        footer={
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#9BA1B0]">
+              <span>
+                {directConfiguredCount > 0
+                  ? `${directConfiguredCount} direct API${directConfiguredCount === 1 ? '' : 's'} connected`
+                  : 'Cloud queue ready'}
+              </span>
+              <span className="text-white/20" aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{QPU_CATALOG_SYSTEMS.length} calibrated QPUs</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenQpuConnect && (
+                <button
+                  type="button"
+                  onClick={onOpenQpuConnect}
+                  className="inline-flex min-h-[30px] items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <Plug className="h-3.5 w-3.5 text-cyan-300" />
+                  <span>Link QPU</span>
+                </button>
+              )}
+
+              {onOpenMeshSync && (
+                <button
+                  type="button"
+                  onClick={onOpenMeshSync}
+                  className="inline-flex min-h-[30px] items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <Network className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Shared Mesh</span>
+                </button>
+              )}
+            </div>
+          </>
+        }
+      />
+
+      {/* ===================================================================== */}
+      {/* GUIDED 4-STEP WORKFLOW BAR                                            */}
+      {/* ===================================================================== */}
+      {guideOpen && (
+        <section
+          aria-label="Hardware & Matchmaker workflow guide"
+          className="rounded-xl border border-white/[0.08] bg-[#13161E] p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] pb-3">
+            <div className="flex items-start gap-2.5">
+              <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-emphasis" />
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  How to use Hardware &amp; Matchmaker
+                </h2>
+                <p className="mt-0.5 text-xs text-[#949AA8]">
+                  Follow these four steps to pick hardware, verify cost vs. error rate on your circuit, and dispatch runs.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleToggleGuide(false)}
+              aria-label="Hide workflow guide"
+              className="rounded-md p-1 text-[#7C8293] transition-colors hover:bg-white/[0.06] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] font-semibold text-emphasis">01. Match a workload</div>
+              <p className="text-xs leading-relaxed text-[#A2A8B8]">
+                Type a chemistry, alloy, QAOA, or QEC goal (or pick a starter) to rank fitting QPUs and pair a circuit ansatz.
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleRunJepaSearch(PROBLEM_PRESET_PROMPTS[2].prompt, activeOptimizedMode)
+                }
+                className="inline-flex items-center gap-1 pt-0.5 text-xs font-medium text-white underline-offset-4 hover:text-emphasis hover:underline"
+              >
+                <span>Try Battery Chem</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] font-semibold text-cyan-300">02. Score your circuit</div>
+              <p className="text-xs leading-relaxed text-[#A2A8B8]">
+                Compare cost per run against error-free shot odds on the Pareto frontier and pick optimal nodes in one click.
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  frontierSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }
+                className="inline-flex items-center gap-1 pt-0.5 text-xs font-medium text-white underline-offset-4 hover:text-cyan-300 hover:underline"
+              >
+                <span>Jump to Frontier</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] font-semibold text-emerald-300">03. Compare &amp; trade shots</div>
+              <p className="text-xs leading-relaxed text-[#A2A8B8]">
+                Filter all 12 QPUs by modality or 2Q error, inspect 7-day price/fidelity telemetry, or buy and resell spot shots.
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                }
+                className="inline-flex items-center gap-1 pt-0.5 text-xs font-medium text-white underline-offset-4 hover:text-emerald-300 hover:underline"
+              >
+                <span>Browse 12 QPUs</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] font-semibold text-[#D6DAE6]">04. Probe &amp; launch</div>
+              <p className="text-xs leading-relaxed text-[#A2A8B8]">
+                Ping live vendor gateways, run a calibrated test shot dispatch, or send your selected mesh to Compiler, Mesh, or Chat.
+              </p>
+              <button
+                type="button"
+                onClick={handleSendMatchToChat}
+                className="inline-flex items-center gap-1 pt-0.5 text-xs font-medium text-white underline-offset-4 hover:text-emphasis hover:underline"
+              >
+                <span>Ask Chat about match</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.06] pt-3 text-[11.5px] text-[#8E95A6]">
+            <span>
+              <strong className="font-medium text-[#D6DAE6]">Fit %</strong> = workload compatibility
+            </span>
+            <span className="text-white/20" aria-hidden="true">·</span>
+            <span>
+              <strong className="font-medium text-[#D6DAE6]">Shot Share %</strong> = recommended workload split across selected QPUs
+            </span>
+            <span className="text-white/20" aria-hidden="true">·</span>
+            <span>
+              <strong className="font-medium text-[#D6DAE6]">75% / 25% Split</strong> = direct QPU API payout vs. WorkBenchQ platform fee
             </span>
           </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white">
-            Quantum Hardware &amp; JEPA Mesh Matchmaker
-          </h1>
-          <p className="max-w-3xl text-xs sm:text-sm text-[#9BA1B0]">
-            Ask the JEPA AI assistant to analyze materials science, optimization, or molecular simulation workloads and assemble an optimal multi-QPU cloud mesh. Token purchases and API dispatches settle{' '}
-            <span className="font-mono tabular-nums text-white">{QPU_API_PAYOUT_PCT}%</span>{' '}
-            directly to quantum API providers and{' '}
-            <span className="font-mono tabular-nums text-[#FF8C5A]">{WORKBENCHQ_PLATFORM_FEE_PCT}%</span>{' '}
-            to WorkBenchQ.
-          </p>
-        </div>
+        </section>
+      )}
 
-        <div className="flex flex-wrap items-center gap-4 border-t border-white/[0.08] pt-3 font-mono text-xs tabular-nums lg:border-t-0 lg:pt-0">
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-[#7C8293]">Active Mesh</div>
-            <div className="mt-0.5 text-sm font-semibold text-white">
-              {selectedSystems.length} QPUs · {selectedSummary.totalPhysicalQ.toLocaleString('en-US')}Q
-            </div>
-          </div>
-          <div className="h-7 w-px bg-white/[0.08]" aria-hidden="true" />
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-[#7C8293]">Your Token Pool</div>
-            <div className="mt-0.5 text-sm font-semibold text-cyan-300">
-              {isSignedIn && userProfile ? `${formatTokenCount(availableUserTokens)} tok` : 'Guest Preview'}
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Section 1: JEPA AI Assistant Query Console */}
+      {/* ===================================================================== */}
+      {/* SECTION 1: JEPA WORKLOAD MATCHMAKER (FLAT SINGLE-ELEVATION PANEL)     */}
+      {/* ===================================================================== */}
       <section
-        aria-label="JEPA AI Assistant Query Interface"
-        className="rounded-xl border border-white/[0.09] bg-[#13151B] p-4 sm:p-5 space-y-4"
+        aria-label="Workload Hardware Matchmaker"
+        className="rounded-xl border border-white/[0.08] bg-[#13161E] p-4 sm:p-5 space-y-4"
       >
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#FF5516]/40 bg-[#FF5516]/12 text-[#FF8C5A]">
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="font-display text-base sm:text-lg font-semibold text-white">
-                JEPA AI Assistant · Problem-to-Mesh Architect
-              </h2>
-              <p className="text-xs text-[#9BA1B0]">
-                Describe your problem (e.g., alloy DFT, battery electrolyte VQE, 500-node QAOA, or &ldquo;under 0.20% error&rdquo;). JEPA extracts circuit tolerances, selects complementary QPUs, and calculates direct 25/75 API token pricing.
-              </p>
-            </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-display text-base font-semibold text-white">
+              Workload-to-QPU Matchmaker
+            </h2>
+            <p className="mt-0.5 text-xs text-[#949AA8]">
+              Describe your target simulation or pick a starter prompt to compute hardware fit and shot allocation.
+            </p>
           </div>
-
-          <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 self-start rounded-lg border border-white/[0.08] bg-[#0D0F14] px-3 py-1.5 text-xs text-[#C8CDD9] hover:border-white/20 lg:self-auto whitespace-nowrap shrink-0">
-            <input
-              type="checkbox"
-              checked={includeUpcomingInJepa}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setIncludeUpcomingInJepa(checked);
-                if (!checked && activeRefinement === 'include_upcoming') {
-                  setActiveRefinement('live_only');
-                }
-              }}
-              className="h-3.5 w-3.5 accent-[#FF5516]"
-            />
-            <span>Include upcoming roadmap QPUs</span>
-          </label>
+          <span className="font-mono text-[11px] tabular-nums text-[#7C8293]">
+            {includeUpcomingInJepa && allowance.allowRoadmapQpus
+              ? 'Searching live + 2027 roadmap fleet'
+              : 'Searching live GA hardware'}
+          </span>
         </div>
 
-        {/* Query Form */}
+        {/* Prompt Input & Primary Match Action */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -662,296 +1206,319 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
             <input
               type="text"
               value={problemInput}
-              onChange={(e) => setProblemInput(e.target.value)}
-              placeholder="Ask JEPA AI — e.g. 'Simulate Li2S solid-state electrolyte under 0.2% 2Q error' or 'Optimize 300-node logistics QAOA'..."
-              className="min-h-[44px] w-full rounded-lg border border-white/[0.12] bg-[#0D0F14] pl-10 pr-4 text-sm text-white placeholder:text-[#6E7485] focus:border-[#FF5516] focus:outline-none"
+              onChange={(e) => onChangeProblemInput(e.target.value)}
+              placeholder="Describe your workload (e.g., Li2S battery cathode UCCSD, 240-node QAOA routing, distance-7 QEC)..."
+              className="min-h-[42px] w-full rounded-lg border border-white/[0.12] bg-[#0D1017] pl-10 pr-10 text-sm text-white placeholder:text-[#6E7485] focus:border-accent focus:outline-none"
             />
+            {problemInput.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onChangeProblemInput('')}
+                aria-label="Clear problem prompt"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#7C8293] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
+
           <button
             type="submit"
             disabled={jepaLoading}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[#FF5516] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#FF6A33] disabled:opacity-60"
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-lg bg-control px-5 text-xs sm:text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-accent disabled:opacity-60"
           >
             {jepaLoading ? (
               <RefreshCw className="h-4 w-4 animate-spin" />
             ) : (
-              <Sparkles className="h-4 w-4" />
+              <Sparkles className="h-4 w-4 text-emphasis" />
             )}
-            <span>{jepaLoading ? 'Analyzing Problem...' : 'Analyze & Match Mesh'}</span>
+            <span>{jepaLoading ? 'Matching QPUs...' : 'Find Best QPUs'}</span>
           </button>
         </form>
 
-        {/* Domain Starters & Follow-Up Constraint Refinements */}
-        <div className="flex flex-col gap-2.5 border-t border-white/[0.07] pt-3 lg:flex-row lg:items-center lg:justify-between">
+        {/* Starters + Orthogonal Optimization Mode & 2027 Fleet Toggle */}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 font-mono text-[10.5px] uppercase tracking-wider text-[#787E8F]">
-              Domain Starters:
-            </span>
-            {PROBLEM_PRESET_PROMPTS.map((preset) => {
-              const isMatched = jepaRecommendation.matchedDomain === preset.domain;
+            <span className="mr-1 text-xs text-[#7C8293]">Starters:</span>
+            {COMPACT_STARTERS.map((item) => {
+              const active = jepaRecommendation.matchedDomain === item.preset.domain;
               return (
                 <button
-                  key={preset.id}
+                  key={item.id}
                   type="button"
-                  onClick={() => void handleRunJepaSearch(preset.prompt, 'balanced')}
-                  className={`min-h-[34px] rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                    isMatched
-                      ? 'border-[#FF5516]/60 bg-[#FF5516]/15 text-[#FFB194]'
-                      : 'border-white/[0.08] bg-[#0D0F14] text-[#A1A8B8] hover:border-white/20 hover:text-white'
+                  onClick={() => void handleRunJepaSearch(item.preset.prompt, activeOptimizedMode)}
+                  className={`min-h-[30px] shrink-0 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    active
+                      ? 'border-line-strong bg-tint text-white'
+                      : 'border-white/[0.08] bg-[#0D1017] text-[#9BA1B0] hover:border-white/25 hover:text-white'
                   }`}
                 >
-                  {preset.label}
+                  {item.shortLabel}
                 </button>
               );
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 font-mono text-[10.5px] uppercase tracking-wider text-[#787E8F]">
-              Refine:
-            </span>
-            {REFINEMENT_ACTIONS.map((item) => {
-              const active = jepaRecommendation.optimizationObjective === item.mode;
-              return (
-                <button
-                  key={item.mode}
-                  type="button"
-                  disabled={jepaLoading}
-                  onClick={() => void handleRunJepaSearch(problemInput, item.mode)}
-                  className={`min-h-[32px] rounded-md border px-2.5 py-1 font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-200'
-                      : 'border-white/[0.08] bg-[#0D0F14] text-[#9BA1B0] hover:border-white/20 hover:text-white'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Optimization priority"
+              className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#0D1017] p-0.5"
+            >
+              {OPTIMIZE_MODES.map((opt) => {
+                const active = activeOptimizedMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    disabled={jepaLoading}
+                    onClick={() => void handleRunJepaSearch(problemInput, opt.mode)}
+                    className={`min-h-[28px] shrink-0 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-tint text-white'
+                        : 'text-[#8B91A2] hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!allowance.allowRoadmapQpus) {
+                  onShowToast('2027 Roadmap QPUs unlock on Pro ($200/mo) and Quantum Lab.');
+                  onOpenPricing();
+                  return;
+                }
+                const next = !includeUpcomingInJepa;
+                onChangeIncludeUpcomingInJepa(next);
+                void handleRunJepaSearch(problemInput, activeOptimizedMode, next);
+              }}
+              aria-pressed={includeUpcomingInJepa}
+              className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                includeUpcomingInJepa && allowance.allowRoadmapQpus
+                  ? 'border-amber-400/45 bg-amber-500/12 text-amber-200'
+                  : 'border-white/[0.09] bg-[#0D1017] text-[#9BA1B0] hover:border-white/25 hover:text-white'
+              }`}
+            >
+              {!allowance.allowRoadmapQpus && <Lock className="h-3 w-3 shrink-0 text-emphasis" />}
+              <span>
+                {allowance.allowRoadmapQpus ? 'Include 2027 Fleet' : '2027 Fleet (Pro)'}
+              </span>
+            </button>
           </div>
         </div>
 
-        {/* Structured AI JEPA Problem Analysis & Matched Multi-QPU Mesh */}
-        <div className="border-t border-white/[0.08] pt-4 space-y-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-cyan-300">
-                <span>JEPA Problem Analysis · {jepaRecommendation.problemCategoryLabel}</span>
-                <span className="text-white/25" aria-hidden="true">·</span>
-                <span className="text-[#9BA1B0] tabular-nums">
-                  {jepaRecommendation.estimatedQubitsNeeded}Q min · &le;{jepaRecommendation.maxTwoQubitErrorPct.toFixed(2)}% 2Q ceiling · {jepaRecommendation.estimatedShotsPerRun.toLocaleString('en-US')} shots
+        {/* Hairline-Separated Recommendation Result (Flat, Zero Nested Card) */}
+        <div className="border-t border-white/[0.07] pt-4 space-y-3.5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums">
+                <span className="text-cyan-300">{jepaRecommendation.problemCategoryLabel}</span>
+                <span className="text-white/20" aria-hidden="true">·</span>
+                <span className="text-[#9BA1B0]">
+                  {jepaRecommendation.estimatedQubitsNeeded}Q+ · &le;{jepaRecommendation.maxTwoQubitErrorPct.toFixed(2)}% 2Q err
                 </span>
+                <span className="text-white/20" aria-hidden="true">·</span>
+                <span className="text-emphasis">Paired preset: {matchedPreset.name}</span>
               </div>
-              <h3 className="font-display text-base sm:text-lg font-semibold text-white">
+              <h3 className="font-display text-base font-semibold text-white">
                 {jepaRecommendation.headline}
               </h3>
-              <p className="text-xs leading-relaxed text-[#B4BAC8]">
-                {jepaRecommendation.reasoning}
-              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                disabled={probingMesh}
-                onClick={() => void handleProbeSelectedMesh()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#0D0F14] px-3.5 py-2 text-xs font-medium text-[#E4E6EC] whitespace-nowrap shrink-0 transition-colors hover:border-white/30 disabled:opacity-60"
+                onClick={() => setRationaleOpen((v) => !v)}
+                aria-expanded={rationaleOpen}
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0D1017] px-2.5 text-xs text-[#A2A8B8] whitespace-nowrap hover:border-white/25 hover:text-white"
               >
-                <Activity className={`h-3.5 w-3.5 text-emerald-400 ${probingMesh ? 'animate-pulse' : ''}`} />
-                <span>{probingMesh ? 'Probing APIs...' : 'Probe Live APIs'}</span>
+                <Info className="h-3.5 w-3.5 text-cyan-300" />
+                <span>Why it fits</span>
+                {rationaleOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedIds(jepaRecommendation.recommendedSystemIds);
-                  onShowToast(`Applied JEPA's ${jepaRecommendation.recommendedSystemIds.length}-QPU recommendation`);
-                }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#0D0F14] px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:border-white/30"
-              >
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Auto-Select ({jepaRecommendation.recommendedSystemIds.length})</span>
-              </button>
-              <button
-                type="button"
-                disabled={deployingMesh}
-                onClick={() => void handleDeployToCluster('mesh')}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-[#0B0D12] whitespace-nowrap shrink-0 transition-colors hover:bg-[#E4E6EC] disabled:opacity-60"
-              >
-                <Network className="h-3.5 w-3.5" />
-                <span>{deployingMesh ? 'Deploying...' : 'Deploy Mesh & Circuit'}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
 
-          {/* Algorithmic & Q15 Calibration Parameters (Flat Hairline Spec Grid) */}
-          <dl className="grid grid-cols-1 gap-3 border-y border-white/[0.07] py-3 font-mono text-[11px] sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <dt className="text-[10px] uppercase text-[#787E8F]">Recommended Ansatz</dt>
-              <dd className="mt-0.5 font-semibold text-white">{jepaRecommendation.recommendedAnsatz}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase text-[#787E8F]">Topology Requirement</dt>
-              <dd className="mt-0.5 text-[#D6DAE6]">{jepaRecommendation.connectivityRequirement}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase text-[#787E8F]">Q15 GateEnvelope Calibration</dt>
-              <dd className="mt-0.5 tabular-nums text-cyan-300">
-                eps={jepaRecommendation.q15EnvelopeSuggestion.epsQ15} · delta={jepaRecommendation.q15EnvelopeSuggestion.maxDeltaQ15} · resync={jepaRecommendation.q15EnvelopeSuggestion.maxResyncTicks}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase text-[#787E8F]">Matched OpenQASM Template</dt>
-              <dd className="mt-0.5 text-[#FF8C5A]">{matchedPreset.name}</dd>
-            </div>
-          </dl>
-
-          {/* Role Allocation Grid across Recommended QPUs */}
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            {jepaRecommendation.systemRoles.map((roleInfo) => {
-              const sys = QPU_SYSTEM_BY_ID[roleInfo.systemId];
-              if (!sys) return null;
-              const isSelected = selectedIds.includes(sys.id);
-              const probe = probeResults[sys.providerId];
-              return (
-                <div
-                  key={sys.id}
-                  className={`flex flex-col justify-between rounded-lg border p-3.5 transition-colors ${
-                    isSelected
-                      ? 'border-[#FF5516]/55 bg-[#101218]'
-                      : 'border-white/[0.08] bg-[#0D0F14]'
-                  }`}
+              {assistantHistory.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen((v) => !v)}
+                  aria-expanded={historyOpen}
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0D1017] px-2.5 text-xs text-[#A2A8B8] whitespace-nowrap hover:border-white/25 hover:text-white"
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-mono text-[10.5px] text-[#9BA1B0]">
-                          {sys.vendorName} · {sys.releaseWindow}
+                  <History className="h-3.5 w-3.5" />
+                  <span>History ({assistantHistory.length})</span>
+                  {historyOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+              )}
+
+              {onSelectPreset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectPreset(matchedPreset.id);
+                    setActiveCircuitId(`preset_${matchedPreset.id}`);
+                    onShowToast(`Loaded "${matchedPreset.name}" into Compiler & Frontier scorer.`);
+                  }}
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0D1017] px-2.5 text-xs text-[#D6DAE6] whitespace-nowrap hover:border-white/25 hover:text-white"
+                >
+                  <span>Score Paired Circuit</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSendMatchToChat}
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0D1017] px-2.5 text-xs text-[#D6DAE6] whitespace-nowrap hover:border-white/25 hover:text-white"
+              >
+                <MessageSquare className="h-3.5 w-3.5 text-emphasis" />
+                <span>Ask Chat</span>
+              </button>
+            </div>
+          </div>
+
+          {rationaleOpen && (
+            <div className="border-t border-white/[0.06] pt-3 text-xs leading-relaxed text-[#B6BCCB] space-y-1.5">
+              <p>{jepaRecommendation.reasoning}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#8B91A2]">
+                <span>
+                  Ansatz: <strong className="text-white">{jepaRecommendation.recommendedAnsatz}</strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Topology: <strong className="text-cyan-300">{jepaRecommendation.connectivityRequirement}</strong>
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Recommended QPU Role Toggles */}
+          <div>
+            <div className="mb-2 flex items-center justify-between text-xs text-[#7C8293]">
+              <span>Recommended processors — click any processor to add or remove it from your active mesh</span>
+              <span className="hidden sm:inline font-mono text-[11px] tabular-nums">
+                Est. ${jepaRecommendation.estimatedGrossUsdPerRun.toFixed(2)} / run
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {jepaRecommendation.systemRoles.slice(0, 3).map((roleInfo) => {
+                const sys = QPU_SYSTEM_BY_ID[roleInfo.systemId];
+                if (!sys) return null;
+                const brand = getVendorBrandMeta(sys);
+                const locked = sys.availability === 'upcoming' && !allowance.allowRoadmapQpus;
+                const isSelected = selectedIds.includes(sys.id);
+                return (
+                  <button
+                    key={sys.id}
+                    type="button"
+                    onClick={() => toggleSystemSelection(sys)}
+                    aria-pressed={isSelected}
+                    className={`flex items-center justify-between gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                      isSelected
+                        ? 'border-line-strong bg-tint/65'
+                        : 'border-white/[0.08] bg-[#0D1017] hover:border-white/25'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <QpuVendorLogo system={sys} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-white">{sys.name}</span>
+                          {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-emphasis" />}
                         </div>
-                        <div className="text-sm font-semibold text-white">{sys.name}</div>
+                        <div className="truncate font-mono text-[10.5px] text-[#8B91A2] tabular-nums">
+                          <span className={brand.textColorClass}>{brand.companyName}</span> · {sys.twoQubitErrorPct}% 2Q · {roleInfo.shotSharePct}% share
+                        </div>
                       </div>
-                      <span className="font-mono text-xs font-semibold tabular-nums text-emerald-300">
-                        {roleInfo.fitScore}% fit
-                      </span>
                     </div>
-                    <p className="mt-1.5 text-xs text-[#C8CDD9]">{roleInfo.role}</p>
-                  </div>
-
-                  <div className="mt-3 space-y-1 border-t border-white/[0.07] pt-2 font-mono text-[11px] tabular-nums text-[#9BA1B0]">
-                    <div className="flex items-center justify-between">
-                      <span>{sys.physicalQubits.toLocaleString('en-US')}Q · {sys.twoQubitErrorPct}% 2Q err</span>
-                      <span className="text-cyan-300">{roleInfo.shotSharePct}% mesh share</span>
-                    </div>
-                    {probe && (
-                      <div className="flex items-center justify-between text-[10.5px]">
-                        <span className="flex items-center gap-1.5">
-                          <span
-                            className={`inline-block h-1.5 w-1.5 rounded-full ${
-                              probe.reachable ? 'bg-emerald-400' : 'bg-amber-400'
-                            }`}
-                          />
-                          <span className={probe.reachable ? 'text-emerald-300' : 'text-amber-300'}>
-                            {probe.reachable ? `HTTP ${probe.status} Live` : 'Gateway Unreachable'}
-                          </span>
-                        </span>
-                        <span className="text-[#8B91A2]">{probe.latencyMs} ms</span>
+                    <div className="shrink-0 text-right font-mono tabular-nums">
+                      <div className="text-[11px] font-semibold text-emerald-300">
+                        {locked ? 'Pro+' : `${roleInfo.fitScore}% fit`}
                       </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Run Cost & 25/75 Split Summary + Recent Query Log */}
-          <div className="grid grid-cols-2 gap-3 border-t border-white/[0.07] pt-3 font-mono text-xs tabular-nums sm:grid-cols-4">
-            <div>
-              <div className="text-[10px] uppercase text-[#787E8F]">Est. Run Token Cost</div>
-              <div className="mt-0.5 font-semibold text-white">
-                {formatTokenCount(jepaRecommendation.estimatedTokensPerRun)} tok / run
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase text-[#787E8F]">Total API + Mesh Price</div>
-              <div className="mt-0.5 font-semibold text-white">
-                ${jepaRecommendation.estimatedGrossUsdPerRun.toFixed(2)} / run
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase text-[#787E8F]">QPU API Companies (75%)</div>
-              <div className="mt-0.5 font-semibold text-emerald-300">
-                ${jepaRecommendation.qpuApiPayout75Usd.toFixed(2)}
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase text-[#787E8F]">WorkBenchQ Cut (25%)</div>
-              <div className="mt-0.5 font-semibold text-[#FF8C5A]">
-                ${jepaRecommendation.platformCut25Usd.toFixed(2)}
-              </div>
+                      <div className="text-[10px] text-[#7C8293]">
+                        {isSelected ? 'In mesh' : locked ? 'Locked' : 'Add'}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {assistantHistory.length > 1 && (
-            <div className="border-t border-white/[0.07] pt-3">
-              <div className="mb-2 flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-[#787E8F]">
-                <MessageSquarePlus className="h-3.5 w-3.5" />
-                <span>Recent JEPA Assistant Queries ({assistantHistory.length})</span>
-              </div>
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-                {assistantHistory.slice(0, 3).map((turn) => {
-                  const isCurrent =
-                    turn.recommendation.query === jepaRecommendation.query &&
-                    turn.refinement === jepaRecommendation.optimizationObjective;
-                  return (
-                    <button
-                      key={turn.id}
-                      type="button"
-                      onClick={() => {
-                        setProblemInput(turn.prompt);
-                        setActiveRefinement(turn.refinement);
-                        setJepaRecommendation(turn.recommendation);
-                        setSelectedIds(turn.recommendation.recommendedSystemIds);
-                      }}
-                      className={`rounded-lg border px-3 py-2 text-left transition-colors ${
-                        isCurrent
-                          ? 'border-[#FF5516]/50 bg-[#0D0F14]'
-                          : 'border-white/[0.07] bg-[#0D0F14]/70 hover:border-white/20'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-cyan-300">
-                        <span className="truncate">{turn.recommendation.problemCategoryLabel}</span>
-                        <span className="shrink-0 text-[#8B91A2] tabular-nums">
-                          ${turn.recommendation.estimatedGrossUsdPerRun.toFixed(2)}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 truncate text-xs font-medium text-[#E4E6EC]">
-                        {turn.prompt}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+          {historyOpen && assistantHistory.length > 1 && (
+            <div className="grid grid-cols-1 gap-2 border-t border-white/[0.06] pt-3 md:grid-cols-3">
+              {assistantHistory.slice(0, 3).map((turn) => (
+                <button
+                  key={turn.id}
+                  type="button"
+                  onClick={() => {
+                    onChangeProblemInput(turn.prompt);
+                    onChangeRefinement(turn.refinement);
+                    onApplyRecommendation(
+                      turn.recommendation,
+                      turn.prompt,
+                      turn.refinement,
+                      allowance.allowRoadmapQpus,
+                      allowance.maxMeshQpus,
+                    );
+                  }}
+                  className="rounded-lg border border-white/[0.07] bg-[#0D1017] px-3 py-2 text-left transition-colors hover:border-white/25"
+                >
+                  <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-cyan-300 tabular-nums">
+                    <span className="truncate">{turn.recommendation.problemCategoryLabel}</span>
+                    <span>${turn.recommendation.estimatedGrossUsdPerRun.toFixed(2)}</span>
+                  </div>
+                  <div className="mt-0.5 truncate text-xs text-[#E4E6EC]">{turn.prompt}</div>
+                </button>
+              ))}
             </div>
           )}
         </div>
       </section>
 
-      {/* Main Split Workspace: Left Catalog Grid (8 cols) + Right Checkout & 25/75 Settlement Sidebar (4 cols) */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Section 2: Current & Upcoming Quantum Computers Catalog */}
+      {/* ===================================================================== */}
+      {/* SECTION 2: CIRCUIT COST VS. FIDELITY FRONTIER                         */}
+      {/* ===================================================================== */}
+      <div ref={frontierSectionRef}>
+        <HardwareFrontierPanel
+          systems={QPU_CATALOG_SYSTEMS}
+          selectedIds={selectedIds}
+          onToggleSystem={toggleSystemSelection}
+          onSelectBestSystems={handleSelectBestSystems}
+          sources={frontierSources}
+          activeSourceId={activeCircuitSource?.id}
+          onChangeSourceId={setActiveCircuitId}
+          shots={frontierShots}
+          onChangeShots={setFrontierShots}
+          defaultShots={composerShots ?? 1024}
+          maxMeshQpus={allowance.maxMeshQpus}
+          allowRoadmapQpus={allowance.allowRoadmapQpus}
+          onOpenCompiler={() => onNavigateTab('compiler')}
+        />
+      </div>
+
+      {/* ===================================================================== */}
+      {/* SECTION 3: CATALOG CARDS (8 COLS) + STICKY SETTLEMENT DOCK (4 COLS)   */}
+      {/* ===================================================================== */}
+      <div ref={catalogSectionRef} className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        {/* LEFT 8 COLS: FILTER BAR + CIRCUIT-SCORED QPU CATALOG CARDS */}
         <div className="space-y-4 xl:col-span-8">
-          <div className="rounded-xl border border-white/[0.09] bg-[#13151B] p-4 space-y-3">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex flex-col gap-3 rounded-xl border border-white/[0.08] bg-[#13161E] p-3.5">
+            {/* Row 1: Availability + Search + Single Sort Control */}
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div
                 role="group"
                 aria-label="Hardware availability filter"
-                className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0D0F14] p-1"
+                className="inline-flex w-fit shrink-0 items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#0D1017] p-0.5"
               >
                 {(
                   [
-                    { key: 'all', label: `All QPUs (${QPU_CATALOG_SYSTEMS.length})` },
-                    { key: 'available_now', label: `Available Now (${availableNowCount})` },
-                    { key: 'upcoming', label: `Upcoming Roadmap (${upcomingCount})` },
+                    { key: 'all', label: `All (${QPU_CATALOG_SYSTEMS.length})` },
+                    { key: 'available_now', label: `Live (${availableNowCount})` },
+                    { key: 'upcoming', label: `2027 Fleet (${upcomingCount})` },
                   ] as const
                 ).map((item) => {
                   const active = availabilityFilter === item.key;
@@ -960,10 +1527,8 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
                       key={item.key}
                       type="button"
                       onClick={() => setAvailabilityFilter(item.key)}
-                      className={`min-h-[34px] rounded-md px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                        active
-                          ? 'bg-[#FF5516] text-white'
-                          : 'text-[#9BA1B0] hover:text-white'
+                      className={`min-h-[30px] shrink-0 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                        active ? 'bg-control text-white' : 'text-[#9BA1B0] hover:text-white'
                       }`}
                     >
                       {item.label}
@@ -972,195 +1537,409 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1 min-w-[190px]">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#787E8F]" />
+              <div className="flex flex-1 items-center gap-2 sm:justify-end">
+                <div className="relative min-w-[150px] flex-1 sm:max-w-[240px]">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#787E8F]" />
                   <input
                     type="text"
                     value={catalogSearch}
                     onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Filter QPU, vendor, gate..."
-                    className="min-h-[38px] w-full rounded-lg border border-white/[0.1] bg-[#0D0F14] pl-8 pr-3 text-xs text-white placeholder:text-[#6E7485] focus:border-[#FF5516] focus:outline-none"
+                    placeholder="Filter QPU or vendor..."
+                    className="min-h-[34px] w-full rounded-lg border border-white/[0.1] bg-[#0D1017] pl-8 pr-7 text-xs text-white placeholder:text-[#6E7485] focus:border-accent focus:outline-none"
                   />
+                  {catalogSearch.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogSearch('')}
+                      aria-label="Clear QPU search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#787E8F] hover:text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
+
                 <select
                   aria-label="Sort quantum computers"
                   value={sortMode}
                   onChange={(e) => setSortMode(e.target.value as SortMode)}
-                  className="min-h-[38px] rounded-lg border border-white/[0.1] bg-[#0D0F14] px-3 text-xs text-[#E4E6EC] focus:border-[#FF5516] focus:outline-none"
+                  className="min-h-[34px] shrink-0 rounded-lg border border-white/[0.1] bg-[#0D1017] px-2.5 text-xs text-[#D6DAE6] focus:border-accent focus:outline-none"
                 >
-                  <option value="fidelity">Sort: Lowest 2Q Error</option>
+                  <option value="circuit_value">Sort: Best Value (Active Circuit)</option>
+                  <option value="fidelity">Sort: Lowest 2Q Err</option>
+                  <option value="fidelity_desc">Sort: Highest 2Q Err</option>
                   <option value="qubits">Sort: Most Qubits</option>
-                  <option value="price_low">Sort: Lowest Price / 1k</option>
-                  <option value="upcoming_first">Sort: Upcoming Roadmap First</option>
+                  <option value="price_low">Sort: Lowest Price</option>
+                  <option value="upcoming_first">Sort: Roadmap First</option>
                 </select>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
-              <span className="mr-1 font-mono text-[10.5px] uppercase tracking-wider text-[#787E8F]">
-                Modality:
-              </span>
-              {(
-                [
-                  { key: 'all', label: 'All Architectures' },
-                  { key: 'superconducting', label: 'Superconducting' },
-                  { key: 'trapped_ion', label: 'Trapped Ion' },
-                  { key: 'neutral_atom', label: 'Neutral Atom' },
-                  { key: 'photonic', label: 'Photonic' },
-                  { key: 'annealing', label: 'Annealing' },
-                ] as const
-              ).map((mod) => {
-                const active = modalityFilter === mod.key;
-                return (
+            {/* Row 2: Modality Bar + 2Q Error Ceiling */}
+            <div className="flex flex-col gap-2 border-t border-white/[0.07] pt-2.5 lg:flex-row lg:items-center lg:justify-between">
+              <div
+                role="group"
+                aria-label="Modality filters"
+                className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0"
+              >
+                {(
+                  [
+                    { key: 'all', label: 'All', count: QPU_CATALOG_SYSTEMS.length },
+                    { key: 'superconducting', label: 'Superconducting', count: catalogQuickCounts.superconducting },
+                    { key: 'trapped_ion', label: 'Trapped Ion', count: catalogQuickCounts.trappedIon },
+                    { key: 'neutral_atom', label: 'Neutral Atom', count: catalogQuickCounts.neutralAtom },
+                    { key: 'photonic', label: 'Photonic', count: catalogQuickCounts.photonic },
+                    { key: 'annealing', label: 'Annealing', count: catalogQuickCounts.annealing },
+                  ] as const
+                ).map((item) => {
+                  const active = modalityFilter === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        setModalityFilter((prev) =>
+                          prev === item.key && item.key !== 'all' ? 'all' : item.key,
+                        )
+                      }
+                      className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap tabular-nums transition-colors ${
+                        active
+                          ? 'border-line-strong bg-tint text-white'
+                          : 'border-white/[0.08] bg-[#0D1017] text-[#9BA1B0] hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      <span className={active ? 'text-emphasis' : 'text-[#6E7485]'}>
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+                <span className="text-[11px] text-[#787E8F]">2Q error cap:</span>
+                <button
+                  type="button"
+                  aria-pressed={errorBandFilter === 'ultra_low'}
+                  onClick={() =>
+                    setErrorBandFilter((prev) => (prev === 'ultra_low' ? 'all' : 'ultra_low'))
+                  }
+                  className={`inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg border px-2 font-mono text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    errorBandFilter === 'ultra_low'
+                      ? 'border-emerald-400/55 bg-emerald-500/12 text-emerald-200'
+                      : 'border-white/[0.08] bg-[#0D1017] text-[#9BA1B0] hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  <span>&le;0.20%</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={errorBandFilter === 'sub_half'}
+                  onClick={() =>
+                    setErrorBandFilter((prev) => (prev === 'sub_half' ? 'all' : 'sub_half'))
+                  }
+                  className={`inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg border px-2 font-mono text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    errorBandFilter === 'sub_half'
+                      ? 'border-emerald-400/55 bg-emerald-500/12 text-emerald-200'
+                      : 'border-white/[0.08] bg-[#0D1017] text-[#9BA1B0] hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  <span>&le;0.50%</span>
+                </button>
+
+                {hasActiveFilters && (
                   <button
-                    key={mod.key}
                     type="button"
-                    onClick={() => setModalityFilter(mod.key)}
-                    className={`min-h-[32px] rounded-md border px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      active
-                        ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
-                        : 'border-white/[0.08] bg-[#0D0F14] text-[#9BA1B0] hover:border-white/20 hover:text-white'
-                    }`}
+                    onClick={resetCatalogFilters}
+                    className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0D1017] px-2 text-[11px] font-medium text-[#A8AEBC] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                   >
-                    {mod.label}
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Reset</span>
                   </button>
-                );
-              })}
+                )}
+              </div>
             </div>
           </div>
 
           {filteredSystems.length === 0 ? (
-            <div className="rounded-xl border border-white/[0.08] bg-[#13151B] p-8 text-center text-sm text-[#9BA1B0]">
-              No quantum computers matched your current filters. Clear the search query or switch modality filters.
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-white/[0.08] bg-[#13161E] p-8 text-center text-sm text-[#9BA1B0]">
+              <p>
+                No quantum computers matched your current modality, availability, or 2Q error filters.
+              </p>
+              <button
+                type="button"
+                onClick={resetCatalogFilters}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#0D1017] px-3 text-xs font-medium text-white hover:border-accent/60"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-emphasis" />
+                <span>Reset Quick Filters</span>
+              </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-              {filteredSystems.map((sys) => {
+            <div key={catalogAnimKey} className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+              {filteredSystems.map((sys, idx) => {
                 const isSelected = selectedIds.includes(sys.id);
                 const apiLiveConfigured = Boolean(configuredProviders[sys.providerId]);
                 const isUpcoming = sys.availability === 'upcoming';
+                const lockedByPlan = isUpcoming && !allowance.allowRoadmapQpus;
                 const inJepaMesh = jepaRecommendation.recommendedSystemIds.includes(sys.id);
+                const circuitScore = circuitScoreMap.get(sys.id);
                 const probe = probeResults[sys.providerId];
+                const isProbingNode =
+                  (probingMesh && (isSelected || inJepaMesh)) ||
+                  probingProviderId === sys.providerId;
+                const showBeam = isSelected || isProbingNode;
+                const specsOpen = expandedSpecId === sys.id;
+
+                const telemetryState: 'probing' | 'live' | 'offline' | 'standby' = isProbingNode
+                  ? 'probing'
+                  : probe
+                    ? probe.reachable
+                      ? 'live'
+                      : 'offline'
+                    : apiLiveConfigured
+                      ? 'live'
+                      : 'standby';
+
+                const telemetryLabel = isProbingNode
+                  ? 'Probing Gateway...'
+                  : probe
+                    ? probe.reachable
+                      ? `Live · HTTP ${probe.status} · ${probe.latencyMs}ms`
+                      : `Offline · ${probe.latencyMs}ms`
+                    : apiLiveConfigured
+                      ? 'Direct API Telemetry'
+                      : isSelected
+                        ? 'Active Mesh · Queue'
+                        : 'Standby · Cloud Queue';
+
+                const telemetryTextClass =
+                  telemetryState === 'probing'
+                    ? 'text-cyan-300'
+                    : telemetryState === 'live'
+                      ? 'text-emerald-300'
+                      : telemetryState === 'offline'
+                        ? 'text-amber-300'
+                        : 'text-[#8B91A2]';
+
+                const brand = getVendorBrandMeta(sys);
 
                 return (
                   <article
                     key={sys.id}
-                    className={`flex flex-col justify-between rounded-xl border p-4 transition-colors ${
+                    style={
+                      {
+                        '--wb-idx': idx,
+                        '--wb-brand-rgb': brand.accentRgb,
+                      } as React.CSSProperties
+                    }
+                    onPointerMove={handleCardPointerMove}
+                    onPointerLeave={handleCardPointerLeave}
+                    className={`wb-qpu-card flex flex-col justify-between rounded-xl border p-4 ${
                       isSelected
-                        ? 'border-[#FF5516]/65 bg-[#171923]'
-                        : 'border-white/[0.08] bg-[#13151B] hover:border-white/20'
-                    }`}
+                        ? 'wb-qpu-card--selected'
+                        : 'border-white/[0.085] bg-[#13161E] hover:border-white/25'
+                    } ${isProbingNode ? 'wb-qpu-card--probing' : ''}`}
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-                            <span className={isUpcoming ? 'text-amber-300' : 'text-emerald-300'}>
-                              {sys.releaseWindow}
-                            </span>
-                            <span className="text-white/25" aria-hidden="true">·</span>
-                            <span className="text-[#9BA1B0]">
-                              {QPU_MODALITY_LABELS[sys.hardwareModality]}
-                            </span>
-                            {inJepaMesh && (
-                              <>
-                                <span className="text-white/25" aria-hidden="true">·</span>
-                                <span className="font-semibold text-[#FF8C5A]">JEPA Match</span>
-                              </>
-                            )}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-[2px] opacity-75"
+                      style={{
+                        background: `linear-gradient(90deg, rgba(${brand.accentRgb}, 0.9), rgba(${brand.accentRgb}, 0.15) 65%, transparent)`,
+                      }}
+                    />
+
+                    {showBeam && <span className="wb-qpu-card__beam" aria-hidden="true" />}
+
+                    <div className="relative z-10 flex h-full flex-col justify-between">
+                      <div>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <QpuVendorLogo system={sys} size="md" className="mt-0.5" />
+
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                                <span className={`font-semibold ${brand.textColorClass}`}>
+                                  {brand.companyName}
+                                </span>
+                                <span className="text-white/20" aria-hidden="true">·</span>
+                                <span className={isUpcoming ? 'text-amber-300' : 'text-emerald-300'}>
+                                  {sys.releaseWindow}
+                                </span>
+                                {inJepaMesh && (
+                                  <>
+                                    <span className="text-white/20" aria-hidden="true">·</span>
+                                    <span className="font-semibold text-emphasis">JEPA Match</span>
+                                  </>
+                                )}
+                              </div>
+
+                              <h3 className="mt-0.5 truncate font-display text-base font-semibold text-white">
+                                {sys.name}
+                              </h3>
+                              <p className="truncate text-[11.5px] text-[#9BA1B0]">
+                                {QPU_MODALITY_LABELS[sys.hardwareModality]} · {sys.architecture}
+                              </p>
+                            </div>
                           </div>
-                          <h3 className="mt-1 font-display text-base font-semibold text-white">
-                            {sys.name}
-                          </h3>
-                          <p className="text-xs text-[#9BA1B0]">
-                            {sys.vendorName} · {sys.architecture}
-                          </p>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleSystemSelection(sys)}
+                            aria-pressed={isSelected}
+                            className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                              isSelected
+                                ? 'border-line-strong bg-control text-white'
+                                : lockedByPlan
+                                  ? 'border-amber-400/35 bg-amber-500/10 text-amber-200 hover:border-amber-300/60'
+                                  : 'border-white/[0.12] bg-[#0D1017] text-[#E4E6EC] hover:border-white/30'
+                            }`}
+                          >
+                            {isSelected ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 shrink-0" />
+                                <span>Selected</span>
+                              </>
+                            ) : lockedByPlan ? (
+                              <>
+                                <Lock className="h-3 w-3 shrink-0" />
+                                <span>Unlock Pro</span>
+                              </>
+                            ) : (
+                              <span>Select</span>
+                            )}
+                          </button>
                         </div>
 
+                        <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-[#A8AEBC]">
+                          {sys.summary}
+                        </p>
+
+                        {/* Projected Active Circuit Compatibility Line */}
+                        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 font-mono text-[10.5px] tabular-nums">
+                          <span className="truncate text-[#8B91A2]">
+                            Circuit ({activeCircuitProfile.numQubits}Q · {frontierShots >= 1000 ? `${frontierShots / 1024}k` : frontierShots} shots)
+                          </span>
+                          {circuitScore?.feasible ? (
+                            <span className="shrink-0 text-emerald-300">
+                              {(circuitScore.successProbability * 100).toFixed(1)}% error-free · $
+                              {circuitScore.costPerRunUsd.toFixed(2)}/run
+                            </span>
+                          ) : sys.hardwareModality === 'annealing' ? (
+                            <span className="shrink-0 text-amber-300">QUBO annealer only</span>
+                          ) : (
+                            <span className="shrink-0 text-amber-300">
+                              Needs {activeCircuitProfile.numQubits}Q+ ({sys.physicalQubits}Q)
+                            </span>
+                          )}
+                        </div>
+
+                        <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-white/[0.07] pt-2.5 font-mono text-[11px] tabular-nums">
+                          <div>
+                            <dt className="text-[10px] text-[#787E8F]">Qubits</dt>
+                            <dd className="mt-0.5 font-semibold text-white">
+                              {sys.physicalQubits.toLocaleString('en-US')}Q{' '}
+                              <span className="font-normal text-[#8B91A2]">(~{sys.logicalQubitsEstimate}L)</span>
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[10px] text-[#787E8F]">2Q Gate Error</dt>
+                            <dd className="mt-0.5 font-semibold text-cyan-300">
+                              {sys.twoQubitErrorPct.toFixed(2)}%{' '}
+                              <span className="font-normal text-[#8B91A2]">({sys.gateTimeLabel})</span>
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[10px] text-[#787E8F]">Coherence T₁/T₂</dt>
+                            <dd className="mt-0.5 text-[#D6DAE6]">
+                              {sys.t1Us}µs / {sys.t2Us}µs
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[10px] text-[#787E8F]">API Wholesale</dt>
+                            <dd className="mt-0.5 font-semibold text-emphasis">
+                              ${sys.pricing.per1kShotsUsd.toFixed(2)}/1k · {formatTokenCount(sys.pricing.tokensPer1kShots)} tok
+                            </dd>
+                          </div>
+                        </dl>
+
+                        <QpuCardMarketTelemetry
+                          system={sys}
+                          isSignedIn={isSignedIn}
+                          memberActive={memberActive}
+                          lockedByPlan={lockedByPlan}
+                          paygTokenBalance={userProfile?.paygTokenBalance ?? 0}
+                          heldShotThousands={heldShotsBySystem[sys.id] ?? 0}
+                          onBuyInline={handleInlineBuyForSystem}
+                          onSellInline={handleInlineSellForSystem}
+                          onOpenAuth={onOpenAuth}
+                          onOpenPricing={onOpenPricing}
+                          onAfterTrade={() => void onRefreshServerState()}
+                        />
+
+                        {specsOpen && (
+                          <div className="mt-3 space-y-2 border-t border-white/[0.07] pt-2.5 text-[11px]">
+                            <div className="grid grid-cols-1 gap-1.5 font-mono text-[#B8BCC8]">
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#787E8F]">Connectivity</span>
+                                <span className="text-right text-white">{sys.connectivity}</span>
+                              </div>
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#787E8F]">Native Gates</span>
+                                <span className="text-right text-cyan-200">{sys.nativeGates}</span>
+                              </div>
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#787E8F]">Rate Detail</span>
+                                <span className="text-right text-emphasis tabular-nums">
+                                  ${sys.pricing.perTaskUsd.toFixed(2)} task + ${sys.pricing.perShotUsd.toFixed(4)}/shot
+                                </span>
+                              </div>
+                              <div className="flex justify-between gap-2">
+                                <span className="text-[#787E8F]">Best For</span>
+                                <span className="text-right text-[#D6DAE6]">
+                                  {sys.bestDomains.map((d) => QPU_DOMAIN_LABELS[d]).join(' · ')}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-1 font-mono text-[10.5px]">
+                              <span className="truncate text-[#787E8F]">
+                                Settlement: {sys.apiSettlementCompany} (75%)
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isProbingNode}
+                                onClick={() => void probeProviders([sys.providerId], true)}
+                                className="inline-flex shrink-0 items-center gap-1 rounded border border-white/[0.12] bg-[#0D1017] px-2 py-1 text-[10.5px] text-emerald-300 whitespace-nowrap hover:border-emerald-400/50 disabled:opacity-60"
+                              >
+                                <Activity className="h-3 w-3" />
+                                <span>{isProbingNode ? 'Probing...' : 'Ping API'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5 font-mono text-[10.5px] tabular-nums">
+                        <span className={`inline-flex min-w-0 items-center gap-2 ${telemetryTextClass}`}>
+                          <span
+                            aria-hidden="true"
+                            className={`wb-qpu-telemetry-dot wb-qpu-telemetry-dot--${telemetryState}`}
+                          >
+                            <span className="wb-qpu-telemetry-dot__ring" />
+                            <span className="wb-qpu-telemetry-dot__core" />
+                          </span>
+                          <span className="truncate">{telemetryLabel}</span>
+                        </span>
                         <button
                           type="button"
-                          onClick={() => toggleSystemSelection(sys.id)}
-                          aria-pressed={isSelected}
-                          className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                            isSelected
-                              ? 'border-[#FF5516] bg-[#FF5516] text-white'
-                              : 'border-white/[0.12] bg-[#0D0F14] text-[#E4E6EC] hover:border-white/30'
-                          }`}
+                          onClick={() => setExpandedSpecId((prev) => (prev === sys.id ? null : sys.id))}
+                          className="inline-flex shrink-0 items-center gap-1 text-[#9BA1B0] whitespace-nowrap transition-colors hover:text-white"
                         >
-                          {isSelected ? (
-                            <>
-                              <Check className="h-3.5 w-3.5" />
-                              <span>Selected</span>
-                            </>
-                          ) : (
-                            <span>Select</span>
-                          )}
+                          <span>{specsOpen ? 'Hide Specs' : 'Specs & Rates'}</span>
+                          {specsOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                         </button>
-                      </div>
-
-                      <p className="mt-2.5 text-xs leading-relaxed text-[#B4BAC8]">
-                        {sys.summary}
-                      </p>
-
-                      {/* Technical Specs Table (Flat hairline rows instead of nested bordered card) */}
-                      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-white/[0.07] pt-3 font-mono text-[11px] tabular-nums">
-                        <div>
-                          <dt className="text-[10px] uppercase text-[#787E8F]">Qubits (Phys / Log)</dt>
-                          <dd className="mt-0.5 font-semibold text-white">
-                            {sys.physicalQubits.toLocaleString('en-US')}Q · ~{sys.logicalQubitsEstimate}L
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[10px] uppercase text-[#787E8F]">2Q Gate Error</dt>
-                          <dd className="mt-0.5 font-semibold text-cyan-300">
-                            {sys.twoQubitErrorPct.toFixed(2)}% ({sys.gateTimeLabel})
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[10px] uppercase text-[#787E8F]">Coherence T₁ / T₂</dt>
-                          <dd className="mt-0.5 text-[#D6DAE6]">
-                            {sys.t1Us}us / {sys.t2Us}us
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[10px] uppercase text-[#787E8F]">Topology</dt>
-                          <dd className="mt-0.5 truncate text-[#D6DAE6]" title={sys.connectivity}>
-                            {sys.connectivity}
-                          </dd>
-                        </div>
-                        <div className="col-span-2 border-t border-white/[0.06] pt-1.5">
-                          <dt className="text-[10px] uppercase text-[#787E8F]">Native Gate Set</dt>
-                          <dd className="mt-0.5 truncate text-[#C8CDD9]" title={sys.nativeGates}>
-                            {sys.nativeGates}
-                          </dd>
-                        </div>
-                      </dl>
-                    </div>
-
-                    {/* Direct Pricing & API Status Footer */}
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] pt-3 font-mono text-xs tabular-nums">
-                      <div>
-                        <div className="font-semibold text-white">
-                          ${sys.pricing.per1kShotsUsd.toFixed(2)} / 1k shots
-                          <span className="ml-1.5 font-normal text-[#8B91A2]">
-                            (+${sys.pricing.perTaskUsd.toFixed(2)}/task)
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-[#FF8C5A]">
-                          {formatTokenCount(sys.pricing.tokensPer1kShots)} WorkBenchQ tok / 1k shots
-                        </div>
-                      </div>
-
-                      <div className="text-right text-[10.5px]">
-                        <div className={apiLiveConfigured ? 'text-emerald-300' : 'text-[#8B91A2]'}>
-                          {probe
-                            ? `${probe.reachable ? `HTTP ${probe.status}` : 'Offline'} · ${probe.latencyMs}ms`
-                            : apiLiveConfigured
-                              ? 'Direct Provider Key Ready'
-                              : 'Calibrated Cloud Queue'}
-                        </div>
-                        <div className="text-[#787E8F]">Payout: {sys.apiSettlementCompany}</div>
                       </div>
                     </div>
                   </article>
@@ -1170,30 +1949,59 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
           )}
         </div>
 
-        {/* Section 3: Selected Mesh Token Checkout & 25/75 API Settlement Console */}
-        <aside className="space-y-4 xl:col-span-4">
-          <section className="rounded-xl border border-white/[0.09] bg-[#13151B] p-4 sm:p-5 space-y-4">
-            <div className="flex items-start justify-between gap-2 border-b border-white/[0.08] pb-3">
-              <div>
-                <h2 className="font-display text-base font-semibold text-white">
-                  QPU API Token Checkout
-                </h2>
-                <p className="mt-0.5 text-xs text-[#9BA1B0]">
-                  Tokens wire directly into selected quantum APIs ({QPU_API_PAYOUT_PCT}% provider payout · {WORKBENCHQ_PLATFORM_FEE_PCT}% WorkBenchQ cut).
-                </p>
+        {/* RIGHT 4 COLS: STICKY MESH, HELD SHOTS & 25/75 SETTLEMENT DOCK */}
+        <aside className="xl:col-span-4 xl:sticky xl:top-[64px] xl:self-start">
+          <section className="space-y-3 rounded-xl border border-white/[0.08] bg-[#13161E] p-4 xl:max-h-[calc(100vh-80px)] xl:overflow-y-auto xl:overscroll-contain">
+            {/* Active Subscription Pool Strip */}
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 font-mono text-[11px] text-emphasis tabular-nums">
+                  <span className="truncate">{allowance.tierName} Pool</span>
+                  <span className="text-white/20" aria-hidden="true">·</span>
+                  <span className="text-[#8B91A2]">
+                    {selectedSystems.length}/{allowance.maxMeshQpus} QPUs
+                  </span>
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 font-mono text-xs tabular-nums">
+                  <span className="font-semibold text-white">
+                    {isSignedIn && userProfile
+                      ? `${formatTokenCount(availableUserTokens)} tok`
+                      : `${formatTokenCount(tierDef.includedMonthlyTokens)} tok trial`}
+                  </span>
+                  <span className="text-[10.5px] text-[#8B91A2]">
+                    · ${tierDef.includedQpuApiCreditUsd.toFixed(2)}/mo API credit
+                  </span>
+                </div>
               </div>
-              <Coins className="h-5 w-5 shrink-0 text-[#FF8C5A]" />
+              <button
+                type="button"
+                onClick={onOpenPricing}
+                className="inline-flex min-h-[28px] shrink-0 items-center rounded-md border border-line-strong bg-tint px-2.5 text-[11px] font-medium text-[#E8BCA4] whitespace-nowrap transition-colors hover:bg-accent/22 hover:text-white"
+              >
+                {!memberActive ? 'Start Trial' : 'Plans'}
+              </button>
             </div>
 
-            {/* Selected QPUs Summary (Flat hairline block) */}
-            <div className="space-y-2.5 border-b border-white/[0.08] pb-3.5">
+            <QpuPortfolioPanel
+              isSignedIn={isSignedIn}
+              onRunOnHeld={(systems) => {
+                onSetSelectedIds(systems.map((s) => s.id));
+                void onDeploySelectionToMesh(systems, null, 'mesh');
+              }}
+              onAfterSync={() => void onRefreshServerState()}
+            />
+
+            {/* Selected Cloud Mesh Summary */}
+            <div className="space-y-1.5 border-b border-white/[0.07] pb-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-white">Selected Cloud Mesh ({selectedSystems.length})</span>
+                <span className="font-semibold text-white">
+                  Active Mesh ({selectedSystems.length}/{allowance.maxMeshQpus})
+                </span>
                 {selectedSystems.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setSelectedIds([])}
-                    className="font-mono text-[11px] text-[#8B91A2] hover:text-white"
+                    onClick={() => onSetSelectedIds([])}
+                    className="font-mono text-[10.5px] text-[#8B91A2] hover:text-white"
                   >
                     Clear
                   </button>
@@ -1201,28 +2009,29 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
               </div>
 
               {selectedSystems.length === 0 ? (
-                <p className="text-xs text-[#787E8F]">
-                  Select one or more quantum computers on the left, or run JEPA AI Match above.
+                <p className="text-[11px] text-[#787E8F]">
+                  Select any QPU card or click a recommendation above.
                 </p>
               ) : (
                 <>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                  <div className="max-h-24 divide-y divide-white/[0.05] overflow-y-auto pr-0.5">
                     {selectedSystems.map((sys) => (
                       <div
                         key={sys.id}
-                        className="flex items-center justify-between gap-2 text-xs border-b border-white/[0.05] pb-1 last:border-0 last:pb-0"
+                        className="flex items-center justify-between gap-1.5 py-1 text-[11.5px]"
                       >
-                        <div className="min-w-0 truncate">
-                          <span className="font-medium text-[#E4E6EC]">{sys.name}</span>
-                          <span className="ml-1.5 font-mono text-[10.5px] text-[#787E8F]">
+                        <span className="flex min-w-0 items-center gap-1.5 text-[#E4E6EC]">
+                          <QpuVendorLogo system={sys} size="xs" />
+                          <span className="truncate">{sys.name}</span>
+                          <span className="shrink-0 font-mono text-[10px] text-[#787E8F]">
                             {sys.physicalQubits}Q
                           </span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0 font-mono text-[11px] tabular-nums">
-                          <span className="text-[#9BA1B0]">${sys.pricing.per1kShotsUsd.toFixed(2)}/1k</span>
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
+                          <span className="text-[#9BA1B0]">${sys.pricing.per1kShotsUsd.toFixed(2)}</span>
                           <button
                             type="button"
-                            onClick={() => toggleSystemSelection(sys.id)}
+                            onClick={() => toggleSystemSelection(sys)}
                             className="text-rose-400 hover:text-rose-300"
                             aria-label={`Remove ${sys.name}`}
                           >
@@ -1233,177 +2042,174 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 pt-1 font-mono text-[11px] tabular-nums">
+                  <div className="grid grid-cols-3 gap-1.5 pt-0.5 font-mono text-[10.5px] tabular-nums">
                     <div>
-                      <div className="text-[10px] text-[#787E8F]">Pooled</div>
-                      <div className="font-semibold text-white">
+                      <span className="text-[#787E8F]">Pooled </span>
+                      <span className="font-semibold text-white">
                         {selectedSummary.totalPhysicalQ.toLocaleString('en-US')}Q
-                      </div>
+                      </span>
                     </div>
                     <div>
-                      <div className="text-[10px] text-[#787E8F]">Avg 2Q Err</div>
-                      <div className="font-semibold text-cyan-300">
+                      <span className="text-[#787E8F]">2Q </span>
+                      <span className="font-semibold text-cyan-300">
                         {selectedSummary.avgErr.toFixed(2)}%
-                      </div>
+                      </span>
                     </div>
-                    <div>
-                      <div className="text-[10px] text-[#787E8F]">Est. 1k Shots</div>
-                      <div className="font-semibold text-[#FF8C5A]">
-                        {formatTokenCount(selectedSummary.per1kRunTokens)} tok
-                      </div>
+                    <div className="text-right">
+                      <span className="font-semibold text-emphasis">
+                        {formatTokenCount(selectedSummary.per1kRunTokens)}/1k
+                      </span>
                     </div>
                   </div>
                 </>
               )}
             </div>
 
-            {/* Purchase Mode Switch */}
-            <div
-              role="group"
-              aria-label="Token purchase mode"
-              className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[#0D0F14] p-1 text-xs"
-            >
-              <button
-                type="button"
-                onClick={() => setCheckoutMode('pack')}
-                className={`min-h-[34px] rounded-md font-medium whitespace-nowrap transition-colors ${
-                  checkoutMode === 'pack' ? 'bg-white text-[#0B0D12]' : 'text-[#9BA1B0] hover:text-white'
-                }`}
-              >
-                Token Packs
-              </button>
-              <button
-                type="button"
-                onClick={() => setCheckoutMode('custom')}
-                className={`min-h-[34px] rounded-md font-medium whitespace-nowrap transition-colors ${
-                  checkoutMode === 'custom' ? 'bg-white text-[#0B0D12]' : 'text-[#9BA1B0] hover:text-white'
-                }`}
-              >
-                Exact Shot Bundle
-              </button>
-            </div>
-
-            {checkoutMode === 'pack' ? (
-              <div className="space-y-2">
-                {PAYG_TOKEN_PACKS.map((pack) => {
-                  const active = selectedPackId === pack.id;
-                  return (
-                    <button
-                      key={pack.id}
-                      type="button"
-                      onClick={() => setSelectedPackId(pack.id)}
-                      className={`flex w-full items-center justify-between rounded-lg border p-3 text-left transition-colors ${
-                        active
-                          ? 'border-[#FF5516] bg-[#FF5516]/10'
-                          : 'border-white/[0.08] bg-[#0D0F14] hover:border-white/20'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-mono text-xs font-semibold tabular-nums text-white">
-                          +{formatTokenCount(pack.tokens)} tokens
-                        </div>
-                        <div className="text-[11px] text-[#8B91A2]">{pack.ratePer1kUsd}</div>
-                      </div>
-                      <div className="font-mono text-sm font-semibold tabular-nums text-[#FF8C5A]">
-                        ${pack.priceUsd.toFixed(2)}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="space-y-2.5 border-y border-white/[0.07] py-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#C8CDD9]">Shot Volume per Selected QPU</span>
-                  <span className="font-mono font-semibold tabular-nums text-white">
-                    {(shotThousands * 1000).toLocaleString('en-US')} shots
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={50}
-                  value={shotThousands}
-                  onChange={(e) => setShotThousands(Number(e.target.value))}
-                  aria-label="Shot thousands per selected QPU"
-                  className="w-full accent-[#FF5516]"
-                />
-                <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[#9BA1B0]">
-                  <span>Wholesale QPU APIs: ${customBundlePreview.wholesaleQpuApiUsd.toFixed(2)}</span>
-                  <span className="text-cyan-300">
-                    +{formatTokenCount(customBundlePreview.tokensAmount)} tok
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Live 25% WorkBenchQ / 75% QPU API Split Visualization */}
-            <div className="space-y-2.5 border-t border-white/[0.08] pt-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-white">Direct 25/75 Revenue Split</span>
-                <span className="font-mono tabular-nums font-semibold text-white">
-                  Total ${activeSplitPreview.grossUsd.toFixed(2)}
+            {/* Token Purchase Mode */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <Coins className="h-3.5 w-3.5 shrink-0 text-emphasis" />
+                  <span>Token &amp; Shot Settlement</span>
                 </span>
-              </div>
-
-              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full bg-[#FF5516]"
-                  style={{ width: `${WORKBENCHQ_PLATFORM_FEE_PCT}%` }}
-                  title={`WorkBenchQ Cut: ${WORKBENCHQ_PLATFORM_FEE_PCT}%`}
-                />
-                <div
-                  className="h-full bg-emerald-400"
-                  style={{ width: `${QPU_API_PAYOUT_PCT}%` }}
-                  title={`Quantum API Companies: ${QPU_API_PAYOUT_PCT}%`}
-                />
-              </div>
-
-              <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                <span className="text-[#FF8C5A]">
-                  WorkBenchQ ({WORKBENCHQ_PLATFORM_FEE_PCT}%): ${activeSplitPreview.platformFeeUsd.toFixed(2)}
-                </span>
-                <span className="text-emerald-300">
-                  Quantum APIs ({QPU_API_PAYOUT_PCT}%): ${activeSplitPreview.qpuApiPayoutUsd.toFixed(2)}
-                </span>
-              </div>
-
-              <div className="space-y-1 border-t border-white/[0.07] pt-2 font-mono text-[11px] tabular-nums">
-                {activeSplitPreview.providerSplits.map((split) => (
-                  <div
-                    key={`${split.providerId}-${split.companyName}`}
-                    className="flex items-center justify-between text-[#C8CDD9]"
+                <div className="inline-flex shrink-0 rounded-md border border-white/[0.08] bg-[#0D1017] p-0.5 text-[10.5px]">
+                  <button
+                    type="button"
+                    onClick={() => onChangeCheckoutMode('pack')}
+                    className={`rounded px-2 py-0.5 font-medium whitespace-nowrap transition-colors ${
+                      checkoutMode === 'pack' ? 'bg-white text-[#0B0D12]' : 'text-[#8B91A2] hover:text-white'
+                    }`}
                   >
-                    <span className="truncate">
-                      {split.companyName}{' '}
-                      <span className="text-[#787E8F]">({split.weightPct}%)</span>
-                    </span>
-                    <span className="shrink-0 text-emerald-300">
-                      ${split.payoutUsd.toFixed(2)} · {formatTokenCount(split.tokenShare)} tok
+                    Packs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeCheckoutMode('custom')}
+                    className={`rounded px-2 py-0.5 font-medium whitespace-nowrap transition-colors ${
+                      checkoutMode === 'custom' ? 'bg-white text-[#0B0D12]' : 'text-[#8B91A2] hover:text-white'
+                    }`}
+                  >
+                    Shots
+                  </button>
+                </div>
+              </div>
+
+              {checkoutMode === 'pack' ? (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {PAYG_TOKEN_PACKS.map((pack) => {
+                    const active = selectedPackId === pack.id;
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        onClick={() => onChangeSelectedPackId(pack.id)}
+                        className={`rounded-lg border px-2 py-1.5 text-center transition-colors ${
+                          active
+                            ? 'border-line-strong bg-tint text-white'
+                            : 'border-white/[0.08] bg-[#0D1017] text-[#9BA1B0] hover:border-white/20 hover:text-white'
+                        }`}
+                      >
+                        <div className="font-mono text-[11.5px] font-semibold tabular-nums">
+                          {formatTokenCount(pack.tokens)}
+                        </div>
+                        <div className="font-mono text-[10.5px] font-semibold tabular-nums text-emphasis">
+                          ${pack.priceUsd}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-1.5 border-y border-white/[0.07] py-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#C8CDD9]">Shot Volume / QPU</span>
+                    <span className="font-mono font-semibold tabular-nums text-white">
+                      {(shotThousands * 1000).toLocaleString('en-US')} shots
                     </span>
                   </div>
-                ))}
+                  <input
+                    type="range"
+                    min={1}
+                    max={50}
+                    value={shotThousands}
+                    onChange={(e) => onChangeShotThousands(Number(e.target.value))}
+                    aria-label="Shot thousands per selected QPU"
+                    className="w-full accent-accent-muted"
+                  />
+                  <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-[#9BA1B0]">
+                    <span>APIs: ${customBundlePreview.wholesaleQpuApiUsd.toFixed(2)}</span>
+                    <span className="text-cyan-300">
+                      +{formatTokenCount(customBundlePreview.tokensAmount)} tok
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* 25% WorkBenchQ / 75% QPU API Split Visualization */}
+              <div className="space-y-1.5 border-t border-white/[0.07] pt-2">
+                <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums">
+                  <span className="truncate text-emphasis">
+                    WBQ {WORKBENCHQ_PLATFORM_FEE_PCT}% (${activeSplitPreview.platformFeeUsd.toFixed(2)})
+                  </span>
+                  <span className="shrink-0 text-emerald-300">
+                    QPU APIs {QPU_API_PAYOUT_PCT}% (${activeSplitPreview.qpuApiPayoutUsd.toFixed(2)})
+                  </span>
+                </div>
+
+                <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div
+                    className="h-full bg-accent-muted"
+                    style={{ width: `${WORKBENCHQ_PLATFORM_FEE_PCT}%` }}
+                  />
+                  <div
+                    className="h-full bg-emerald-400"
+                    style={{ width: `${QPU_API_PAYOUT_PCT}%` }}
+                  />
+                </div>
+
+                {activeSplitPreview.providerSplits.length === 0 ? (
+                  <p className="font-mono text-[10px] text-[#787E8F]">
+                    Select a QPU card to view per-vendor 75% routing.
+                  </p>
+                ) : (
+                  <div className="space-y-0.5 font-mono text-[10.5px] leading-tight tabular-nums">
+                    {activeSplitPreview.providerSplits.map((split) => (
+                      <div
+                        key={`${split.providerId}-${split.companyName}`}
+                        className="flex items-center justify-between text-[#9BA1B0]"
+                      >
+                        <span className="truncate">
+                          {split.companyName} ({split.weightPct}%)
+                        </span>
+                        <span className="shrink-0 text-emerald-300">
+                          ${split.payoutUsd.toFixed(2)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 pt-1">
+            {/* Action Stack */}
+            <div className="space-y-1.5 pt-0.5">
               <button
                 type="button"
                 disabled={purchasing || selectedIds.length === 0}
                 onClick={() => void handleCheckoutTokens()}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#FF5516] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#FF6A33] disabled:opacity-55"
+                className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg bg-control px-3 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-accent disabled:opacity-55"
               >
-                <ShieldCheck className="h-4 w-4" />
-                <span>
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
                   {purchasing
-                    ? 'Settling QPU API Split...'
+                    ? 'Settling 25/75 Split...'
                     : !isSignedIn
                       ? 'Sign in to Buy QPU Tokens'
                       : `Buy +${formatTokenCount(
                           checkoutMode === 'pack'
                             ? activePack.tokens
                             : customBundlePreview.tokensAmount,
-                        )} Tokens ($${activeSplitPreview.grossUsd.toFixed(2)})`}
+                        )} tok ($${activeSplitPreview.grossUsd.toFixed(2)})`}
                 </span>
               </button>
 
@@ -1411,122 +2217,124 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
                 type="button"
                 disabled={dispatchingTestJob || selectedSystems.length === 0}
                 onClick={() => void handleRunCalibratedMeshDispatch()}
-                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
+                title={`Dispatch ${activeCircuitSource?.label ?? matchedPreset.name} (${frontierShots} shots) to ${selectedSystems[0]?.name ?? 'selected mesh'}`}
+                className="inline-flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 text-[11.5px] font-semibold text-emerald-200 whitespace-nowrap transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
               >
-                <Play className="h-3.5 w-3.5" />
-                <span>
+                <Play className="h-3 w-3 shrink-0" />
+                <span className="truncate">
                   {dispatchingTestJob
-                    ? 'Dispatching via /api/qpu/submit...'
-                    : `Run Live QPU API Test (${matchedPreset.name})`}
+                    ? 'Dispatching...'
+                    : `Run API Test · ${activeCircuitSource?.label ?? matchedPreset.name}`}
                 </span>
               </button>
 
               {lastDispatchSummary && (
-                <div className="border-t border-white/[0.06] pt-2 font-mono text-[10.5px] text-emerald-300">
+                <div className="truncate border-t border-white/[0.06] pt-1.5 font-mono text-[10px] text-emerald-300">
                   {lastDispatchSummary}
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
                 <button
                   type="button"
-                  disabled={deployingMesh || selectedSystems.length === 0}
-                  onClick={() => void handleDeployToCluster('mesh')}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#0D0F14] px-3 py-2 text-xs font-medium text-[#E4E6EC] hover:border-white/30 disabled:opacity-50"
-                >
-                  <Layers className="h-3.5 w-3.5 text-cyan-300" />
-                  <span>Open in Mesh</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={deployingMesh || selectedSystems.length === 0}
+                  disabled={deployingTarget !== null || selectedSystems.length === 0}
                   onClick={() => void handleDeployToCluster('compiler')}
-                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#0D0F14] px-3 py-2 text-xs font-medium text-[#E4E6EC] hover:border-white/30 disabled:opacity-50"
+                  className="inline-flex min-h-[32px] items-center justify-center gap-1 rounded-lg border border-white/[0.12] bg-[#0D1017] px-2 text-[11px] font-medium text-[#E4E6EC] whitespace-nowrap hover:border-white/30 disabled:opacity-50"
                 >
-                  <Cpu className="h-3.5 w-3.5 text-[#FF8C5A]" />
-                  <span>Stage in Compiler</span>
+                  <Cpu className="h-3.5 w-3.5 shrink-0 text-emphasis" />
+                  <span>Compiler</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={deployingTarget !== null || selectedSystems.length === 0}
+                  onClick={() => void handleDeployToCluster('mesh')}
+                  className="inline-flex min-h-[32px] items-center justify-center gap-1 rounded-lg border border-white/[0.12] bg-[#0D1017] px-2 text-[11px] font-medium text-[#E4E6EC] whitespace-nowrap hover:border-white/30 disabled:opacity-50"
+                >
+                  <Network className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>Mesh</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={deployingTarget !== null || selectedSystems.length === 0}
+                  onClick={() => void handleDeployToCluster('viewport')}
+                  className="inline-flex min-h-[32px] items-center justify-center gap-1 rounded-lg border border-white/[0.12] bg-[#0D1017] px-2 text-[11px] font-medium text-[#E4E6EC] whitespace-nowrap hover:border-white/30 disabled:opacity-50"
+                >
+                  <Layers className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+                  <span>4D Lattice</span>
                 </button>
               </div>
             </div>
-          </section>
 
-          {/* Provider API Settlement Ledger */}
-          <section className="rounded-xl border border-white/[0.09] bg-[#13151B] p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
-              <div className="flex items-center gap-2">
-                <Receipt className="h-4 w-4 text-emerald-400" />
-                <h2 className="font-display text-sm font-semibold text-white">
-                  QPU API Settlement Ledger
-                </h2>
-              </div>
-              <span className="font-mono text-[11px] tabular-nums text-[#8B91A2]">
-                {ledgerTotals.receiptCount} settled
-              </span>
-            </div>
+            {/* Collapsible Settlement Ledger */}
+            <div className="border-t border-white/[0.07] pt-2">
+              <button
+                type="button"
+                onClick={() => setLedgerExpanded((v) => !v)}
+                className="flex w-full items-center justify-between font-mono text-[10.5px] tabular-nums text-[#9BA1B0] hover:text-white"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Receipt className="h-3 w-3 text-emerald-400" />
+                  <span>
+                    Settlement Ledger ({ledgerTotals.receiptCount} · ${ledgerTotals.totalGrossUsd.toFixed(2)})
+                  </span>
+                </span>
+                {ledgerExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
 
-            <div className="grid grid-cols-3 gap-2 border-b border-white/[0.07] pb-2.5 font-mono text-[11px] tabular-nums">
-              <div>
-                <div className="text-[10px] text-[#787E8F]">Gross</div>
-                <div className="font-semibold text-white">${ledgerTotals.totalGrossUsd.toFixed(2)}</div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[#787E8F]">WBQ (25%)</div>
-                <div className="font-semibold text-[#FF8C5A]">
-                  ${ledgerTotals.totalPlatformFeeUsd.toFixed(2)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[#787E8F]">QPU APIs (75%)</div>
-                <div className="font-semibold text-emerald-300">
-                  ${ledgerTotals.totalQpuApiPayoutUsd.toFixed(2)}
-                </div>
-              </div>
-            </div>
-
-            {ledgerReceipts.length === 0 ? (
-              <p className="text-xs text-[#787E8F]">
-                No token settlements or QPU API dispatches recorded in this session yet. Buy a QPU-wired token pack or run a Live QPU API Test above to inspect 25% / 75% receipts.
-              </p>
-            ) : (
-              <div className="divide-y divide-white/[0.07] max-h-64 overflow-y-auto pr-1">
-                {ledgerReceipts.slice(0, 8).map((rec) => (
-                  <div
-                    key={rec.settlementId}
-                    className="py-2.5 first:pt-0 last:pb-0 text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                      <span className="text-white font-semibold">
-                        {rec.kind === 'token_purchase' ? 'Token Pack' : 'QPU Dispatch'} · +{formatTokenCount(rec.tokensAmount)} tok
-                      </span>
-                      <span className="text-[#FF8C5A]">${rec.grossUsd.toFixed(2)}</span>
+              {ledgerExpanded && (
+                <div className="mt-2 space-y-1.5 border-t border-white/[0.06] pt-2">
+                  <div className="grid grid-cols-3 gap-2 font-mono text-[10px] tabular-nums">
+                    <div>
+                      <div className="text-[#787E8F]">Gross</div>
+                      <div className="text-white">${ledgerTotals.totalGrossUsd.toFixed(2)}</div>
                     </div>
-                    <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-[#9BA1B0]">
-                      <span>WBQ 25%: ${rec.platformFeeUsd.toFixed(2)}</span>
-                      <span className="text-emerald-300">
-                        APIs 75%: ${rec.qpuApiPayoutUsd.toFixed(2)}
-                      </span>
+                    <div>
+                      <div className="text-[#787E8F]">WBQ (25%)</div>
+                      <div className="text-emphasis">${ledgerTotals.totalPlatformFeeUsd.toFixed(2)}</div>
                     </div>
-                    <div className="text-[10.5px] text-[#8B91A2] truncate">
-                      {rec.providerSplits
-                        .map((s) => `${s.companyName} ($${s.payoutUsd.toFixed(2)})`)
-                        .join(' · ')}
+                    <div>
+                      <div className="text-[#787E8F]">APIs (75%)</div>
+                      <div className="text-emerald-300">${ledgerTotals.totalQpuApiPayoutUsd.toFixed(2)}</div>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
 
-            {fleetNodes.length > 0 && (
-              <div className="flex items-center justify-between border-t border-white/[0.07] pt-2.5 font-mono text-[11px] text-emerald-300">
-                <span className="flex items-center gap-1.5">
-                  <Server className="h-3.5 w-3.5" />
-                  <span>{fleetNodes.length} QPUs currently synced in cluster</span>
-                </span>
-                <span className="tabular-nums">
-                  {fleetNodes.reduce((acc, n) => acc + n.qubitCapacity, 0).toLocaleString('en-US')}Q
-                </span>
-              </div>
-            )}
+                  {ledgerReceipts.length === 0 ? (
+                    <p className="text-[10.5px] text-[#787E8F]">
+                      No settlements recorded in this session yet.
+                    </p>
+                  ) : (
+                    <div className="max-h-36 divide-y divide-white/[0.06] overflow-y-auto pr-1">
+                      {ledgerReceipts.slice(0, 6).map((rec) => (
+                        <div key={rec.settlementId} className="py-1.5 font-mono text-[10px] tabular-nums">
+                          <div className="flex items-center justify-between text-white">
+                            <span>
+                              {rec.kind === 'token_purchase'
+                                ? `Token Buy · +${formatTokenCount(rec.tokensAmount)} tok`
+                                : rec.kind === 'token_sell'
+                                  ? `Spot Sell · -${formatTokenCount(rec.tokensAmount)} tok`
+                                  : `API Dispatch · +${formatTokenCount(rec.tokensAmount)} tok`}
+                            </span>
+                            <span className="text-emphasis">${rec.grossUsd.toFixed(2)}</span>
+                          </div>
+                          <div className="truncate text-[#787E8F]">
+                            {rec.providerSplits
+                              .map((s) => `${s.companyName} ($${s.payoutUsd.toFixed(2)})`)
+                              .join(' · ')}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {fleetNodes.length > 0 && (
+                    <div className="pt-0.5 font-mono text-[10px] text-emerald-300 tabular-nums">
+                      Synced fleet: {fleetNodes.length} QPUs ·{' '}
+                      {fleetNodes.reduce((acc, n) => acc + n.qubitCapacity, 0).toLocaleString('en-US')}Q
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </section>
         </aside>
       </div>

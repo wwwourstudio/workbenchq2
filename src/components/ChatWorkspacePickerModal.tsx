@@ -466,11 +466,11 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                 }}
                 className={`flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center transition-colors ${
                   dragActive
-                    ? 'border-[#FF5516] bg-[#FF5516]/10'
+                    ? 'border-line-strong bg-tint'
                     : 'border-white/[0.16] bg-[#0F1118] hover:border-white/[0.28]'
                 }`}
               >
-                <Upload className="h-6 w-6 text-[#FF5516]" />
+                <Upload className="h-6 w-6 text-emphasis" />
                 <p className="mt-2.5 text-sm font-medium text-white">
                   Drop files here to run in chat
                 </p>
@@ -491,7 +491,7 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#FF5516] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#FF6A33]"
+                  className="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-control px-4 text-xs font-semibold text-white transition-colors hover:bg-accent"
                 >
                   <FileCode2 className="h-4 w-4" />
                   <span>Choose Files</span>
@@ -519,7 +519,7 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                           onRunFilesNow(attachedFiles);
                           onClose();
                         }}
-                        className="inline-flex items-center gap-1 font-medium text-[#FF8C5A] hover:text-white"
+                        className="inline-flex items-center gap-1 font-medium text-emphasis hover:text-white"
                       >
                         <Play className="h-3 w-3" />
                         <span>Run all in Chat</span>
@@ -534,7 +534,7 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-                            <Code2 className="h-3.5 w-3.5 shrink-0 text-[#FF8C5A]" />
+                            <Code2 className="h-3.5 w-3.5 shrink-0 text-emphasis" />
                             <span className="truncate">{file.name}</span>
                           </div>
                           <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#8E93A2]">
@@ -617,7 +617,7 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                     type="button"
                     onClick={() => void handleConnectGitHub()}
                     disabled={ghConnecting || ghLoadingStatus}
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#FF5516] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#FF6A33] disabled:opacity-60"
+                    className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-control px-3.5 text-xs font-semibold text-white transition-colors hover:bg-accent disabled:opacity-60"
                   >
                     {ghConnecting ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -638,13 +638,13 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                     value={publicRepoInput}
                     onChange={(e) => setPublicRepoInput(e.target.value)}
                     placeholder="Load any repo: owner/repo or GitHub URL"
-                    className="min-h-[42px] w-full rounded-lg border border-white/[0.1] bg-[#0E1016] pl-9 pr-3 text-xs text-white placeholder-[#767B8A] focus:border-[#FF5516]/65 focus:outline-none"
+                    className="min-h-[42px] w-full rounded-lg border border-white/[0.1] bg-[#0E1016] pl-9 pr-3 text-xs text-white placeholder-[#767B8A] focus:border-accent/65 focus:outline-none"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={treeLoading || !publicRepoInput.trim()}
-                  className="min-h-[42px] shrink-0 rounded-lg border border-white/[0.12] bg-[#1C202B] px-3.5 text-xs font-medium text-white transition-colors hover:border-[#FF5516]/60 disabled:opacity-50"
+                  className="min-h-[42px] shrink-0 rounded-lg border border-white/[0.12] bg-[#1C202B] px-3.5 text-xs font-medium text-white transition-colors hover:border-accent/60 disabled:opacity-50"
                 >
                   {treeLoading ? 'Loading…' : 'Open'}
                 </button>
@@ -684,7 +684,7 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                       value={fileSearch}
                       onChange={(e) => setFileSearch(e.target.value)}
                       placeholder={`Filter ${activeTree.files.length} runnable files (.qasm, .lean, .py, .ts)…`}
-                      className="min-h-[38px] w-full rounded-lg border border-white/[0.09] bg-[#0E1016] pl-8 pr-3 text-xs text-white placeholder-[#767B8A] focus:border-[#FF5516]/60 focus:outline-none"
+                      className="min-h-[38px] w-full rounded-lg border border-white/[0.09] bg-[#0E1016] pl-8 pr-3 text-xs text-white placeholder-[#767B8A] focus:border-accent/60 focus:outline-none"
                     />
                   </div>
 
@@ -739,7 +739,7 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleAttachGitHubFile(file, true)}
-                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#FF5516] px-2.5 text-[11px] font-semibold text-white whitespace-nowrap hover:bg-[#FF6A33] disabled:opacity-50"
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-control px-2.5 text-[11px] font-semibold text-white whitespace-nowrap hover:bg-accent disabled:opacity-50"
                                 >
                                   <Play className="h-3 w-3" />
                                   <span>Run</span>
@@ -761,13 +761,13 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                       value={repoSearch}
                       onChange={(e) => setRepoSearch(e.target.value)}
                       placeholder="Filter your GitHub repositories…"
-                      className="min-h-[38px] w-full rounded-lg border border-white/[0.09] bg-[#0E1016] pl-8 pr-3 text-xs text-white placeholder-[#767B8A] focus:border-[#FF5516]/60 focus:outline-none"
+                      className="min-h-[38px] w-full rounded-lg border border-white/[0.09] bg-[#0E1016] pl-8 pr-3 text-xs text-white placeholder-[#767B8A] focus:border-accent/60 focus:outline-none"
                     />
                   </div>
                   <div className="max-h-[250px] space-y-1.5 overflow-y-auto pr-0.5">
                     {reposLoading ? (
                       <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#8E93A2]">
-                        <Loader2 className="h-4 w-4 animate-spin text-[#FF5516]" />
+                        <Loader2 className="h-4 w-4 animate-spin text-emphasis" />
                         <span>Loading repositories…</span>
                       </div>
                     ) : filteredRepos.length === 0 ? (
@@ -780,7 +780,7 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
                           key={repo.fullName}
                           type="button"
                           onClick={() => void openRepoTree(repo.owner, repo.name, repo.defaultBranch)}
-                          className="flex w-full items-start justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#0F1118] px-3 py-2.5 text-left transition-colors hover:border-[#FF5516]/50 hover:bg-[#161923]"
+                          className="flex w-full items-start justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#0F1118] px-3 py-2.5 text-left transition-colors hover:border-accent/50 hover:bg-[#161923]"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 text-xs font-medium text-white">

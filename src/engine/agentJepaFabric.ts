@@ -25,6 +25,7 @@ export type UniversalDomainId =
   | 'dynamical_physics'
   | 'robotics_control'
   | 'materials_lattice'
+  | 'openai_math_lean'
   | 'custom_import';
 
 export interface UniversalDomainSpec {
@@ -97,6 +98,20 @@ export const UNIVERSAL_DOMAIN_SPECS: Record<UniversalDomainId, UniversalDomainSp
       minMarginQ15: 576,
       clampAlphaQ15: 15360,
       subEpsDriftCapQ15: 576,
+    },
+  },
+  openai_math_lean: {
+    id: 'openai_math_lean',
+    label: 'OpenAI Math Lean 4 Formal Proof Corpus',
+    shortTag: 'LEAN-MATH',
+    description: 'Dependency graph trajectories, sorry-free verification hygiene, and theorem-tactic structure distilled into Q15.',
+    subspaceLabels: ['ImportDepth', 'TacticBranch', 'AxiomHygiene', 'ProofClosure'],
+    defaultEnvelope: {
+      epsQ15: 112,
+      maxSqErrQ15: 1792,
+      minMarginQ15: 640,
+      clampAlphaQ15: 16384,
+      subEpsDriftCapQ15: 448,
     },
   },
   custom_import: {
@@ -438,7 +453,8 @@ export function sampleUniversalDomainBatch(
   customTrajectory: Array<{ stateQ15: number[]; targetQ15: number[] }> = [],
   batchSize = 64,
 ): { stateQ15: number[]; targetQ15: number[] } {
-  if (domainId === 'custom_import' && customTrajectory.length > 0) {
+  // Imported data, or real Lean files distilled from github.com/openai/math, replace the synthetic batch.
+  if ((domainId === 'custom_import' || domainId === 'openai_math_lean') && customTrajectory.length > 0) {
     const entry = customTrajectory[round % customTrajectory.length];
     const stateQ15 = new Array<number>(batchSize);
     const targetQ15 = new Array<number>(batchSize);
@@ -458,6 +474,8 @@ export function sampleUniversalDomainBatch(
       ? 0x22b7
       : domainId === 'robotics_control'
       ? 0x33c9
+      : domainId === 'openai_math_lean'
+      ? 0x55ed
       : 0x44db;
 
   for (let i = 0; i < batchSize; i++) {
@@ -469,6 +487,8 @@ export function sampleUniversalDomainBatch(
         ? Math.round(Math.sin(phase * 1.4) * 11200 + Math.sin(phase * 3.7) * 3200)
         : domainId === 'robotics_control'
         ? Math.round(Math.cos(phase * 0.9) * 8400 + ((i % 8) - 4) * 900)
+        : domainId === 'openai_math_lean'
+        ? Math.round(Math.cos(phase * 1.15) * 9200 + Math.sin((i % 7) * 0.95) * 2600)
         : Math.round(Math.sin(phase * 0.7) * 10400 + Math.cos((i % 6) * 0.8) * 1800);
 
     const s = clampQ15(base);

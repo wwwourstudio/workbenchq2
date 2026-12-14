@@ -3,8 +3,11 @@ import {
   BookOpen,
   Box,
   BrainCircuit,
-  Compass,
+  Code2,
   Cpu,
+  Gem,
+  History,
+  Loader2,
   LogIn,
   LogOut,
   MessageSquare,
@@ -13,7 +16,6 @@ import {
   PanelLeftOpen,
   Settings,
   ShieldCheck,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { NavTab } from '../types/workbench';
 
@@ -25,6 +27,8 @@ interface AppSidebarProps {
   onOpenAuth: () => void;
   wikiPaperCount?: number;
   syncedQpuCount?: number;
+  releaseCount?: number;
+  researchRunning?: boolean;
 }
 
 interface SidebarNavItem {
@@ -44,24 +48,25 @@ const RAIL_GROUPS: Array<{
     name: 'Knowledge',
     items: [
       { id: 'chat', label: 'Chat', shortLabel: 'Chat', shortcutDigit: '1', icon: MessageSquare, group: 'Knowledge' },
-      { id: 'overview', label: 'Lean Wiki', shortLabel: 'Wiki', shortcutDigit: '2', icon: BookOpen, group: 'Knowledge' },
-      { id: 'research', label: 'Research', shortLabel: 'Research', shortcutDigit: '3', icon: Compass, group: 'Knowledge' },
+      { id: 'overview', label: 'Knowledge Studio', shortLabel: 'Knowledge', shortcutDigit: '2', icon: BookOpen, group: 'Knowledge' },
+      { id: 'kernels', label: 'Kernels of Truth', shortLabel: 'Kernels', shortcutDigit: '0', icon: Gem, group: 'Knowledge' },
     ],
   },
   {
     name: 'Quantum Compute',
     items: [
-      { id: 'mesh', label: 'Mesh Supercomputer', shortLabel: 'Mesh', shortcutDigit: '4', icon: Network, group: 'Quantum Compute' },
-      { id: 'viewport', label: 'Viewport', shortLabel: '4D View', shortcutDigit: '5', icon: Box, group: 'Quantum Compute' },
-      { id: 'compiler', label: 'Compiler & QPU', shortLabel: 'QPU', shortcutDigit: '6', icon: Cpu, group: 'Quantum Compute' },
+      { id: 'qpus', label: 'Hardware & Matchmaker', shortLabel: 'QPUs', shortcutDigit: '3', icon: Cpu, group: 'Quantum Compute' },
+      { id: 'compiler', label: 'Compiler & QIR', shortLabel: 'Compiler', shortcutDigit: '4', icon: Code2, group: 'Quantum Compute' },
+      { id: 'mesh', label: 'Mesh & FTQC Scale', shortLabel: 'Mesh', shortcutDigit: '5', icon: Network, group: 'Quantum Compute' },
+      { id: 'viewport', label: '4D Lattice Viewport', shortLabel: '4D View', shortcutDigit: '6', icon: Box, group: 'Quantum Compute' },
     ],
   },
   {
     name: 'Agents & Proof',
     items: [
       { id: 'neural', label: 'Neural Engine', shortLabel: 'JEPA', shortcutDigit: '7', icon: BrainCircuit, group: 'Agents & Proof' },
-      { id: 'sweeps', label: 'Sweeps & CLI', shortLabel: 'Sweeps', shortcutDigit: '8', icon: SlidersHorizontal, group: 'Agents & Proof' },
-      { id: 'audit', label: 'Audit & Stress', shortLabel: 'Audit', shortcutDigit: '9', icon: ShieldCheck, group: 'Agents & Proof' },
+      { id: 'audit', label: 'Audit, Sweeps & CLI', shortLabel: 'Audit', shortcutDigit: '8', icon: ShieldCheck, group: 'Agents & Proof' },
+      { id: 'releases', label: 'Releases & Backups', shortLabel: 'Releases', shortcutDigit: '9', icon: History, group: 'Agents & Proof' },
     ],
   },
 ];
@@ -86,6 +91,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onOpenAuth,
   wikiPaperCount,
   syncedQpuCount,
+  releaseCount,
+  researchRunning = false,
 }) => {
   const [expanded, setExpanded] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -157,6 +164,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     if (id === 'mesh' && typeof syncedQpuCount === 'number' && syncedQpuCount > 0) {
       return syncedQpuCount;
     }
+    if (id === 'releases' && typeof releaseCount === 'number' && releaseCount > 0) {
+      return releaseCount;
+    }
     return null;
   };
 
@@ -206,7 +216,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 }}
                 aria-label={expanded ? 'Collapse sidebar ([)' : 'Expand sidebar ([)'}
                 aria-expanded={expanded}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8C919F] transition-colors duration-150 hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-[#FF5516]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8C919F] transition-colors duration-150 hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {expanded ? (
                   <PanelLeftClose className="h-4 w-4" />
@@ -246,8 +256,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 <div className="flex flex-col gap-1">
                   {group.items.map((item) => {
                     const Icon = item.icon;
-                    const active = activeTab === item.id;
+                    const active =
+                      activeTab === item.id || (item.id === 'overview' && activeTab === 'research');
                     const numericCue = getNumericCue(item.id);
+                    const showResearchSpinner = item.id === 'overview' && researchRunning;
 
                     return (
                       <div
@@ -256,7 +268,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       >
                         {active && (
                           <span
-                            className={`absolute h-5 w-[2.5px] rounded-r bg-[#FF5516] ${
+                            className={`absolute h-5 w-[2.5px] rounded-r bg-accent-muted ${
                               expanded ? '-left-2.5' : '-left-2'
                             }`}
                             aria-hidden="true"
@@ -272,7 +284,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                           }}
                           aria-label={`${item.label} (Alt+${item.shortcutDigit})`}
                           aria-current={active ? 'page' : undefined}
-                          className={`flex items-center rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#FF5516] ${
+                          className={`flex items-center rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
                             expanded
                               ? 'h-9 w-full justify-between px-2.5 text-left'
                               : 'h-10 w-10 justify-center'
@@ -283,11 +295,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                           }`}
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
-                            <Icon
-                              className={`h-[18px] w-[18px] shrink-0 ${
-                                active ? 'text-[#FF5516]' : ''
-                              }`}
-                            />
+                            {showResearchSpinner && !expanded ? (
+                              <Loader2 className="h-[18px] w-[18px] shrink-0 animate-spin text-emphasis" />
+                            ) : (
+                              <Icon
+                                className={`h-[18px] w-[18px] shrink-0 ${
+                                  active ? 'text-emphasis' : ''
+                                }`}
+                              />
+                            )}
                             {expanded && (
                               <span className="truncate whitespace-nowrap text-[13px] font-medium">
                                 {item.label}
@@ -297,8 +313,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
                           {expanded && (
                             <span className="ml-2 flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] tabular-nums text-[#7C8293]">
+                              {showResearchSpinner && (
+                                <Loader2
+                                  className="h-3 w-3 animate-spin text-emphasis"
+                                  aria-label="Research running"
+                                />
+                              )}
                               {numericCue !== null && (
-                                <span className={active ? 'text-[#FF8C5A]' : 'text-cyan-300/90'}>
+                                <span className={active ? 'text-emphasis' : 'text-cyan-300/90'}>
                                   {numericCue}
                                 </span>
                               )}
@@ -313,6 +335,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                             className="pointer-events-none absolute left-[50px] z-50 flex items-center gap-2 whitespace-nowrap rounded-md border border-white/[0.14] bg-[#181B23] px-2.5 py-1.5 text-[11.5px] font-medium text-white shadow-2xl"
                           >
                             <span>{item.label}</span>
+                            {showResearchSpinner && (
+                              <span className="font-mono text-[10px] text-emphasis">· Running</span>
+                            )}
                             {numericCue !== null && (
                               <span className="font-mono text-[10.5px] tabular-nums text-cyan-300">
                                 · {numericCue}
@@ -343,7 +368,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <div className={`relative flex items-center ${expanded ? 'w-full' : 'justify-center'}`}>
                 {activeTab === 'account' && (
                   <span
-                    className={`absolute h-5 w-[2.5px] rounded-r bg-[#FF5516] ${
+                    className={`absolute h-5 w-[2.5px] rounded-r bg-accent-muted ${
                       expanded ? '-left-2.5' : '-left-2'
                     }`}
                     aria-hidden="true"
@@ -359,7 +384,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   }}
                   aria-label="Account, Systems & Settings"
                   aria-current={activeTab === 'account' ? 'page' : undefined}
-                  className={`flex items-center rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#FF5516] ${
+                  className={`flex items-center rounded-lg transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent ${
                     expanded
                       ? 'h-9 w-full gap-2.5 px-2.5 text-left'
                       : 'h-10 w-10 justify-center'
@@ -371,7 +396,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 >
                   <Settings
                     className={`h-[18px] w-[18px] shrink-0 ${
-                      activeTab === 'account' ? 'text-[#FF5516]' : ''
+                      activeTab === 'account' ? 'text-emphasis' : ''
                     }`}
                   />
                   {expanded && (
@@ -400,7 +425,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     onSignOut();
                   }}
                   aria-label="Sign out"
-                  className={`flex items-center rounded-lg text-[#8C919F] transition-colors duration-150 hover:bg-white/[0.06] hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-[#FF5516] ${
+                  className={`flex items-center rounded-lg text-[#8C919F] transition-colors duration-150 hover:bg-white/[0.06] hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-accent ${
                     expanded
                       ? 'h-9 w-full gap-2.5 px-2.5 text-left'
                       : 'h-10 w-10 justify-center'
@@ -434,7 +459,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   onOpenAuth();
                 }}
                 aria-label="Sign in for cloud mesh & wiki sync"
-                className={`flex items-center rounded-lg text-cyan-300 transition-colors duration-150 hover:bg-white/[0.06] hover:text-white focus-visible:outline-2 focus-visible:outline-[#FF5516] ${
+                className={`flex items-center rounded-lg text-cyan-300 transition-colors duration-150 hover:bg-white/[0.06] hover:text-white focus-visible:outline-2 focus-visible:outline-accent ${
                   expanded
                     ? 'h-9 w-full gap-2.5 px-2.5 text-left'
                     : 'h-10 w-10 justify-center'
@@ -469,7 +494,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           >
             {FLAT_RAIL_ITEMS.map((item) => {
               const Icon = item.icon;
-              const active = activeTab === item.id;
+              const active =
+                activeTab === item.id || (item.id === 'overview' && activeTab === 'research');
+              const showResearchSpinner = item.id === 'overview' && researchRunning;
               return (
                 <button
                   key={item.id}
@@ -482,10 +509,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   aria-current={active ? 'page' : undefined}
                   title={item.label}
                   className={`snap-start flex min-h-[44px] min-w-[52px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-2 transition-colors ${
-                    active ? 'bg-[#FF5516]/15 text-[#FF5516]' : 'text-[#8E8E98] hover:text-white'
+                    active ? 'bg-tint text-emphasis' : 'text-[#8E8E98] hover:text-white'
                   }`}
                 >
-                  <Icon className="h-[18px] w-[18px]" />
+                  {showResearchSpinner ? (
+                    <Loader2 className="h-[18px] w-[18px] animate-spin text-emphasis" />
+                  ) : (
+                    <Icon className="h-[18px] w-[18px]" />
+                  )}
                   <span className="whitespace-nowrap text-[10px] font-medium leading-none">
                     {item.shortLabel}
                   </span>
@@ -504,7 +535,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 title="Account & Systems"
                 className={`snap-start flex min-h-[44px] min-w-[52px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-2 transition-colors ${
                   activeTab === 'account'
-                    ? 'bg-[#FF5516]/15 text-[#FF5516]'
+                    ? 'bg-tint text-emphasis'
                     : 'text-[#8E8E98] hover:text-white'
                 }`}
               >

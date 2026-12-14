@@ -89,7 +89,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
               onClick={onTogglePlay}
               className={`snap-start inline-flex h-[30px] items-center gap-1.5 rounded-md px-2.5 text-[11.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 isPlaying
-                  ? 'bg-[#FF5516] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
+                  ? 'bg-control text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
                   : 'text-[#D6DAE6] hover:bg-white/[0.06] hover:text-white'
               }`}
               title={isPlaying ? 'Pause simulation stream (Space)' : 'Resume simulation stream (Space)'}
@@ -212,7 +212,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
                   onClick={() => onChangeBatchWindow(w)}
                   className={`h-[28px] rounded-md px-2 tabular-nums whitespace-nowrap shrink-0 transition-colors ${
                     active
-                      ? 'bg-cyan-500/15 text-cyan-200 font-semibold shadow-[inset_0_1px_0_rgba(34,211,238,0.2)]'
+                      ? 'bg-cyan-500/15 text-cyan-200 font-semibold shadow-[inset_0_1px_0_rgba(184,189,197,0.2)]'
                       : 'text-[#8B91A2] hover:text-white'
                   }`}
                 >

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Lock, X } from 'lucide-react';
 import {
   BillingCycle,
@@ -16,6 +17,156 @@ import {
   TIER_DEFINITIONS,
   TOKEN_FEE_SCHEDULE,
 } from '../config/tiers';
+import {
+  FeeBreakdown,
+  money,
+  PaymentMethod,
+  ReceiptDialog,
+  receiptNumber,
+  SecureNote,
+  TestModeBadge,
+  type LineItem,
+  type ReceiptData,
+} from './payments/PaymentUi.tsx';
+
+type CheckoutItem =
+  | { kind: 'plan'; tier: SubscriptionTier; cycle: BillingCycle }
+  | { kind: 'pack'; pack: PaygTokenPack };
+
+const DAY_MS = 86_400_000;
+
+function fmtDate(ms: number): string {
+  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** Everything the checkout sheet and its receipt show, computed once from the item. */
+function quoteFor(item: CheckoutItem, opts: { trialEligible: boolean }) {
+  const now = Date.now();
+  if (item.kind === 'pack') {
+    const cents = Math.round(item.pack.priceUsd * 100);
+    const items: LineItem[] = [
+      { label: `+${formatTokenCount(item.pack.tokens)} tokens`, detail: item.pack.ratePer1kUsd, cents },
+    ];
+    return {
+      title: `${formatTokenCount(item.pack.tokens)} token top-up`,
+      items,
+      dueCents: cents,
+      cta: `Pay ${money(cents)}`,
+      terms: ['One-time charge, no renewal', 'Tokens never expire', 'Receipt for every charge'],
+      renewal: null as string | null,
+    };
+  }
+  const def = TIER_DEFINITIONS[item.tier];
+  const perMonth = getTierPrice(item.tier, item.cycle);
+  const periodCents = Math.round(perMonth * 100) * (item.cycle === 'annual' ? 12 : 1);
+  const trial = opts.trialEligible && def.trialDays > 0;
+  const renewAt = trial
+    ? now + def.trialDays * DAY_MS
+    : now + (item.cycle === 'annual' ? 365 : 30) * DAY_MS;
+  const items: LineItem[] = [
+    {
+      label: `${def.name} membership`,
+      detail: item.cycle === 'annual' ? `$${perMonth}/mo × 12` : 'billed monthly',
+      cents: periodCents,
+    },
+  ];
+  if (item.cycle === 'annual') {
+    const monthlyCents = Math.round(def.monthlyPriceUsd * 100) * 12;
+    if (monthlyCents > periodCents) {
+      items.push({ label: 'Annual saving vs monthly', cents: periodCents - monthlyCents, info: true });
+    }
+  }
+  if (trial) items.push({ label: `${def.trialDays}-day free trial`, cents: -periodCents });
+  const dueCents = trial ? 0 : periodCents;
+  return {
+    title: `${def.name} · ${item.cycle === 'annual' ? 'annual' : 'monthly'}`,
+    items,
+    dueCents,
+    cta: trial ? 'Start free trial' : `Pay ${money(dueCents)}`,
+    terms: ['Cancel anytime', 'Plan changes are prorated', 'Receipt for every charge'],
+    renewal: `${trial ? 'First charge' : 'Renews'} ${fmtDate(renewAt)} at ${money(periodCents)}${
+      item.cycle === 'annual' ? '/yr' : '/mo'
+    } unless you cancel.`,
+  };
+}
+
+const CheckoutSheet: React.FC<{
+  item: CheckoutItem;
+  trialEligible: boolean;
+  busy: boolean;
+  error: string | null;
+  onConfirm: () => void;
+  onBack: () => void;
+}> = ({ item, trialEligible, busy, error, onConfirm, onBack }) => {
+  const q = quoteFor(item, { trialEligible });
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!busy) onBack();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Checkout"
+        className="w-full max-w-sm rounded-t-2xl border border-white/[0.12] bg-[#0B0B0F] p-4 shadow-2xl sm:rounded-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-wide text-[#7E8494]">Order summary</p>
+            <h3 className="mt-0.5 text-sm font-semibold text-white">{q.title}</h3>
+          </div>
+          <TestModeBadge />
+        </div>
+
+        <FeeBreakdown className="mt-3" items={q.items} totalLabel="Due today" totalCents={q.dueCents} />
+        {q.renewal && <p className="mt-2 font-mono text-[10px] text-[#9BA1B0]">{q.renewal}</p>}
+
+        <p className="mt-3 mb-1 font-mono text-[10px] uppercase tracking-wide text-[#7E8494]">Payment method</p>
+        <PaymentMethod dueCents={q.dueCents} compact />
+
+        <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-[#9BA1B0]">
+          {q.terms.map((t) => (
+            <li key={t} className="inline-flex items-center gap-1">
+              <Check className="h-3 w-3 text-emphasis" /> {t}
+            </li>
+          ))}
+        </ul>
+
+        {error && (
+          <p role="alert" className="mt-3 rounded border border-rose-400/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-200">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onBack}
+            className="rounded-lg border border-white/[0.12] px-3 py-2 text-xs text-[#C8CDD9] hover:border-accent disabled:opacity-50"
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onConfirm}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-control py-2 text-xs font-medium text-white hover:bg-accent disabled:opacity-60"
+          >
+            <Lock className="h-3.5 w-3.5" />
+            {busy ? 'Processing…' : q.cta}
+          </button>
+        </div>
+        <SecureNote className="mt-2.5" />
+      </div>
+    </div>,
+    document.body,
+  );
+};
 
 interface PricingModalProps {
   open: boolean;
@@ -42,14 +193,19 @@ export const PricingModal: React.FC<PricingModalProps> = ({
   onSelectPlan,
   onCancelMembership,
   onBuyPaygTokens,
-  isSandboxBilling = false,
+  isSandboxBilling = true,
 }) => {
   const [cycle, setCycle] = useState<BillingCycle>(currentCycle);
   const [savingTier, setSavingTier] = useState<SubscriptionTier | null>(null);
   const [buyingPackId, setBuyingPackId] = useState<string | null>(null);
   const [canceling, setCanceling] = useState(false);
+  const [checkout, setCheckout] = useState<CheckoutItem | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const checkoutOpenRef = useRef(false);
+  checkoutOpenRef.current = checkout !== null;
 
   useEffect(() => {
     setCycle(currentCycle);
@@ -58,7 +214,12 @@ export const PricingModal: React.FC<PricingModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseRef.current();
+      if (e.key !== 'Escape') return;
+      if (checkoutOpenRef.current) {
+        setCheckout(null);
+        return;
+      }
+      onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -71,33 +232,62 @@ export const PricingModal: React.FC<PricingModalProps> = ({
   const trialDaysLeft = getTrialDaysRemaining(userProfile);
   const totalTokens = getTotalAvailableTokens(userProfile);
 
-  const handleChoose = async (tier: SubscriptionTier) => {
+  const trialEligible = !userProfile?.trialEndsAtMs;
+
+  const handleChoose = (tier: SubscriptionTier) => {
     if (!isSignedIn) {
       onClose();
       onRequireAuth();
       return;
     }
-    setSavingTier(tier);
+    setCheckoutError(null);
+    setCheckout({ kind: 'plan', tier, cycle });
+  };
+
+  const confirmCheckout = async () => {
+    if (!checkout) return;
+    const item = checkout;
+    const q = quoteFor(item, { trialEligible });
+    setCheckoutError(null);
     try {
-      await onSelectPlan(tier, cycle);
+      if (item.kind === 'plan') {
+        setSavingTier(item.tier);
+        await onSelectPlan(item.tier, item.cycle);
+      } else {
+        if (!onBuyPaygTokens) return;
+        setBuyingPackId(item.pack.id);
+        await onBuyPaygTokens(item.pack);
+      }
+      const at = Date.now();
+      setCheckout(null);
+      setReceipt({
+        number: receiptNumber(`${item.kind}:${item.kind === 'plan' ? item.tier + item.cycle : item.pack.id}:${at}`),
+        title: q.title,
+        atMs: at,
+        status: 'paid',
+        counterparty: 'WorkBenchQ',
+        items: q.items,
+        totalLabel: q.dueCents === 0 ? 'Charged today' : 'Paid',
+        totalCents: q.dueCents,
+        footnote: q.renewal ?? 'Tokens were added to your balance and never expire.',
+      });
+    } catch (err) {
+      setCheckoutError(err instanceof Error ? err.message : 'Payment could not be completed. Nothing was charged.');
     } finally {
       setSavingTier(null);
+      setBuyingPackId(null);
     }
   };
 
-  const handleBuyPack = async (pack: PaygTokenPack) => {
+  const handleBuyPack = (pack: PaygTokenPack) => {
     if (!isSignedIn) {
       onClose();
       onRequireAuth();
       return;
     }
     if (!memberActive || !onBuyPaygTokens) return;
-    setBuyingPackId(pack.id);
-    try {
-      await onBuyPaygTokens(pack);
-    } finally {
-      setBuyingPackId(null);
-    }
+    setCheckoutError(null);
+    setCheckout({ kind: 'pack', pack });
   };
 
   const handleCancel = async () => {
@@ -120,12 +310,12 @@ export const PricingModal: React.FC<PricingModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="WorkBench Membership Plans and Token Metering"
+        aria-label="WorkBenchQ Membership Plans and Token Metering"
       >
         <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4 border-b border-white/[0.08] pb-4 sm:pb-5">
           <div className="min-w-0 flex-1 pr-2">
             <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-white">
-              WorkBench Memberships &amp; Token Metering
+              WorkBenchQ Memberships &amp; Token Metering
             </h2>
             <p className="mt-1 text-xs text-[#8E8E98]">
               Every AI turn, Deep Research run, QPU dispatch, and QEC stress audit bills calibrated token-use fees.
@@ -133,10 +323,15 @@ export const PricingModal: React.FC<PricingModalProps> = ({
                 <span className="mt-1 block sm:mt-0 sm:ml-2 sm:inline font-mono text-cyan-300 tabular-nums">
                   Balance: {formatTokenCount(totalTokens)} tok
                   {trialDaysLeft > 0 ? ` · ${trialDaysLeft}d trial left` : ''}
-                  {isSandboxBilling ? ' · Sandbox Preview' : ''}
                 </span>
               )}
             </p>
+            {isSandboxBilling && (
+              <p role="note" className="mt-2 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 text-[11.5px] text-[#C9CDD8]">
+                Sandbox Preview: no payment provider is connected, so nothing is charged. Plans and token packs here only
+                change your preview balance.
+              </p>
+            )}
           </div>
 
           <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-2.5 sm:gap-3">
@@ -154,7 +349,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({
                 type="button"
                 onClick={() => setCycle('annual')}
                 className={`min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors ${
-                  cycle === 'annual' ? 'bg-[#FF5516] text-white' : 'text-[#8E8E98] hover:text-white'
+                  cycle === 'annual' ? 'bg-control text-white' : 'text-[#8E8E98] hover:text-white'
                 }`}
               >
                 Annual (Save 18%)
@@ -170,6 +365,15 @@ export const PricingModal: React.FC<PricingModalProps> = ({
             </button>
           </div>
         </div>
+
+        <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10.5px] text-[#9BA1B0]" aria-label="Billing terms">
+          {['Cancel anytime', 'Prorated plan changes', 'Receipt for every charge', 'Prices in USD'].map((t) => (
+            <li key={t} className="inline-flex items-center gap-1">
+              <Check className="h-3 w-3 text-emphasis" /> {t}
+            </li>
+          ))}
+          {isSandboxBilling && <li><TestModeBadge /></li>}
+        </ul>
 
         {/* 3 Membership Cards */}
         <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -187,7 +391,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({
                 key={tierId}
                 className={`flex flex-col justify-between rounded-xl border p-5 ${
                   isHighlighted
-                    ? 'border-[#FF5516]/60 bg-[#120D0B]'
+                    ? 'border-line-strong bg-[#120D0B]'
                     : 'border-white/[0.08] bg-[#0E0E12]'
                 }`}
               >
@@ -219,7 +423,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({
                   <ul className="mt-4 space-y-2 border-t border-white/[0.08] pt-4 text-xs text-[#D4D4DC]">
                     {def.features.map((feat) => (
                       <li key={feat} className="flex items-start gap-2">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF5516]" />
+                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emphasis" />
                         <span>{feat}</span>
                       </li>
                     ))}
@@ -229,13 +433,13 @@ export const PricingModal: React.FC<PricingModalProps> = ({
                 <button
                   type="button"
                   disabled={savingTier === tierId || (isActive && currentCycle === cycle)}
-                  onClick={() => void handleChoose(tierId)}
+                  onClick={() => handleChoose(tierId)}
                   className={`mt-5 w-full rounded-lg py-2.5 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
                     isHighlighted
-                      ? 'bg-[#FF5516] text-white hover:bg-[#FF6A33]'
+                      ? 'bg-control text-white hover:bg-accent'
                       : isActive
                         ? 'border border-white/[0.14] bg-[#141418] text-[#8E8E98]'
-                        : 'bg-white text-[#050505] hover:bg-[#E4E4EA]'
+                        : 'bg-control text-white hover:bg-accent'
                   }`}
                 >
                   {savingTier === tierId
@@ -283,10 +487,10 @@ export const PricingModal: React.FC<PricingModalProps> = ({
                   key={pack.id}
                   type="button"
                   disabled={!memberActive || buyingPackId === pack.id}
-                  onClick={() => void handleBuyPack(pack)}
+                  onClick={() => handleBuyPack(pack)}
                   className={`flex flex-col justify-between rounded-lg border p-3 text-left transition-colors ${
                     memberActive
-                      ? 'border-white/[0.12] bg-[#14161D] hover:border-[#FF5516]'
+                      ? 'border-white/[0.12] bg-[#14161D] hover:border-accent'
                       : 'cursor-not-allowed border-white/[0.06] bg-[#111216] opacity-55'
                   }`}
                 >
@@ -299,7 +503,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({
                     </div>
                   </div>
                   <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.06] pt-2 font-mono text-xs">
-                    <span className="font-semibold text-[#FF875A]">${pack.priceUsd}</span>
+                    <span className="font-semibold text-emphasis">${pack.priceUsd}</span>
                     <span className="text-[10px] text-cyan-300">
                       {buyingPackId === pack.id
                         ? 'Adding...'
@@ -355,6 +559,17 @@ export const PricingModal: React.FC<PricingModalProps> = ({
             </button>
           )}
         </div>
+        {checkout && (
+          <CheckoutSheet
+            item={checkout}
+            trialEligible={trialEligible}
+            busy={savingTier !== null || buyingPackId !== null}
+            error={checkoutError}
+            onConfirm={() => void confirmCheckout()}
+            onBack={() => setCheckout(null)}
+          />
+        )}
+        <ReceiptDialog receipt={receipt} onClose={() => setReceipt(null)} />
       </div>
     </div>
   );
