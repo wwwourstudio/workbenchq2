@@ -38,8 +38,8 @@ const STATUS_LIST: readonly TileStatus[] = [
 
 const STATUS_COLORS: Record<TileStatus, string> = {
   nominal: '#D4D4DC',
-  divergent: '#B68D76',
-  resync: '#D4A992',
+  divergent: '#ff4d00',
+  resync: '#ff6e30',
   anchored: '#83A793',
   rolled_back: '#AA816B',
 };
@@ -502,7 +502,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           wormColorsSrc[colOff + 1] = 0.25 - heat * 0.1;
           wormColorsSrc[colOff + 2] = 0.22 - heat * 0.12;
         } else {
-          // #B68D76 (accent-muted family) in linear sRGB; the bright accent is reserved for hover/focus
+          // #ff4d00 (accent-muted family) in linear sRGB; the bright accent is reserved for hover/focus
           wormColorsSrc[colOff] = 0.468;
           wormColorsSrc[colOff + 1] = 0.266;
           wormColorsSrc[colOff + 2] = 0.181;

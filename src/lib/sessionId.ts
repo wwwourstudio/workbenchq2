@@ -7,13 +7,13 @@ export function getWorkbenchSessionId(): string {
     if (existing && /^[a-zA-Z0-9_-]{12,64}$/.test(existing)) {
       return existing;
     }
-    const bytes = new Uint8Array(12);
-    if (window.crypto?.getRandomValues) {
-      window.crypto.getRandomValues(bytes);
+    const bytes = new Uint8Array(16);
+    if (typeof globalThis.crypto?.getRandomValues === 'function') {
+      globalThis.crypto.getRandomValues(bytes);
     } else {
-      const seed = (Date.now() ^ (performance.now() * 1000)) >>> 0;
+      const now = Date.now();
       for (let i = 0; i < bytes.length; i++) {
-        bytes[i] = ((seed >>> ((i % 4) * 8)) ^ (i * 73)) & 0xff;
+        bytes[i] = ((now >>> ((i % 4) * 8)) ^ ((i + 1) * 97)) & 0xff;
       }
     }
     const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');

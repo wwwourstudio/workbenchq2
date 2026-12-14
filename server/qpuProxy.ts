@@ -17,8 +17,12 @@ import type {
   SubscriptionTier,
   TokenPurchaseSettlementReceipt,
 } from '../src/types/workbench.ts';
-import { authenticateRequest, isVerifiedAccount, requireFirebaseUser } from './firebaseAuth.ts';
-import { getSessionScope } from './security.ts';
+import { getFirebaseUser, requireFirebaseUser } from './firebaseAuth.ts';
+import {
+  createServerEntitlements,
+  EntitlementConflictError,
+  type ServerEntitlementsService,
+} from './serverEntitlements.ts';
 
 export interface QpuProviderAllowlistEntry {
   label: string;
@@ -140,7 +144,7 @@ export function buildQpuProviderAllowlist(port: number): Record<QpuProviderId, Q
 }
 
 interface ServerQpuJob {
-  sessionId: string;
+  ownerUid: string;
   jobId: string;
   providerId: QpuProviderId;
   backendId: string;
@@ -159,12 +163,14 @@ interface ServerQpuJob {
 export function createQpuRouter(
   port: number,
   qpuRateLimiter: express.RequestHandler,
+  entitlements: ServerEntitlementsService = createServerEntitlements(),
 ): express.Router {
   const router = express.Router();
+  router.use(requireFirebaseUser({ requireVerifiedEmail: true }));
   const allowlist = buildQpuProviderAllowlist(port);
   let qpuJobQueue: ServerQpuJob[] = [];
   let settlementLedger: Array<{
-    sessionId: string;
+    ownerUid: string;
     createdAtMs: number;
     receipt: TokenPurchaseSettlementReceipt;
   }> = [];
@@ -187,11 +193,8 @@ export function createQpuRouter(
     return map;
   };
 
-  const sanitizeTier = (raw: unknown): SubscriptionTier =>
-    raw === 'pro' || raw === 'lab' ? raw : 'free';
-
   const recordSettlement = (
-    sessionId: string,
+    ownerUid: string,
     params: {
       kind: 'token_purchase' | 'token_sell' | 'qpu_api_dispatch';
       packId?: string;
@@ -243,16 +246,15 @@ export function createQpuRouter(
 
     const sixHoursAgo = nowMs - 21_600_000;
     settlementLedger = [
-      { sessionId, createdAtMs: nowMs, receipt },
+      { ownerUid, createdAtMs: nowMs, receipt },
       ...settlementLedger.filter((entry) => entry.createdAtMs > sixHoursAgo),
     ].slice(0, 200);
     return receipt;
   };
 
-  router.post('/mesh-select', qpuRateLimiter, (req, res) => {
+  router.post('/mesh-select', qpuRateLimiter, async (req, res) => {
     const body = req.body as {
       query?: unknown;
-      tier?: unknown;
       includeUpcoming?: unknown;
       maxNodes?: unknown;
       refinement?: unknown;
@@ -263,8 +265,9 @@ export function createQpuRouter(
       return;
     }
 
-    const tier = sanitizeTier(body?.tier);
-    const tierDef = TIER_DEFINITIONS[tier];
+    const uid = getFirebaseUser(res)!.uid;
+    const ent = await entitlements.getEntitlement(uid);
+    const tierDef = TIER_DEFINITIONS[ent.tier];
     const allowUpcoming = tierDef.allowRoadmapQpus && Boolean(body?.includeUpcoming);
     const requestedNodes = Number(body?.maxNodes);
     const maxNodes = Number.isFinite(requestedNodes)
@@ -301,18 +304,22 @@ export function createQpuRouter(
     });
   });
 
-  router.post('/purchase-tokens', qpuRateLimiter, requireFirebaseUser(), (req, res) => {
+  router.post('/purchase-tokens', qpuRateLimiter, async (req, res) => {
     const body = req.body as {
       packId?: unknown;
-      tier?: unknown;
       selectedSystemIds?: unknown;
       shotThousands?: unknown;
       problemQuery?: unknown;
-      currentPaygBalance?: unknown;
     };
 
-    const tier = sanitizeTier(body?.tier);
-    const tierDef = TIER_DEFINITIONS[tier];
+    const uid = getFirebaseUser(res)!.uid;
+    const ent = await entitlements.getEntitlement(uid);
+    if (ent.subscriptionStatus === 'canceled') {
+      res.status(403).json({ error: 'An active or trialing membership is required before purchasing QPU tokens.' });
+      return;
+    }
+
+    const tierDef = TIER_DEFINITIONS[ent.tier];
     const rawIds = Array.isArray(body?.selectedSystemIds) ? body.selectedSystemIds : [];
     const selectedSystemIds = Array.from(
       new Set(
@@ -336,12 +343,14 @@ export function createQpuRouter(
     const packId = typeof body?.packId === 'string' ? body.packId.trim() : '';
     let grossUsd = 0;
     let tokensAmount = 0;
+    let customShotsK = 0;
 
     if (packId === 'custom_qpu_bundle') {
       const shotsKRaw = Number(body?.shotThousands);
       const shotsK = Number.isFinite(shotsKRaw)
         ? Math.max(1, Math.min(50, Math.round(shotsKRaw)))
         : 4;
+      customShotsK = shotsK;
       const customPricing = computeCustomBundlePricing(selectedSystemIds, shotsK);
       grossUsd = customPricing.grossUsd;
       tokensAmount = customPricing.tokensAmount;
@@ -355,45 +364,49 @@ export function createQpuRouter(
       tokensAmount = pack.tokens;
     }
 
-    const sessionId = getSessionScope(req);
-    const problemQuery =
-      typeof body?.problemQuery === 'string' && body.problemQuery.trim()
-        ? body.problemQuery.trim().slice(0, 600)
-        : undefined;
+    try {
+      const updated = await entitlements.recordTokenPurchase(uid, {
+        tokensAdded: tokensAmount,
+        customShotsK,
+        systemIds: selectedSystemIds,
+      });
+      const problemQuery =
+        typeof body?.problemQuery === 'string' && body.problemQuery.trim()
+          ? body.problemQuery.trim().slice(0, 600)
+          : undefined;
 
-    const receipt = recordSettlement(sessionId, {
-      kind: 'token_purchase',
-      packId,
-      grossUsd,
-      tokensAmount,
-      selectedSystemIds,
-      problemQuery,
-    });
+      const receipt = recordSettlement(uid, {
+        kind: 'token_purchase',
+        packId,
+        grossUsd,
+        tokensAmount,
+        selectedSystemIds,
+        problemQuery,
+      });
 
-    const currentBalanceRaw = Number(body?.currentPaygBalance);
-    const currentPaygBalance =
-      Number.isFinite(currentBalanceRaw) && currentBalanceRaw >= 0
-        ? Math.min(100_000_000, Math.round(currentBalanceRaw))
-        : 0;
-
-    res.json({
-      ok: true,
-      receipt,
-      nextPaygTokenBalance: currentPaygBalance + receipt.tokensAmount,
-    });
+      res.json({
+        ok: true,
+        receipt,
+        nextPaygTokenBalance: updated.paygTokenBalance,
+      });
+    } catch (err) {
+      if (err instanceof EntitlementConflictError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to settle token purchase right now.' });
+    }
   });
 
-  router.post('/sell-tokens', qpuRateLimiter, requireFirebaseUser(), (req, res) => {
+  router.post('/sell-tokens', qpuRateLimiter, async (req, res) => {
     const body = req.body as {
       systemId?: unknown;
-      tier?: unknown;
       shotThousands?: unknown;
-      currentPaygBalance?: unknown;
-      heldShotThousands?: unknown;
     };
 
-    const tier = sanitizeTier(body?.tier);
-    const tierDef = TIER_DEFINITIONS[tier];
+    const uid = getFirebaseUser(res)!.uid;
+    const ent = await entitlements.getEntitlement(uid);
+    const tierDef = TIER_DEFINITIONS[ent.tier];
     const systemId = typeof body?.systemId === 'string' ? body.systemId.trim() : '';
     const sys = QPU_SYSTEM_BY_ID[systemId];
     if (!sys) {
@@ -410,27 +423,21 @@ export function createQpuRouter(
       ? Math.max(1, Math.min(50, Math.round(shotsKRaw)))
       : 1;
 
-    const currentBalanceRaw = Number(body?.currentPaygBalance);
-    const currentPaygBalance =
-      Number.isFinite(currentBalanceRaw) && currentBalanceRaw >= 0
-        ? Math.min(100_000_000, Math.round(currentBalanceRaw))
-        : 0;
-
-    const heldKRaw = Number(body?.heldShotThousands);
-    const heldShotThousands =
-      Number.isFinite(heldKRaw) && heldKRaw >= 0 ? Math.min(500, Math.round(heldKRaw)) : 0;
-
     const pricing = computeCustomBundlePricing([sys.id], shotsK);
-    const maxPaygShotsK = Math.floor(currentPaygBalance / Math.max(1, sys.pricing.tokensPer1kShots));
-    if (shotsK > Math.max(heldShotThousands, maxPaygShotsK)) {
-      res.status(400).json({
-        error: 'Insufficient QPU shot allocation or PAYG token balance for this sell order.',
+    const sellResult = await entitlements.recordTokenSell(uid, {
+      systemId: sys.id,
+      shotsK,
+      tokensPer1kShots: sys.pricing.tokensPer1kShots,
+      tokensAmount: pricing.tokensAmount,
+    });
+    if (!sellResult.ok) {
+      res.status(entitlements.paypalEnabled ? 409 : 400).json({
+        error: sellResult.error,
       });
       return;
     }
 
-    const sessionId = getSessionScope(req);
-    const receipt = recordSettlement(sessionId, {
+    const receipt = recordSettlement(uid, {
       kind: 'token_sell',
       packId: `sell_${sys.id}_${shotsK}k`,
       grossUsd: pricing.grossUsd,
@@ -439,32 +446,18 @@ export function createQpuRouter(
       problemQuery: `Inline spot sell: ${shotsK}k shots on ${sys.name}`,
     });
 
-    const nextPaygTokenBalance = Math.max(0, currentPaygBalance - receipt.tokensAmount);
-
     res.json({
       ok: true,
       receipt,
-      nextPaygTokenBalance,
+      nextPaygTokenBalance: sellResult.entitlement.paygTokenBalance,
       netRedemptionUsd: pricing.wholesaleQpuApiUsd,
     });
   });
 
-  router.get('/ledger', qpuRateLimiter, (req, res) => {
-    const sessionId = getSessionScope(req);
-    if (sessionId === 'anon') {
-      res.json({
-        receipts: [],
-        totals: {
-          totalGrossUsd: 0,
-          totalPlatformFeeUsd: 0,
-          totalQpuApiPayoutUsd: 0,
-          receiptCount: 0,
-        },
-      });
-      return;
-    }
+  router.get('/ledger', qpuRateLimiter, (_req, res) => {
+    const uid = getFirebaseUser(res)!.uid;
     const receipts = settlementLedger
-      .filter((entry) => entry.sessionId === sessionId)
+      .filter((entry) => entry.ownerUid === uid)
       .slice(0, 25)
       .map((entry) => entry.receipt);
     const totalGrossUsd =
@@ -590,15 +583,6 @@ export function createQpuRouter(
     const allowlistedSubmit = providerCfg.submitUrl;
 
     if (effectiveToken && allowlistedSubmit) {
-      // Live dispatch spends the operator's paid provider credentials: only verified,
-      // signed-in users may trigger it. Anonymous callers still get the calibrated dry run.
-      const caller = await authenticateRequest(req);
-      if (!caller || !isVerifiedAccount(caller)) {
-        res.status(401).json({
-          error: 'Sign in with a verified account to dispatch jobs to live QPU hardware.',
-        });
-        return;
-      }
       try {
         const authHeader =
           providerCfg.authScheme === 'bearer'
@@ -664,10 +648,10 @@ export function createQpuRouter(
       }
     }
 
-    const sessionId = getSessionScope(req);
+    const ownerUid = getFirebaseUser(res)!.uid;
     const nowMs = Date.now();
     const job: ServerQpuJob = {
-      sessionId,
+      ownerUid,
       jobId: `qpu_${crypto.randomBytes(6).toString('hex')}`,
       providerId: typedProvider,
       backendId,
@@ -710,7 +694,7 @@ export function createQpuRouter(
         typeof body?.problemQuery === 'string' && body.problemQuery.trim()
           ? body.problemQuery.trim().slice(0, 600)
           : undefined;
-      settlement = recordSettlement(sessionId, {
+      settlement = recordSettlement(ownerUid, {
         kind: 'qpu_api_dispatch',
         grossUsd: dispatchPricing.grossUsd,
         tokensAmount: dispatchPricing.tokensAmount,
@@ -719,7 +703,7 @@ export function createQpuRouter(
       });
     }
 
-    const { sessionId: _hiddenSession, ...publicJob } = job;
+    const { ownerUid: _hiddenOwner, ...publicJob } = job;
     res.json({
       job: {
         ...publicJob,
@@ -729,15 +713,11 @@ export function createQpuRouter(
     });
   });
 
-  router.get('/jobs', qpuRateLimiter, (req, res) => {
-    const sessionId = getSessionScope(req);
-    if (sessionId === 'anon') {
-      res.json({ jobs: [] });
-      return;
-    }
+  router.get('/jobs', qpuRateLimiter, (_req, res) => {
+    const uid = getFirebaseUser(res)!.uid;
     const now = Date.now();
     const jobs = qpuJobQueue
-      .filter((j) => j.sessionId === sessionId)
+      .filter((j) => j.ownerUid === uid)
       .slice(0, 25)
       .map((j) => {
         const elapsedSec = (now - j.createdAtMs) / 1000;

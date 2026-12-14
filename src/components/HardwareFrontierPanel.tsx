@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Code2, Crosshair, Sparkles, TrendingUp } from 'lucide-react';
+import { Check, Code2, Sparkles, TrendingUp } from 'lucide-react';
 import { profileCircuit, scoreCatalogForCircuit } from '../engine/quantumComputeInsights';
-import type { QpuCatalogSystem } from '../types/workbench';
+import { QpuVendorLogo } from './QpuVendorBrand';
+import type { QpuCatalogSystem, QpuHardwareModality } from '../types/workbench';
 
 export interface FrontierCircuitSource {
   id: string;
@@ -27,9 +28,13 @@ interface HardwareFrontierPanelProps {
 
 const SHOT_OPTIONS = [256, 1024, 4096, 16384];
 
-const W = 520;
-const H = 250;
-const PAD = { l: 44, r: 14, t: 16, b: 30 };
+const MODALITY_SHORT: Record<QpuHardwareModality, string> = {
+  superconducting: 'Cryo',
+  trapped_ion: 'Ion Trap',
+  neutral_atom: 'Neutral Atom',
+  photonic: 'Photonic',
+  annealing: 'Annealing',
+};
 
 function fmtUsd(v: number): string {
   if (v >= 100) return `$${v.toFixed(0)}`;
@@ -38,8 +43,23 @@ function fmtUsd(v: number): string {
 }
 
 /**
- * Cost / fidelity frontier for the active circuit across every catalog QPU.
- * Click any scatter point or ranked row to toggle that processor in the mesh.
+ * Generates a smooth monotone-style SVG cubic spline path across ordered (x, y) points.
+ */
+function buildSmoothCurvePath(pts: Array<{ x: number; y: number }>): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const midX = ((p0.x + p1.x) / 2).toFixed(1);
+    d += ` C ${midX} ${p0.y.toFixed(1)}, ${midX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+/**
+ * Compact, Equal-Height Cost × Fidelity Frontier Line Chart & Best-Value Ranking.
  */
 export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
   systems,
@@ -82,27 +102,12 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
   );
   const sysById = useMemo(() => new Map(systems.map((s) => [s.id, s])), [systems]);
 
-  const feasible = scores.filter((s) => s.feasible);
-  const minCost = Math.max(1e-4, Math.min(...feasible.map((s) => s.costPerRunUsd), 1));
-  const maxCost = Math.max(...feasible.map((s) => s.costPerRunUsd), minCost * 10);
-  const minP = Math.min(...feasible.map((s) => s.successProbability), 0.9);
-  const yLo = Math.max(0, Math.floor(minP * 20) / 20 - 0.05);
-
-  const xOf = (cost: number) => {
-    const a = Math.log10(minCost);
-    const b = Math.log10(maxCost);
-    const t = b > a ? (Math.log10(Math.max(cost, minCost)) - a) / (b - a) : 0.5;
-    return PAD.l + t * (W - PAD.l - PAD.r);
-  };
-  const yOf = (p: number) => PAD.t + (1 - (p - yLo) / Math.max(1e-6, 1 - yLo)) * (H - PAD.t - PAD.b);
-
-  const frontier = feasible
-    .filter((s) => s.onFrontier)
-    .sort((a, b) => a.costPerRunUsd - b.costPerRunUsd);
-  const ranked = [...feasible].sort((a, b) => b.goodShotsPerUsd - a.goodShotsPerUsd).slice(0, 5);
+  const feasible = useMemo(() => scores.filter((s) => s.feasible), [scores]);
+  const ranked = useMemo(
+    () => [...feasible].sort((a, b) => b.goodShotsPerUsd - a.goodShotsPerUsd).slice(0, 5),
+    [feasible],
+  );
   const best = ranked[0];
-  const hovered = hoverId ? scores.find((s) => s.systemId === hoverId) : null;
-  const hoveredSys = hovered ? sysById.get(hovered.systemId) : null;
 
   const eligibleTopSystems = useMemo(() => {
     const pickCount = Math.min(2, Math.max(1, maxMeshQpus));
@@ -113,40 +118,107 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
       .slice(0, pickCount);
   }, [allowRoadmapQpus, feasible, maxMeshQpus, sysById]);
 
-  const xTicks: number[] = [];
-  for (let e = Math.floor(Math.log10(minCost)); e <= Math.ceil(Math.log10(maxCost)); e++) {
-    const v = Math.pow(10, e);
-    if (v >= minCost * 0.999 && v <= maxCost * 1.001) xTicks.push(v);
-  }
-  const yTicks = [yLo, yLo + (1 - yLo) / 2, 1];
+  // 2D Cost (X log-scale) vs Pass Fidelity (Y %) chart geometry
+  const W = 520;
+  const H = 228;
+  const padL = 42;
+  const padR = 16;
+  const padT = 16;
+  const padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const chart = useMemo(() => {
+    if (feasible.length === 0) {
+      return {
+        points: [],
+        frontierPts: [],
+        frontierLinePath: '',
+        frontierAreaPath: '',
+        yLo: 85,
+        yHi: 100,
+        minCost: 1,
+        maxCost: 10,
+      };
+    }
+
+    const minCost = Math.max(1e-4, Math.min(...feasible.map((s) => s.costPerRunUsd)));
+    const maxCost = Math.max(...feasible.map((s) => s.costPerRunUsd), minCost * 2);
+    const minPassPct = Math.min(...feasible.map((s) => s.successProbability * 100));
+    const yLo = Math.max(0, Math.floor(minPassPct / 5) * 5 - 2);
+    const yHi = 100;
+
+    const logMin = Math.log10(minCost);
+    const logMax = Math.log10(maxCost);
+
+    const points = feasible
+      .map((score) => {
+        const sys = sysById.get(score.systemId);
+        if (!sys) return null;
+        const tx =
+          logMax > logMin
+            ? (Math.log10(Math.max(score.costPerRunUsd, minCost)) - logMin) / (logMax - logMin)
+            : 0.5;
+        const passPct = score.successProbability * 100;
+        const ty = Math.min(1, Math.max(0, (passPct - yLo) / Math.max(1, yHi - yLo)));
+        return {
+          score,
+          sys,
+          passPct,
+          x: padL + tx * plotW,
+          y: padT + (1 - ty) * plotH,
+        };
+      })
+      .filter((pt): pt is NonNullable<typeof pt> => Boolean(pt));
+
+    const frontierPts = points
+      .filter((p) => p.score.onFrontier)
+      .sort((a, b) => a.score.costPerRunUsd - b.score.costPerRunUsd);
+
+    const frontierLinePath = buildSmoothCurvePath(frontierPts);
+    const baseY = (padT + plotH).toFixed(1);
+    const frontierAreaPath =
+      frontierPts.length >= 2
+        ? `${frontierLinePath} L ${frontierPts[frontierPts.length - 1].x.toFixed(1)} ${baseY} L ${frontierPts[0].x.toFixed(1)} ${baseY} Z`
+        : '';
+
+    return { points, frontierPts, frontierLinePath, frontierAreaPath, yLo, yHi, minCost, maxCost };
+  }, [feasible, plotH, plotW, sysById]);
+
+  const activePoint =
+    (hoverId ? chart.points.find((p) => p.sys.id === hoverId) : null) ??
+    chart.points.find((p) => selectedIds.includes(p.sys.id)) ??
+    chart.frontierPts[0] ??
+    chart.points[0] ??
+    null;
+
+  const yTicks = [chart.yLo, (chart.yLo + chart.yHi) / 2, chart.yHi];
+  const xTickFracs = [0, 0.5, 1];
+  const animKey = `${source?.id ?? 'src'}-${shots}`;
 
   return (
     <section
       aria-label="Cost and fidelity frontier"
-      className="rounded-xl border border-white/[0.08] bg-[#13161E] p-4 sm:p-5"
+      className="overflow-hidden rounded-xl border border-white/[0.09] bg-gradient-to-b from-[#151824] to-[#0F121A] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] sm:p-4"
     >
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <TrendingUp className="h-4 w-4 text-emphasis" />
-            <h2 className="font-display text-base font-semibold text-white">
-              Circuit Cost &amp; Fidelity Frontier
-            </h2>
-            <span className="font-mono text-[11px] tabular-nums text-[#7C8293]">
-              {profile.numQubits}Q · {profile.twoQubitGates} 2Q · {profile.oneQubitGates} 1Q · depth {profile.depth} · {shots.toLocaleString('en-US')} shots
-            </span>
-          </div>
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#949AA8]">
-            Projects error-free shot probability against cost per run for your active circuit. Dashed processors sit on the Pareto frontier—click any point or row to add or remove it from your mesh.
-          </p>
+      {/* Compact Header Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <TrendingUp className="h-4 w-4 shrink-0 text-[#ff6e30]" />
+          <h2 className="font-display text-[14.5px] font-semibold tracking-tight text-white">
+            Cost &amp; Fidelity Frontier
+          </h2>
+          <span className="hidden font-mono text-[11px] tabular-nums text-[#7E869A] sm:inline">
+            {profile.numQubits}Q · {profile.twoQubitGates} 2Q · {shots.toLocaleString('en-US')} shots
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
           <select
             value={source?.id}
             onChange={(e) => setSourceId(e.target.value)}
             aria-label="Circuit to score"
-            className="min-h-[34px] max-w-[240px] rounded-lg border border-white/[0.1] bg-[#0D1017] px-2.5 text-xs text-[#D6DAE6] focus:border-accent focus:outline-none"
+            className="h-7 max-w-[185px] rounded-lg border border-white/[0.1] bg-[#090B11] px-2 text-[11.5px] text-[#E4E6EC] focus:border-[#ff4d00]/50 focus:outline-none"
           >
             {sources.map((s) => (
               <option key={s.id} value={s.id}>
@@ -158,7 +230,7 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
           <div
             role="group"
             aria-label="Shots per run"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#0D1017] p-0.5"
+            className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#090B11] p-0.5"
           >
             {SHOT_OPTIONS.map((n) => (
               <button
@@ -166,8 +238,10 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
                 type="button"
                 aria-pressed={shots === n}
                 onClick={() => setShots(n)}
-                className={`min-h-[28px] rounded-md px-2 font-mono text-[11px] tabular-nums whitespace-nowrap transition-colors ${
-                  shots === n ? 'bg-tint text-white' : 'text-[#8B91A2] hover:text-white'
+                className={`h-6 rounded-md px-2 font-mono text-[10.5px] tabular-nums whitespace-nowrap transition-colors ${
+                  shots === n
+                    ? 'bg-white/[0.14] text-white font-semibold'
+                    : 'text-[#8B91A2] hover:text-white'
                 }`}
               >
                 {n >= 1000 ? `${n / 1024}k` : n}
@@ -179,135 +253,224 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
             <button
               type="button"
               onClick={() => onSelectBestSystems(eligibleTopSystems)}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-line-strong bg-tint px-3 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-control"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#ff4d00]/50 bg-[#ff4d00]/12 px-2.5 text-[11.5px] font-medium text-white whitespace-nowrap transition-colors hover:border-[#ff4d00] hover:bg-[#ff4d00]/22"
             >
-              <Sparkles className="h-3.5 w-3.5 text-emphasis" />
-              <span>Pick Top {eligibleTopSystems.length} Value</span>
+              <Sparkles className="h-3 w-3 text-[#ff6e30]" />
+              <span>Pick Top {eligibleTopSystems.length}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onOpenCompiler}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0D1017] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#090B11] px-2 text-[11.5px] font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
           >
-            <Code2 className="h-3.5 w-3.5 text-emphasis" />
-            <span>Edit in Compiler</span>
+            <Code2 className="h-3 w-3 text-[#8B91A2]" />
+            <span>Edit</span>
           </button>
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-5 border-t border-white/[0.07] pt-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <div className="relative rounded-lg border border-white/[0.06] bg-[#0D1017] p-2.5">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            className="h-auto w-full"
-            role="img"
-            aria-label="Scatter of QPUs by cost and success probability"
-          >
-            {yTicks.map((v) => (
-              <g key={`y-${v}`}>
-                <line x1={PAD.l} x2={W - PAD.r} y1={yOf(v)} y2={yOf(v)} stroke="rgba(255,255,255,0.06)" />
-                <text x={PAD.l - 6} y={yOf(v) + 3} textAnchor="end" className="fill-[#6E7485] font-mono text-[9px]">
-                  {(v * 100).toFixed(0)}%
-                </text>
-              </g>
-            ))}
-            {xTicks.map((v) => (
-              <g key={`x-${v}`}>
-                <line x1={xOf(v)} x2={xOf(v)} y1={PAD.t} y2={H - PAD.b} stroke="rgba(255,255,255,0.04)" />
-                <text x={xOf(v)} y={H - PAD.b + 14} textAnchor="middle" className="fill-[#6E7485] font-mono text-[9px]">
-                  {fmtUsd(v)}
-                </text>
-              </g>
-            ))}
-            <text x={W - PAD.r} y={H - 4} textAnchor="end" className="fill-[#7C8293] font-mono text-[9px]">
-              cost per run (log) →
-            </text>
-            <text x={PAD.l} y={PAD.t - 5} className="fill-[#7C8293] font-mono text-[9px]">
-              ↑ error-free shot
-            </text>
-            {frontier.length > 1 && (
-              <polyline
-                points={frontier.map((s) => `${xOf(s.costPerRunUsd)},${yOf(s.successProbability)}`).join(' ')}
-                fill="none"
-                stroke="var(--color-accent-muted)"
-                strokeWidth={1.35}
-                strokeDasharray="4 3"
-              />
-            )}
-            {feasible.map((s) => {
-              const sel = selectedIds.includes(s.systemId);
-              const hov = hoverId === s.systemId;
-              const cx = xOf(s.costPerRunUsd);
-              const cy = yOf(s.successProbability);
-              return (
-                <g
-                  key={s.systemId}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${sysById.get(s.systemId)?.name ?? s.systemId}: ${(s.successProbability * 100).toFixed(1)}% at ${fmtUsd(s.costPerRunUsd)} per run`}
-                  aria-pressed={sel}
-                  className="cursor-pointer outline-none"
-                  onMouseEnter={() => setHoverId(s.systemId)}
-                  onMouseLeave={() => setHoverId(null)}
-                  onFocus={() => setHoverId(s.systemId)}
-                  onBlur={() => setHoverId(null)}
-                  onClick={() => {
-                    const sys = sysById.get(s.systemId);
-                    if (sys) onToggleSystem(sys);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      const sys = sysById.get(s.systemId);
-                      if (sys) onToggleSystem(sys);
-                    }
-                  }}
-                >
-                  <circle cx={cx} cy={cy} r={12} fill="transparent" />
-                  {sel && <circle cx={cx} cy={cy} r={8.5} fill="none" stroke="var(--color-accent)" strokeWidth={1.35} />}
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={hov ? 5.5 : 4.5}
-                    fill={sel ? 'var(--color-accent)' : s.onFrontier ? '#D2D4DA' : 'transparent'}
-                    stroke={hov ? 'var(--color-accent)' : s.onFrontier ? '#D2D4DA' : '#6E7485'}
-                    strokeWidth={1.5}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-          {hovered && hoveredSys && (
-            <div className="pointer-events-none absolute bottom-11 right-4 rounded-lg border border-white/[0.12] bg-[#0B0D13]/95 px-2.5 py-2 font-mono text-[10.5px] tabular-nums text-[#B6BCCB] shadow-lg">
-              <div className="mb-0.5 font-sans text-xs font-semibold text-white">{hoveredSys.name}</div>
-              <div>{(hovered.successProbability * 100).toFixed(2)}% error-free shot</div>
-              <div>{fmtUsd(hovered.costPerRunUsd)} / run · {hoveredSys.twoQubitErrorPct}% 2Q err</div>
-              <div>{Math.round(hovered.goodShotsPerUsd).toLocaleString('en-US')} good shots / $</div>
-              <div className="mt-0.5 text-[#7C8293]">
-                {selectedIds.includes(hovered.systemId) ? 'Click to remove from mesh' : 'Click to add to mesh'}
+      {/* Equal-Height 2-Column Split: Animated Frontier Line Chart + Compact Value Ranking */}
+      <div className="mt-3 grid grid-cols-1 items-stretch gap-3 border-t border-white/[0.07] pt-3 lg:grid-cols-12">
+        {/* Left Column: Sleek Animated Line & Area Chart */}
+        <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#090B11]/90 p-3 lg:col-span-7">
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+            {activePoint ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    selectedIds.includes(activePoint.sys.id) ? 'bg-[#ff4d00]' : 'bg-cyan-400'
+                  }`}
+                />
+                <span className="truncate font-semibold text-white">{activePoint.sys.name}</span>
+                <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-emerald-300">
+                  {activePoint.passPct.toFixed(1)}% · {fmtUsd(activePoint.score.costPerRunUsd)}
+                </span>
               </div>
-            </div>
-          )}
-          {scores.length > feasible.length && (
-            <div className="px-1 pt-1 font-mono text-[10.5px] text-[#6E7485]">
-              {scores.length - feasible.length} QPU{scores.length - feasible.length === 1 ? '' : 's'} omitted (annealers or fewer than {profile.numQubits}Q).
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-col justify-between space-y-2.5">
-          <div className="flex items-center justify-between text-xs text-[#949AA8]">
-            <span className="font-medium text-[#D6DAE6]">Best value for this circuit</span>
-            <span className="font-mono text-[11px] text-[#7C8293]">good shots / $</span>
+            ) : (
+              <span className="text-[#7E869A]">Fidelity vs Cost Frontier</span>
+            )}
+            <span className="shrink-0 font-mono text-[10px] text-[#6E7485]">
+              {chart.frontierPts.length} Pareto nodes
+            </span>
           </div>
 
-          <div className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
+          <div className="relative min-h-[200px] flex-1">
+            {chart.points.length === 0 ? (
+              <div className="flex h-full items-center justify-center font-mono text-xs text-[#7E869A]">
+                No gate-based QPUs meet {profile.numQubits}Q requirement
+              </div>
+            ) : (
+              <svg
+                key={animKey}
+                viewBox={`0 0 ${W} ${H}`}
+                preserveAspectRatio="none"
+                className="h-full w-full select-none overflow-visible"
+                role="img"
+                aria-label="Cost per run versus expected circuit fidelity line chart"
+              >
+                <defs>
+                  <linearGradient id={`frontierArea-${animKey}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#ff4d00" stopOpacity="0.26" />
+                    <stop offset="65%" stopColor="#ff4d00" stopOpacity="0.06" />
+                    <stop offset="100%" stopColor="#ff4d00" stopOpacity="0" />
+                  </linearGradient>
+                  <linearGradient id={`frontierStroke-${animKey}`} x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#ff9c6e" />
+                    <stop offset="45%" stopColor="#ff4d00" />
+                    <stop offset="100%" stopColor="#38bdf8" />
+                  </linearGradient>
+                </defs>
+
+                {/* Horizontal Grid Lines & Y-Axis Pass % */}
+                {yTicks.map((tickVal, idx) => {
+                  const ty = (tickVal - chart.yLo) / Math.max(1, chart.yHi - chart.yLo);
+                  const y = padT + (1 - ty) * plotH;
+                  return (
+                    <g key={idx}>
+                      <line
+                        x1={padL}
+                        y1={y}
+                        x2={W - padR}
+                        y2={y}
+                        stroke="rgba(255,255,255,0.06)"
+                        strokeDasharray={idx === 0 ? undefined : '3 3'}
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={padL - 8}
+                        y={y + 3}
+                        textAnchor="end"
+                        fill="#6F7689"
+                        fontSize="10"
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {Math.round(tickVal)}%
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Bottom X-Axis Cost Markers */}
+                {xTickFracs.map((f, idx) => {
+                  const x = padL + f * plotW;
+                  const logCost =
+                    Math.log10(chart.minCost) +
+                    f * (Math.log10(chart.maxCost) - Math.log10(chart.minCost));
+                  const val = Math.pow(10, logCost);
+                  return (
+                    <text
+                      key={idx}
+                      x={x}
+                      y={H - 6}
+                      textAnchor={idx === 0 ? 'start' : idx === xTickFracs.length - 1 ? 'end' : 'middle'}
+                      fill="#6F7689"
+                      fontSize="10"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {fmtUsd(val)}
+                    </text>
+                  );
+                })}
+
+                {/* Soft Animated Area Gradient under Pareto Curve */}
+                {chart.frontierAreaPath && (
+                  <path
+                    d={chart.frontierAreaPath}
+                    fill={`url(#frontierArea-${animKey})`}
+                    className="wb-frontier-area"
+                  />
+                )}
+
+                {/* Animated Smooth Pareto Frontier Curve */}
+                {chart.frontierLinePath && (
+                  <path
+                    d={chart.frontierLinePath}
+                    fill="none"
+                    stroke={`url(#frontierStroke-${animKey})`}
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    pathLength={1}
+                    className="wb-frontier-line"
+                  />
+                )}
+
+                {/* Active / Hovered Crosshair Guide */}
+                {activePoint && (
+                  <line
+                    x1={activePoint.x}
+                    y1={padT}
+                    x2={activePoint.x}
+                    y2={padT + plotH}
+                    stroke="rgba(255,255,255,0.16)"
+                    strokeDasharray="2 3"
+                    strokeWidth="1"
+                  />
+                )}
+
+                {/* Interactive Hardware Data Points */}
+                {chart.points.map((pt) => {
+                  const isSelected = selectedIds.includes(pt.sys.id);
+                  const isHov = hoverId === pt.sys.id;
+                  const isActive = activePoint?.sys.id === pt.sys.id;
+                  const r = isHov ? 6 : isSelected ? 5.2 : pt.score.onFrontier ? 4.4 : 3.2;
+
+                  return (
+                    <g
+                      key={pt.sys.id}
+                      onMouseEnter={() => setHoverId(pt.sys.id)}
+                      onMouseLeave={() => setHoverId(null)}
+                      onClick={() => onToggleSystem(pt.sys)}
+                      className="cursor-pointer"
+                    >
+                      <circle cx={pt.x} cy={pt.y} r={14} fill="transparent" />
+                      {(isSelected || isActive) && (
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={r + 4.5}
+                          fill="none"
+                          stroke={isSelected ? 'rgba(255,77,0,0.45)' : 'rgba(56,189,248,0.4)'}
+                          strokeWidth="1.4"
+                        />
+                      )}
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={r}
+                        fill={
+                          isSelected
+                            ? '#ff4d00'
+                            : pt.score.onFrontier
+                              ? '#38bdf8'
+                              : '#64748B'
+                        }
+                        stroke="#090B11"
+                        strokeWidth="1.5"
+                        className="transition-[r,fill] duration-150"
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+          </div>
+        </div>
+
+        {/* Right Column: Equal-Height Ranked Best Value List */}
+        <div className="flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#090B11]/90 p-3 lg:col-span-5">
+          <div className="mb-1.5 flex items-center justify-between px-1 text-[11px]">
+            <span className="font-semibold text-white">Best Value</span>
+            <span className="font-mono text-[10px] text-[#787F92]">good shots / $</span>
+          </div>
+
+          <div className="flex flex-1 flex-col justify-between divide-y divide-white/[0.05]">
             {ranked.map((s, idx) => {
               const sys = sysById.get(s.systemId);
               if (!sys) return null;
               const sel = selectedIds.includes(s.systemId);
+              const hov = hoverId === s.systemId;
               const rel = best ? s.goodShotsPerUsd / best.goodShotsPerUsd : 0;
               return (
                 <button
@@ -317,41 +480,46 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
                   onClick={() => onToggleSystem(sys)}
                   onMouseEnter={() => setHoverId(s.systemId)}
                   onMouseLeave={() => setHoverId(null)}
-                  className={`w-full px-2 py-2.5 text-left transition-colors ${
-                    sel ? 'bg-tint/60' : 'hover:bg-white/[0.03]'
+                  className={`group flex w-full flex-col justify-center rounded-lg px-2 py-1.5 text-left transition-colors duration-150 ${
+                    sel
+                      ? 'bg-[#ff4d00]/12'
+                      : hov
+                        ? 'bg-white/[0.05]'
+                        : 'hover:bg-white/[0.035]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="w-4 font-mono text-[11px] tabular-nums text-[#6E7485]">{idx + 1}.</span>
-                      <span className="truncate text-xs font-semibold text-white">{sys.name}</span>
-                      {sel && <Check className="h-3.5 w-3.5 shrink-0 text-emphasis" />}
-                      {s.onFrontier && (
-                        <span title="On the cost/fidelity frontier">
-                          <Crosshair className="h-3 w-3 shrink-0 text-[#8B91A2]" />
-                        </span>
-                      )}
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="w-3.5 shrink-0 font-mono text-[10px] tabular-nums text-[#6E7485]">
+                        {idx + 1}
+                      </span>
+                      <QpuVendorLogo system={sys} size="xs" />
+                      <span className="truncate text-[11.5px] font-semibold text-white">
+                        {sys.name.replace(/\s*\([^)]*\)/, '')}
+                      </span>
+                      {sel && <Check className="h-3 w-3 shrink-0 text-[#ff6e30]" />}
                     </span>
-                    <span className="shrink-0 font-mono text-[11.5px] font-semibold tabular-nums text-[#E4E6EC]">
+                    <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-white">
                       {Math.round(s.goodShotsPerUsd).toLocaleString('en-US')}
                     </span>
                   </div>
-                  <div className="mt-1.5 flex items-center gap-3">
-                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
-                      <div className="h-full bg-accent-muted" style={{ width: `${Math.max(4, rel * 100)}%` }} />
+                  <div className="mt-1 flex items-center gap-2.5 pl-5">
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-300 ${
+                          sel ? 'bg-[#ff4d00]' : s.onFrontier ? 'bg-cyan-400' : 'bg-[#64748B]'
+                        }`}
+                        style={{ width: `${Math.max(5, rel * 100)}%` }}
+                      />
                     </div>
-                    <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[#8B91A2]">
-                      {(s.successProbability * 100).toFixed(1)}% · {fmtUsd(s.costPerRunUsd)}
+                    <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-[#838B9E]">
+                      {MODALITY_SHORT[sys.hardwareModality]} · {(s.successProbability * 100).toFixed(1)}% · {fmtUsd(s.costPerRunUsd)}
                     </span>
                   </div>
                 </button>
               );
             })}
           </div>
-
-          <p className="text-[11px] leading-relaxed text-[#7C8293]">
-            Estimated using 2Q success (1 − e₂), 1Q (1 − e₂/10), and readout (1 − e₂/2). Useful for comparing processors on the same circuit.
-          </p>
         </div>
       </div>
     </section>

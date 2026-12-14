@@ -40,9 +40,9 @@ const _raycaster = new THREE.Raycaster();
 
 function patchColorHex(patch: SuperQpuPatch): string {
   if (patch.thresholdBreached) return '#AA816B';
-  if (patch.violatedCount > 0 || patch.recoveringTicks > 0) return '#D4A992';
+  if (patch.violatedCount > 0 || patch.recoveringTicks > 0) return '#ff6e30';
   if (patch.status === 'offline' || patch.status === 'degraded') return '#6F737A';
-  if (patch.logicalParity === 1) return '#B68D76';
+  if (patch.logicalParity === 1) return '#ff4d00';
   return '#83A793';
 }
 
@@ -679,7 +679,7 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
       </div>
 
       {/* Row 2: Unobstructed 3D WebGL Viewport */}
-      <div className="relative h-full min-h-[260px] sm:min-h-[340px] w-full overflow-hidden">
+      <div className="relative h-full min-h-[180px] sm:min-h-[340px] w-full overflow-hidden">
         <div
           ref={mountRef}
           className="h-full w-full"

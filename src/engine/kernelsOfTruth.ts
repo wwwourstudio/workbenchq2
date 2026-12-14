@@ -241,3 +241,60 @@ export function targetProgress(
   const lanes = Math.min(1, run.lanes / target.minLanes);
   return Math.round(eps * silent * lanes * 100) / 100;
 }
+
+// --- Shared kernel submission path ---------------------------------------------------------
+// One validator for every producer that proposes a kernel (the Universe Gym first; agents and
+// the sim router next) and for the server's POST /api/kernels, so both sides agree on the rules.
+
+/** Strips control characters and trims; null unless the length is within [min, max]. */
+export function cleanKernelText(x: unknown, min: number, max: number): string | null {
+  if (typeof x !== 'string') return null;
+  const s = x.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim();
+  return s.length >= min && s.length <= max ? s : null;
+}
+
+/** A Q15 target the registry can check against a Groth16 window receipt, or null. */
+export function parseKernelTarget(x: unknown): KernelTarget | null {
+  const t = x as Partial<KernelTarget> | null;
+  if (!t || typeof t !== 'object') return null;
+  const okInt = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+  if (!okInt(t.maxEpsQ15, 1, 4096) || !okInt(t.minSilentPct, 50, 100) || !okInt(t.minLanes, 16, ZEPTO_WINDOW)) return null;
+  if (t.maxDeltaQ15 !== undefined && !okInt(t.maxDeltaQ15, 1, 32767)) return null;
+  return {
+    maxEpsQ15: t.maxEpsQ15 as number,
+    minSilentPct: t.minSilentPct as number,
+    minLanes: t.minLanes as number,
+    ...(t.maxDeltaQ15 !== undefined ? { maxDeltaQ15: t.maxDeltaQ15 } : {}),
+  };
+}
+
+/** Where a proposal came from. It becomes a `from-...` tag on the open kernel. */
+export type KernelProposalSource = 'universe_gym' | 'manual';
+
+/**
+ * What a producer may send to open a kernel: a short public summary and a checkable target.
+ * Never the run, its states or the user's work: those stay on the device.
+ */
+export interface KernelProposal {
+  title: string;
+  statement: string;
+  target: KernelTarget;
+  tags: string[];
+}
+
+export type KernelProposalCheck = { ok: true; proposal: KernelProposal } | { ok: false; error: string };
+
+export function checkKernelProposal(x: { title?: unknown; statement?: unknown; target?: unknown; tags?: unknown }): KernelProposalCheck {
+  const title = cleanKernelText(x.title, 4, 90);
+  const statement = cleanKernelText(x.statement, 10, 600);
+  const target = parseKernelTarget(x.target);
+  if (!title || !statement || !target) {
+    return { ok: false, error: 'Send a title (4-90), a statement (10-600) and a Q15 target.' };
+  }
+  return { ok: true, proposal: { title, statement, target, tags: cleanTags(x.tags) } };
+}
+
+/** Tag that records which producer proposed a kernel, e.g. `from-universe-gym`. */
+export function proposalSourceTag(source: KernelProposalSource): string {
+  return `from-${source.replace(/_/g, '-')}`;
+}

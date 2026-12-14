@@ -102,11 +102,47 @@ import {
   type UniverseLink,
 } from '../engine/surpriseSpacetime';
 import {
+  applyDynamicsForecast,
+  carryOverDynamics,
+  createDynamicsPredictor,
+  type DynamicsPredictorState,
+  learnedPeriodTicks,
+  updateDynamicsPredictor,
+} from '../engine/dynamicsPredictor';
+import {
+  EARLY_TICKS,
   generateUniverse,
   gymSeeds,
+  parseGymRecord,
+  serializeGymRecord,
+  transferGainPct,
   type UniverseGymRun,
   type UniverseSpec,
 } from '../engine/universeGym';
+
+/** localStorage slot for the last Universe Gym run (results only, never raw work). */
+const UNIVERSE_GYM_SLOT = 'wb_universe_gym_v1';
+
+function loadGymRecord(): { runs: UniverseGymRun[]; links: UniverseLink[]; savedAt: number | null } {
+  try {
+    if (typeof localStorage === 'undefined') return { runs: [], links: [], savedAt: null };
+    const rec = parseGymRecord(localStorage.getItem(UNIVERSE_GYM_SLOT));
+    return rec ? { runs: rec.runs, links: rec.links, savedAt: rec.savedAt } : { runs: [], links: [], savedAt: null };
+  } catch {
+    return { runs: [], links: [], savedAt: null };
+  }
+}
+
+function saveGymRecord(runs: UniverseGymRun[], links: UniverseLink[]): number | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const savedAt = Date.now();
+    localStorage.setItem(UNIVERSE_GYM_SLOT, serializeGymRecord(runs, links, savedAt));
+    return savedAt;
+  } catch {
+    return null;
+  }
+}
 import {
   type LatticeExperimentResult,
   type LatticeLever,
@@ -276,14 +312,34 @@ export interface SimulationState {
   universe: UniverseSpec | null;
   universeGymRuns: UniverseGymRun[];
   universeLinks: UniverseLink[];
+  /** When the shown gym results were saved locally (null = not saved yet). */
+  universeGymSavedAt: number | null;
   universeGymRunning: boolean;
   universeGymProgress: number;
   /** Surprise Spacetime: last 32 free-will frames (unpredicted tiles only, 3-bit codes), oldest first. */
   surpriseFrames: FreeWillFrame[];
   /** Mean curvature per tick, last 96 ticks. */
   surpriseHistory: number[];
+  /** The learned rhythm predictor (summary for the UI). */
+  dynamicsPredictor: DynamicsPredictorSummary;
   /** Lean files from github.com/openai/math distilled into the "Lean math proofs" domain. */
   openAiMathCorpus: OpenAiMathCorpusState;
+}
+
+export interface DynamicsPredictorSummary {
+  enabled: boolean;
+  coeffs: number[];
+  samples: number;
+  periodTicks: number | null;
+}
+
+function summarizeDynamics(d: DynamicsPredictorState): DynamicsPredictorSummary {
+  return {
+    enabled: d.enabled,
+    coeffs: d.coeffs.map((c) => Number(c.toFixed(3))),
+    samples: d.samples,
+    periodTicks: learnedPeriodTicks(d),
+  };
 }
 
 const HIGH_RATE_TABS = new Set<NavTab>([
@@ -328,6 +384,7 @@ class SimulationStore {
   private failureSamples: Float32Array = new Float32Array(0);
   private anchorMap = new Map<number, number>();
   private anchorSet = new Set<number>();
+  private dynamics: DynamicsPredictorState = createDynamicsPredictor(true);
   private timerId: number | null = null;
   private jepaUnsub: (() => void) | null = null;
   private lastAppliedThrottleMs = 320;
@@ -423,6 +480,7 @@ class SimulationStore {
       }
     }
 
+    const savedGym = loadGymRecord();
     this.state = {
       activeTab: 'chat',
       backend: 'cpu',
@@ -496,12 +554,14 @@ class SimulationStore {
       meshStressProgress: 0,
       agentJepaFabric: loadFabricCheckpoint(),
       universe: null,
-      universeGymRuns: [],
-      universeLinks: [],
+      universeGymRuns: savedGym.runs,
+      universeLinks: savedGym.links,
+      universeGymSavedAt: savedGym.savedAt,
       universeGymRunning: false,
       universeGymProgress: 0,
       surpriseFrames: [],
       surpriseHistory: [],
+      dynamicsPredictor: summarizeDynamics(createDynamicsPredictor(true)),
       openAiMathCorpus: {
         totalIndexedFiles: 0,
         ingestedFilesCount: 0,
@@ -939,9 +999,12 @@ class SimulationStore {
       const nextTick = this.tickCounter + 1;
       this.tickCounter = nextTick;
 
-      const inputTiles =
+      const advancedTiles =
         customTiles ??
         advanceTilesForTick(s.tiles, nextTick, s.regime, this.anchorMap, s.universe?.laws ?? null);
+      // Dynamics predictor: learn each universe's rhythm and move predictions before the gate.
+      const rawMiss = customTiles ? null : advancedTiles.map((t) => t.actualQ15 - t.predQ15);
+      const inputTiles = customTiles ? advancedTiles : applyDynamicsForecast(advancedTiles, this.dynamics);
       const currentW = s.weightsQ15;
 
       const { report, nextTiles: steppedTiles } = await this.engine.stepBatch(
@@ -1066,7 +1129,10 @@ class SimulationStore {
       const surpriseFrames = [...(sameShape ? s.surpriseFrames.slice(-31) : []), fwFrame];
       const surpriseHistory = [...s.surpriseHistory.slice(-95), field.meanCurvature];
 
+      if (rawMiss) this.dynamics = updateDynamicsPredictor(this.dynamics, rawMiss);
+
       this.patch({
+        dynamicsPredictor: summarizeDynamics(this.dynamics),
         surpriseFrames,
         surpriseHistory,
         freeWillState: nextState,
@@ -1206,7 +1272,15 @@ class SimulationStore {
   };
 
   /** Load a seeded universe (its regime, drift, crosstalk and hidden laws); null restores defaults. */
+  setDynamicsPredictorEnabled = (enabled: boolean): void => {
+    this.dynamics = createDynamicsPredictor(enabled);
+    this.patch({ dynamicsPredictor: summarizeDynamics(this.dynamics), surpriseHistory: [] });
+    this.onToast?.(enabled ? 'Rhythm predictor on: learning this universe from scratch' : 'Rhythm predictor off');
+  };
+
   loadUniverse = (seed: number | null, opts: { quiet?: boolean } = {}): UniverseSpec | null => {
+    // A new universe starts with a fresh rhythm predictor, so gym results are honest per universe.
+    this.dynamics = createDynamicsPredictor(this.dynamics.enabled);
     if (seed === null) {
       this.patch({ universe: null, surpriseFrames: [], surpriseHistory: [] });
       if (!opts.quiet) this.onToast?.('Back to the default universe');
@@ -1226,9 +1300,11 @@ class SimulationStore {
   };
 
   /**
-   * Universe Gym: train the live predictor across many seeded universes, held-out ones last.
-   * For each universe we measure mean curvature over its first and last 3 ticks. Held-out universes
-   * are met only after every training universe, so their starting curvature is a zero-shot score.
+   * Universe Gym: one rhythm predictor is carried across the training universes (held-out ones last).
+   * Each universe starts from a damped copy of what the previous ones taught (carryOverDynamics).
+   * Held-out universes never teach the shared model; when the predictor is on they also run once cold,
+   * and transferGainPct compares early curvature (first EARLY_TICKS ticks) warm vs cold, which is
+   * what actually carried over. Results are saved locally so they survive a reload.
    */
   runUniverseGym = async (options: { count: number; ticks: number; baseSeed: number }): Promise<UniverseGymRun[]> => {
     if (this.state.universeGymRunning) return this.state.universeGymRuns;
@@ -1264,21 +1340,46 @@ class SimulationStore {
     };
     const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
 
+    const enabled = this.dynamics.enabled;
+    // One predictor shared across the training universes, so what it learns carries over.
+    let shared = createDynamicsPredictor(enabled);
+    const heldOutCount = ordered.filter((x) => x.heldOut).length;
+    // Held-out universes run twice when the predictor is on: carried-over and cold, for the comparison.
+    const totalPasses = ordered.length + (enabled ? heldOutCount : 0);
+    let passesDone = 0;
+    const runPass = async (seed: number, predictor: DynamicsPredictorState) => {
+      const spec = this.loadUniverse(seed, { quiet: true });
+      if (!spec) return null;
+      this.dynamics = predictor;
+      const samples: Array<{ curvature: number; flatness: number; surprise: number[] }> = [];
+      for (let k = 0; k < ticks; k++) {
+        samples.push(await tickOnce());
+        this.patch({ universeGymProgress: Math.round(((passesDone + (k + 1) / ticks) / totalPasses) * 100) });
+      }
+      passesDone += 1;
+      return { spec, samples, learned: this.dynamics };
+    };
+    const early = (samples: Array<{ curvature: number }>) => mean(samples.slice(0, EARLY_TICKS).map((x) => x.curvature));
+
     try {
       for (let u = 0; u < ordered.length; u++) {
         const { seed, heldOut } = ordered[u];
-        const spec = this.loadUniverse(seed, { quiet: true });
-        if (!spec) continue;
-        const samples: Array<{ curvature: number; flatness: number; surprise: number[] }> = [];
-        for (let k = 0; k < ticks; k++) {
-          samples.push(await tickOnce());
-          this.patch({ universeGymProgress: Math.round(((u + (k + 1) / ticks) / ordered.length) * 100) });
+        let coldEarly: number | undefined;
+        if (heldOut && enabled) {
+          const cold = await runPass(seed, createDynamicsPredictor(true));
+          if (cold) coldEarly = early(cold.samples);
         }
+        const pass = await runPass(seed, carryOverDynamics(shared));
+        if (!pass) continue;
+        // Only training universes teach the shared model; held-out ones are a test.
+        if (!heldOut) shared = pass.learned;
+        const { spec, samples } = pass;
         const head = samples.slice(0, 3);
         const tail = samples.slice(-3);
         const startCurvature = mean(head.map((x) => x.curvature));
         const endCurvature = mean(tail.map((x) => x.curvature));
         const lastSurprise = tail[tail.length - 1]?.surprise ?? [];
+        const warmEarly = early(samples);
         runs.push({
           seed: spec.seed,
           code: spec.code,
@@ -1294,11 +1395,16 @@ class SimulationStore {
             (startCurvature > 0 ? ((startCurvature - endCurvature) / startCurvature) * 100 : 0).toFixed(1),
           ),
           signature: lastSurprise.map((v) => Number(v.toFixed(3))),
+          earlyCurvature: Number(warmEarly.toFixed(3)),
+          ...(coldEarly !== undefined
+            ? { coldEarlyCurvature: Number(coldEarly.toFixed(3)), transferGainPct: transferGainPct(coldEarly, warmEarly) }
+            : {}),
         });
         this.patch({ universeGymRuns: [...runs] });
       }
       const universeLinks = linkUniverses(runs.map((r) => ({ seed: r.seed, signature: r.signature })));
       this.patch({ universeLinks });
+      this.patch({ universeGymSavedAt: saveGymRecord(runs, universeLinks) });
       this.onToast?.(
         `Universe Gym finished: ${runs.length} universes, ${universeLinks.length} ER=EPR link${universeLinks.length === 1 ? '' : 's'}`,
       );
@@ -1319,6 +1425,7 @@ class SimulationStore {
 
   resetStream = (): void => {
     this.tickCounter = 1;
+    this.dynamics = createDynamicsPredictor(this.dynamics.enabled);
     const { tileCount, envelope, regime } = this.state;
     const fresh = buildSyntheticTiles(tileCount, 1, envelope.maxResyncTicks, regime, 5000);
     this.patch({

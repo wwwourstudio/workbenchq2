@@ -18,7 +18,8 @@ import path from 'path';
 import { ZEPTO_WINDOW, receiptField, type ZeptoEnvelope } from '../src/engine/zeptoWire.ts';
 import { NO_PAYMENT } from '../src/engine/paymentsCore.ts';
 import {
-  cleanTags,
+  checkKernelProposal,
+  cleanKernelText as cleanText,
   describeQ15Kernel,
   meetsTarget,
   q15Fingerprint,
@@ -63,6 +64,8 @@ export interface KernelsRouterOptions {
   identify(req: express.Request): Promise<KernelIdentity | null>;
   limiter: express.RequestHandler;
   now?: () => number;
+  /** Called after a verified solve is stored (payments releases paid bounties here). */
+  onSolved?: (k: StoredKernel) => Promise<void>;
 }
 
 /** A hunter counts toward "in progress" for this long after they start. */
@@ -224,26 +227,6 @@ function parseEnvelope(x: unknown): ZeptoEnvelope | null {
   return { maxDeltaQ15: e.maxDeltaQ15 as number, epsQ15: e.epsQ15 as number };
 }
 
-function parseTarget(x: unknown): KernelTarget | null {
-  const t = x as Partial<KernelTarget> | null;
-  if (!t) return null;
-  const okInt = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
-  if (!okInt(t.maxEpsQ15, 1, 4096) || !okInt(t.minSilentPct, 50, 100) || !okInt(t.minLanes, 16, ZEPTO_WINDOW)) return null;
-  if (t.maxDeltaQ15 !== undefined && !okInt(t.maxDeltaQ15, 1, 32767)) return null;
-  return {
-    maxEpsQ15: t.maxEpsQ15 as number,
-    minSilentPct: t.minSilentPct as number,
-    minLanes: t.minLanes as number,
-    ...(t.maxDeltaQ15 !== undefined ? { maxDeltaQ15: t.maxDeltaQ15 } : {}),
-  };
-}
-
-function cleanText(x: unknown, min: number, max: number): string | null {
-  if (typeof x !== 'string') return null;
-  const s = x.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim();
-  return s.length >= min && s.length <= max ? s : null;
-}
-
 export function createKernelsRouter(opts: KernelsRouterOptions): express.Router {
   const { store, verifier, identify, limiter } = opts;
   const now = opts.now ?? Date.now;
@@ -276,13 +259,12 @@ export function createKernelsRouter(opts: KernelsRouterOptions): express.Router 
       res.status(401).json({ error: 'Sign in to post a kernel.' });
       return;
     }
-    const title = cleanText(req.body?.title, 4, 90);
-    const statement = cleanText(req.body?.statement, 10, 600);
-    const target = parseTarget(req.body?.target);
-    if (!title || !statement || !target) {
-      res.status(400).json({ error: 'Send a title (4-90), a statement (10-600) and a Q15 target.' });
+    const checked = checkKernelProposal(req.body ?? {});
+    if (!checked.ok) {
+      res.status(400).json({ error: checked.error });
       return;
     }
+    const { title, statement, target, tags } = checked.proposal;
     const credit: KernelCreditMode = req.body?.credit === 'username' ? 'username' : 'anonymous';
     const name = credit === 'username' ? cleanDisplayName(req.body?.displayName) : null;
     const license: KernelLicense = req.body?.license === 'private_delivery' ? 'private_delivery' : 'open';
@@ -306,7 +288,7 @@ export function createKernelsRouter(opts: KernelsRouterOptions): express.Router 
         target,
         postedBy: name ?? 'Anonymous',
         posterUid: who.uid,
-        tags: cleanTags(req.body?.tags),
+        tags,
         license,
         deadlineMs: typeof days === 'number' ? t0 + days * DAY_MS : null,
       },
@@ -329,6 +311,11 @@ export function createKernelsRouter(opts: KernelsRouterOptions): express.Router 
 
   /** Mark yourself as hunting an open kernel; it shows "In progress" while anyone is. */
   router.post('/:id/hunt', limiter, async (req, res) => {
+    const who = await identify(req);
+    if (!who) {
+      res.status(401).json({ error: 'Sign in to hunt a kernel.' });
+      return;
+    }
     const k = await store.get(req.params.id);
     if (!k) {
       res.status(404).json({ error: 'No such kernel.' });
@@ -338,13 +325,7 @@ export function createKernelsRouter(opts: KernelsRouterOptions): express.Router 
       res.status(409).json({ error: 'Already solved.' });
       return;
     }
-    const who = await identify(req);
-    const session = typeof req.headers['x-wb-session-id'] === 'string' ? req.headers['x-wb-session-id'].slice(0, 80) : '';
-    const hunter = who ? `u:${who.uid}` : session ? `s:${sha256(session).slice(0, 24)}` : null;
-    if (!hunter) {
-      res.status(400).json({ error: 'Missing session.' });
-      return;
-    }
+    const hunter = `u:${who.uid}`;
     const t = now();
     for (const [h, seen] of Object.entries(k.hunterSeen)) if (t - seen >= HUNT_TTL_MS) delete k.hunterSeen[h];
     k.hunterSeen[hunter] = t;
@@ -357,6 +338,11 @@ export function createKernelsRouter(opts: KernelsRouterOptions): express.Router 
    * records a new kernel for its fingerprint, or answers `known` when that kernel already exists.
    */
   router.post('/claim', limiter, async (req, res) => {
+    const who = await identify(req);
+    if (!who) {
+      res.status(401).json({ error: 'Sign in to submit a kernel proof.' });
+      return;
+    }
     const { proof, publicSignals, envelope, seq, prevStates, codes, checks } = req.body ?? {};
     const env = parseEnvelope(envelope);
     if (
@@ -410,7 +396,6 @@ export function createKernelsRouter(opts: KernelsRouterOptions): express.Router 
       return;
     }
 
-    const who = await identify(req);
     const secret = crypto.randomBytes(24).toString('base64url');
     const t = now();
     const pct = silentPct(codes);
@@ -442,15 +427,22 @@ export function createKernelsRouter(opts: KernelsRouterOptions): express.Router 
     k.status = 'solved';
     k.solvedBy = 'Anonymous';
     k.solvedAtMs = t;
-    k.solverUid = who?.uid ?? null;
+    k.solverUid = who.uid;
     k.claimSecretHash = sha256(secret);
     k.receiptDigest = digest;
     k.proof = proofSummary;
     k.hunterSeen = {};
     const lapsed = typeof k.deadlineMs === 'number' && t > k.deadlineMs;
-    k.bounties = k.bounties.map((b): KernelBounty => ({ ...b, state: b.state === 'pledged' && !lapsed ? 'awarded' : lapsed && b.state === 'pledged' ? 'refunded' : b.state }));
+    // Pledges and card-funded escrow both become owed to the solver; a lapsed pledge never was.
+    // Lapsed escrow stays 'held' until the payments sweep refunds the sponsor's card.
+    k.bounties = k.bounties.map((b): KernelBounty => {
+      if (b.state === 'pledged') return { ...b, state: lapsed ? 'refunded' : 'awarded' };
+      if (b.state === 'held' && !lapsed) return { ...b, state: 'awarded' };
+      return b;
+    });
     await store.put(k);
-    res.status(201).json({ outcome, kernel: toPublicKernel(k, t), claimSecret: secret, canUseUsername: Boolean(who) });
+    if (opts.onSolved) await opts.onSolved(k).catch((e) => console.warn('Bounty release failed (the sweep retries):', e instanceof Error ? e.message : e));
+    res.status(201).json({ outcome, kernel: toPublicKernel(k, t), claimSecret: secret, canUseUsername: true });
   });
 
   /** The solver picks how they are credited. Username needs the same signed-in user. */

@@ -21,7 +21,7 @@ import {
 
 export type MasteryLaunchTarget = 'research' | 'solver' | 'chat';
 
-interface MasteryCatalogStageProps {
+export interface MasteryCatalogStageProps {
   onLaunchCapability: (
     cap: QuantumMasteryCapability,
     target: MasteryLaunchTarget,
@@ -415,3 +415,5 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
     </div>
   );
 };
+
+export default MasteryCatalogStage;

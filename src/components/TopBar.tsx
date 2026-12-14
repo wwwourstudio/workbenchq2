@@ -2,6 +2,7 @@ import React from 'react';
 import { LogOut, Network, Plug, Settings } from 'lucide-react';
 import { NavTab, UserProfileDoc } from '../types/workbench';
 import { TIER_DEFINITIONS } from '../config/tiers';
+import { AgentArmyStatusChip } from './AgentArmyStatusChip';
 import { WorkBenchWordmark } from './WorkBenchLogo';
 
 interface TopBarProps {
@@ -15,6 +16,8 @@ interface TopBarProps {
   onOpenAuth: (mode: 'signin' | 'signup') => void;
   onSignOut: () => void;
   onOpenPricing: () => void;
+  /** Opens the Agent Army stage from the army status chip. */
+  onOpenAgentArmy?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -28,6 +31,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenAuth,
   onSignOut,
   onOpenPricing,
+  onOpenAgentArmy,
 }) => {
   const tierName = userProfile ? TIER_DEFINITIONS[userProfile.tier].name : 'Plans';
 
@@ -37,12 +41,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={() => onSelectTab('chat')}
-          className="flex min-h-[40px] shrink-0 items-center text-left transition-opacity duration-150 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent"
+          className="flex min-h-[44px] sm:min-h-[40px] shrink-0 items-center text-left transition-opacity duration-150 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent"
         >
-          <WorkBenchWordmark heightClass="h-7 sm:h-[40px]" />
+          <WorkBenchWordmark heightClass="h-6 sm:h-[40px]" />
         </button>
 
         <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
+          <AgentArmyStatusChip onOpen={onOpenAgentArmy} />
           {userProfile && (
             <>
               <button
@@ -82,7 +87,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onOpenPricing}
-            className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md px-2 sm:px-0 text-[12.5px] font-medium text-[#A1A1AA] whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-white focus-visible:outline-2 focus-visible:outline-accent"
+            className="flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-md px-2 sm:px-0 text-[12px] sm:text-[12.5px] font-medium text-[#A1A1AA] whitespace-nowrap shrink-0 transition-colors duration-150 hover:text-white focus-visible:outline-2 focus-visible:outline-accent"
             title="Manage membership, 7-day trial, and PAYG token packs"
           >
             {userProfile ? (
@@ -104,7 +109,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectTab('account')}
-                className="flex min-h-[40px] sm:min-h-0 items-center gap-2 rounded-lg border border-white/[0.08] bg-[#0B0B0F] px-2.5 py-1.5 sm:py-1 transition-colors duration-150 hover:border-white/20 hover:bg-[#121218] focus-visible:outline-2 focus-visible:outline-accent"
+                className="flex min-h-[44px] sm:min-h-0 items-center gap-1.5 sm:gap-2 rounded-lg border border-white/[0.08] bg-[#0B0B0F] px-2 sm:px-2.5 py-1.5 sm:py-1 transition-colors duration-150 hover:border-white/20 hover:bg-[#121218] focus-visible:outline-2 focus-visible:outline-accent"
                 title="Open Account, Systems & Settings"
               >
                 {userProfile.photoUrl && /^https?:\/\//i.test(userProfile.photoUrl) ? (
@@ -138,7 +143,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => onOpenAuth('signin')}
-              className="flex min-h-[38px] sm:min-h-0 items-center rounded-lg bg-control px-3.5 py-1.5 text-[12.5px] font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-accent focus-visible:outline-2 focus-visible:outline-accent"
+              className="flex min-h-[40px] sm:min-h-0 items-center rounded-lg bg-control px-3 sm:px-3.5 py-1.5 text-[12px] sm:text-[12.5px] font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-accent focus-visible:outline-2 focus-visible:outline-accent"
             >
               Sign in
             </button>

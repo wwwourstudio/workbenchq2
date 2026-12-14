@@ -7,6 +7,8 @@
  */
 import type { CouplingRegime } from '../types/workbench';
 import type { UniverseLink } from './surpriseSpacetime';
+import { ZEPTO_WINDOW } from './zeptoWire.ts';
+import type { KernelProposal } from './kernelsOfTruth.ts';
 
 export interface UniverseLaws {
   /** Spatial frequency of the background wave across tile index. */
@@ -49,7 +51,16 @@ export interface UniverseGymRun {
   flatteningPct: number;
   /** Per-tile surprise at the end of the run, used to link universes. */
   signature: number[];
+  /** Mean curvature over the first EARLY_TICKS ticks, with what earlier universes taught. */
+  earlyCurvature?: number;
+  /** Held-out only: the same universe and ticks with a fresh predictor that learned nothing before. */
+  coldEarlyCurvature?: number;
+  /** Held-out only: how much lower early curvature is thanks to carried-over learning (+ = helped). */
+  transferGainPct?: number;
 }
+
+/** Ticks at the start of each universe used to score transfer: before a fresh model can catch up. */
+export const EARLY_TICKS = 8;
 
 export interface UniverseGymSummary {
   trained: number;
@@ -61,6 +72,13 @@ export interface UniverseGymSummary {
   heldOutStartCurvature: number;
   hardest: UniverseGymRun | null;
   links: UniverseLink[];
+  /**
+   * Generalization: mean early-curvature reduction on held-out universes from carrying the
+   * shared predictor over, versus starting cold. Null when the run has no held-out comparison.
+   */
+  heldOutTransferGainPct: number | null;
+  /** Held-out universes where the carried-over model beat a cold start. */
+  transferWins: number;
 }
 
 /** Small, fast, seedable PRNG (mulberry32). */
@@ -136,6 +154,7 @@ export function summarizeGym(runs: UniverseGymRun[], links: UniverseLink[] = [])
   const train = runs.filter((r) => !r.heldOut);
   const held = runs.filter((r) => r.heldOut);
   const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+  const transfer = held.map((r) => r.transferGainPct).filter((g): g is number => typeof g === 'number');
   const hardest = runs.length
     ? runs.reduce((worst, r) => (r.endCurvature > worst.endCurvature ? r : worst), runs[0])
     : null;
@@ -147,9 +166,81 @@ export function summarizeGym(runs: UniverseGymRun[], links: UniverseLink[] = [])
     heldOutStartCurvature: Number(mean(held.map((r) => r.startCurvature)).toFixed(3)),
     hardest,
     links,
+    heldOutTransferGainPct: transfer.length ? Number(mean(transfer).toFixed(1)) : null,
+    transferWins: transfer.filter((g) => g > 0).length,
   };
+}
+
+export function transferGainPct(cold: number, warm: number): number {
+  return cold > 0 ? Number((((cold - warm) / cold) * 100).toFixed(1)) : 0;
+}
+
+/** What the gym keeps across a reload: results only, no lattice state. */
+export interface SavedGymRecord {
+  version: 1;
+  savedAt: number;
+  runs: UniverseGymRun[];
+  links: UniverseLink[];
+}
+
+export function serializeGymRecord(runs: UniverseGymRun[], links: UniverseLink[], savedAt = Date.now()): string {
+  const record: SavedGymRecord = { version: 1, savedAt, runs, links };
+  return JSON.stringify(record);
+}
+
+/** Parse a saved record; anything malformed or from another version comes back as null. */
+export function parseGymRecord(raw: string | null): SavedGymRecord | null {
+  if (!raw) return null;
+  try {
+    const r = JSON.parse(raw) as Partial<SavedGymRecord>;
+    if (r.version !== 1 || !Array.isArray(r.runs) || !Array.isArray(r.links) || typeof r.savedAt !== 'number') return null;
+    const okRun = (x: unknown) => {
+      const v = x as UniverseGymRun;
+      return v && typeof v.seed === 'number' && typeof v.code === 'string' && Array.isArray(v.signature);
+    };
+    if (!r.runs.every(okRun)) return null;
+    return { version: 1, savedAt: r.savedAt, runs: r.runs, links: r.links };
+  } catch {
+    return null;
+  }
 }
 
 export function describeLaws(laws: UniverseLaws): string {
   return `wave ${laws.waveAmp} @ ${laws.waveFreq} · bursts 1/${laws.burstMod} · jitter ${laws.jitter} · z-grad ${laws.zGradient} · coupling ${laws.coupling}`;
+}
+
+/**
+ * The run worth turning into an open kernel: the held-out universe the model handled worst
+ * (highest end curvature), or the hardest training one when nothing was held out.
+ */
+export function pickGymProposalRun(runs: UniverseGymRun[]): UniverseGymRun | null {
+  const pool = runs.some((r) => r.heldOut) ? runs.filter((r) => r.heldOut) : runs;
+  return pool.reduce<UniverseGymRun | null>((worst, r) => (!worst || r.endCurvature > worst.endCurvature ? r : worst), null);
+}
+
+/**
+ * Turns a gym run into an open kernel challenge: "keep more lanes silent than this model did".
+ * Only a summary and the Q15 target go out. The registry checks the target against a Groth16
+ * window receipt; it does not yet check which universe the window came from (the code is a tag).
+ */
+export function gymKernelProposal(
+  run: UniverseGymRun,
+  envelope: { epsQ15: number; maxDeltaQ15: number },
+): KernelProposal {
+  const reached = Math.max(0, Math.min(100, run.endFlatnessPct));
+  const minSilentPct = Math.max(50, Math.min(100, Math.ceil(reached) + 5));
+  const epsQ15 = Math.max(1, Math.min(4096, Math.round(envelope.epsQ15)));
+  const maxDeltaQ15 = Math.max(1, Math.min(32767, Math.round(envelope.maxDeltaQ15)));
+  const statement =
+    `Predict universe ${run.code} (${run.regime}). ${run.heldOut ? 'Held out from training: ' : ''}` +
+    `the local rhythm predictor ended at ${reached.toFixed(0)}% flat tiles after ${run.ticks} ticks ` +
+    `(curvature ${run.endCurvature.toFixed(2)}). Solve it with a verified ${ZEPTO_WINDOW}-lane window ` +
+    `that keeps at least ${minSilentPct}% of lanes silent at eps <= ${epsQ15} Q15. ` +
+    `The proof checks the Q15 target; the universe code is a tag, not yet checked by the proof.`;
+  return {
+    title: `Predict universe ${run.code}`,
+    statement,
+    target: { maxEpsQ15: epsQ15, minSilentPct, minLanes: ZEPTO_WINDOW, maxDeltaQ15 },
+    tags: ['universe-gym', run.code.toLowerCase(), run.regime],
+  };
 }

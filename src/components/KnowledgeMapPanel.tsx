@@ -3,88 +3,10 @@ import { AlertTriangle, Compass, Network, RefreshCw, Sparkles } from 'lucide-rea
 import { Button, Disclosure, EmptyState, Panel, PanelHeader, Segmented, Stat, StatRow, StatusPill } from './neural/NeuralUi';
 import type { KnowledgeDigest, KnowledgeGraph, StalenessReport } from '../engine/knowledgeGraphEngine';
 import type { WikiDomainId } from '../types/workbench';
+import { KnowledgeMap3D } from './KnowledgeMap3D';
+import { MobileVisualizerFrame } from './mobile/MobilePrimitives';
 
 type MapTab = 'map' | 'conflicts' | 'gaps' | 'digest';
-
-interface Placed {
-  id: string;
-  x: number;
-  y: number;
-  r: number;
-  kind: 'paper' | 'report' | 'domain';
-  label: string;
-  detail: string;
-  flagged: boolean;
-}
-
-/**
- * Deterministic radial layout: domain hubs on an inner ring, their articles on
- * an outer arc, reports on the rim. No physics, so the map looks the same every
- * time you open it and nothing jitters.
- */
-function layout(graph: KnowledgeGraph, width: number, height: number): Placed[] {
-  const cx = width / 2;
-  const cy = height / 2;
-  const flagged = new Set(graph.contradictions.flatMap((c) => c.nodeIds));
-
-  const domains = graph.nodes.filter((n) => n.kind === 'domain');
-  const placed: Placed[] = [];
-  const domainAngle = new Map<string, number>();
-
-  domains.forEach((d, i) => {
-    const angle = (i / Math.max(1, domains.length)) * Math.PI * 2 - Math.PI / 2;
-    domainAngle.set(d.id, angle);
-    placed.push({
-      id: d.id,
-      x: cx + Math.cos(angle) * (Math.min(cx, cy) * 0.42),
-      y: cy + Math.sin(angle) * (Math.min(cx, cy) * 0.42),
-      r: 7 + Math.min(7, d.weight * 0.5),
-      kind: 'domain',
-      label: d.label,
-      detail: d.detail,
-      flagged: false,
-    });
-  });
-
-  const perDomain = new Map<string, number>();
-  for (const node of graph.nodes) {
-    if (node.kind !== 'paper') continue;
-    const domainId = `domain:${node.domain}`;
-    const base = domainAngle.get(domainId) ?? 0;
-    const index = perDomain.get(domainId) ?? 0;
-    perDomain.set(domainId, index + 1);
-    const spread = ((index % 7) - 3) * 0.16;
-    const ring = Math.min(cx, cy) * (0.72 + (Math.floor(index / 7) % 3) * 0.1);
-    const angle = base + spread;
-    placed.push({
-      id: node.id,
-      x: cx + Math.cos(angle) * ring,
-      y: cy + Math.sin(angle) * ring,
-      r: 3.5 + Math.min(4, node.weight * 0.4),
-      kind: 'paper',
-      label: node.label,
-      detail: node.detail,
-      flagged: flagged.has(node.id),
-    });
-  }
-
-  const reports = graph.nodes.filter((n) => n.kind === 'report');
-  reports.forEach((node, i) => {
-    const angle = (i / Math.max(1, reports.length)) * Math.PI * 2 - Math.PI / 2 + 0.08;
-    placed.push({
-      id: node.id,
-      x: cx + Math.cos(angle) * (Math.min(cx, cy) * 0.97),
-      y: cy + Math.sin(angle) * (Math.min(cx, cy) * 0.97),
-      r: 3,
-      kind: 'report',
-      label: node.label,
-      detail: node.detail,
-      flagged: false,
-    });
-  });
-
-  return placed;
-}
 
 export interface KnowledgeMapPanelProps {
   graph: KnowledgeGraph;
@@ -106,134 +28,70 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
   onReverifyStale,
 }) => {
   const [tab, setTab] = useState<MapTab>('map');
-  const [hover, setHover] = useState<Placed | null>(null);
 
-  const W = 760;
-  const H = 320;
-  const placed = useMemo(() => layout(graph, W, H), [graph]);
-  const byId = useMemo(() => new Map(placed.map((p) => [p.id, p])), [placed]);
+  const nodeLabelById = useMemo(
+    () => new Map(graph.nodes.map((n) => [n.id, n.label])),
+    [graph.nodes],
+  );
 
   const issueCount = graph.contradictions.length + graph.gaps.length;
   const needsReverify = staleness.stale.length;
 
   return (
     <Panel>
-      <PanelHeader
-        icon={<Network className="h-4 w-4" />}
-        title="Knowledge map"
-        description="Everything verified so far, how it connects, and where it disagrees with itself or runs thin. Built locally from your own vault."
-        actions={
-          <StatusPill tone={issueCount === 0 ? 'positive' : 'warning'}>
-            {issueCount === 0 ? 'No open issues' : `${issueCount} to look at`}
-          </StatusPill>
-        }
-      />
-
-      <div className="mt-3">
-        <Segmented
-          ariaLabel="Knowledge map view"
-          value={tab}
-          onChange={(v) => setTab(v)}
-          options={[
-            { value: 'map' as MapTab, label: 'Map' },
-            { value: 'conflicts' as MapTab, label: `Conflicts${graph.contradictions.length ? ` · ${graph.contradictions.length}` : ''}` },
-            { value: 'gaps' as MapTab, label: `Gaps${graph.gaps.length ? ` · ${graph.gaps.length}` : ''}` },
-            { value: 'digest' as MapTab, label: 'Digest' },
-          ]}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <PanelHeader
+          icon={<Network className="h-4 w-4" />}
+          title="3D Knowledge Constellation"
+          description={`${graph.nodes.length} nodes · ${graph.edges.length} links — explore verified articles, domain hubs, conflicts, and coverage gaps.`}
         />
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            ariaLabel="Knowledge map view"
+            size="sm"
+            value={tab}
+            onChange={(v) => setTab(v)}
+            options={[
+              { value: 'map' as MapTab, label: '3D Map' },
+              {
+                value: 'conflicts' as MapTab,
+                label: `Conflicts${graph.contradictions.length ? ` · ${graph.contradictions.length}` : ''}`,
+              },
+              {
+                value: 'gaps' as MapTab,
+                label: `Gaps${graph.gaps.length ? ` · ${graph.gaps.length}` : ''}`,
+              },
+              { value: 'digest' as MapTab, label: 'Digest' },
+            ]}
+          />
+          <StatusPill tone={issueCount === 0 ? 'positive' : 'warning'}>
+            {issueCount === 0 ? 'Balanced' : `${issueCount} open`}
+          </StatusPill>
+        </div>
       </div>
 
       {tab === 'map' && (
         <div className="mt-3">
-          {placed.length === 0 ? (
+          {graph.nodes.length === 0 ? (
             <EmptyState
               compact
               title="Nothing on the map yet"
-              body="Verify an article and it will appear here, linked to its domain."
+              body="Verify an article and it will appear in the 3D constellation, linked to its domain hub."
             />
           ) : (
-            <>
-              <svg
-                viewBox={`0 0 ${W} ${H}`}
-                width="100%"
-                height={H}
-                role="img"
-                aria-label={`Knowledge map with ${placed.length} nodes and ${graph.edges.length} links`}
-              >
-                {graph.edges.map((e) => {
-                  const a = byId.get(e.source);
-                  const b = byId.get(e.target);
-                  if (!a || !b) return null;
-                  const conflict = e.relation === 'contradicts';
-                  return (
-                    <line
-                      key={e.id}
-                      x1={a.x}
-                      y1={a.y}
-                      x2={b.x}
-                      y2={b.y}
-                      stroke={conflict ? 'rgba(244,113,113,0.55)' : 'rgba(255,255,255,0.1)'}
-                      strokeWidth={conflict ? 1.4 : 1}
-                      strokeDasharray={e.relation === 'derived_from' ? '3 3' : undefined}
-                    />
-                  );
-                })}
-                {placed
-                  .filter((p) => p.kind === 'domain')
-                  .map((p) => (
-                    <text
-                      key={`t_${p.id}`}
-                      x={p.x}
-                      y={p.y - p.r - 5}
-                      textAnchor="middle"
-                      fontSize="9"
-                      fill="rgba(200,205,216,0.75)"
-                      fontFamily="ui-monospace, monospace"
-                    >
-                      {p.label.length > 22 ? `${p.label.slice(0, 21)}…` : p.label}
-                    </text>
-                  ))}
-                {placed.map((p) => (
-                  <circle
-                    key={p.id}
-                    cx={p.x}
-                    cy={p.y}
-                    r={p.r}
-                    fill={
-                      p.flagged
-                        ? 'rgba(244,113,113,0.85)'
-                        : p.kind === 'domain'
-                        ? 'rgba(168,131,111,0.85)'
-                        : p.kind === 'paper'
-                        ? 'rgba(210,212,218,0.8)'
-                        : 'rgba(140,145,159,0.65)'
-                    }
-                    stroke="rgba(13,15,20,0.9)"
-                    strokeWidth="1"
-                    style={{ cursor: p.kind === 'domain' ? 'default' : 'pointer' }}
-                    onMouseEnter={() => setHover(p)}
-                    onMouseLeave={() => setHover((h) => (h?.id === p.id ? null : h))}
-                    onClick={() => p.kind !== 'domain' && onOpenNode(p.id)}
-                  />
-                ))}
-              </svg>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2">
-                <span className="min-w-0 truncate text-[12px] text-[#C8CDD8]">
-                  {hover ? (
-                    <>
-                      {hover.label} <span className="text-[#7E8494]">· {hover.detail}</span>
-                    </>
-                  ) : (
-                    'Hover a node to identify it; click an article to open it.'
-                  )}
-                </span>
-                <span className="flex shrink-0 items-center gap-3 font-mono text-[10.5px] text-[#7E8494]">
-                  <span>● domain</span>
-                  <span>● article</span>
-                  <span className="text-rose-400">● conflicting</span>
-                </span>
-              </div>
-            </>
+            <MobileVisualizerFrame
+              title="3D Knowledge Constellation"
+              subtitle={`${graph.nodes.length} nodes · ${graph.edges.length} links`}
+              previewHeightClass="h-[240px]"
+            >
+              <KnowledgeMap3D
+                graph={graph}
+                onOpenNode={onOpenNode}
+                onQueueDomain={(domain, label) =>
+                  onQueueMission(`Strengthen verified proof coverage in ${label}`, domain)
+                }
+              />
+            </MobileVisualizerFrame>
           )}
         </div>
       )}
@@ -252,10 +110,15 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium text-[#ECEEF4]">{c.title}</div>
-                    <p className="mt-1 text-[12px] leading-relaxed text-[#9499A8]">{c.detail}</p>
+                    <div className="text-[12.5px] font-medium text-[#ECEEF4]">{c.title}</div>
+                    <p className="mt-0.5 text-[11.5px] leading-snug text-[#9499A8]">{c.detail}</p>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <Button size="sm" icon={<Sparkles className="h-3.5 w-3.5" />} onClick={() => onQueueMission(c.suggestedTopic)}>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        icon={<Sparkles className="h-3.5 w-3.5" />}
+                        onClick={() => onQueueMission(c.suggestedTopic)}
+                      >
                         Send to the army
                       </Button>
                       {c.nodeIds.map((id) => (
@@ -263,9 +126,9 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
                           key={id}
                           type="button"
                           onClick={() => onOpenNode(id)}
-                          className="text-[11.5px] text-emphasis hover:text-white"
+                          className="text-[11.5px] text-[#ff6e30] hover:text-white"
                         >
-                          Open {byId.get(id)?.label.slice(0, 32) ?? 'article'}…
+                          Open {(nodeLabelById.get(id) ?? 'article').slice(0, 32)}…
                         </button>
                       ))}
                     </div>
@@ -278,21 +141,28 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
       )}
 
       {tab === 'gaps' && (
-        <div className="mt-3 space-y-2">
+        <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
           {graph.gaps.length === 0 ? (
-            <EmptyState compact title="Coverage is even" body="No domain is far behind the rest of the library." />
+            <div className="md:col-span-2">
+              <EmptyState compact title="Coverage is even" body="No domain is far behind the rest of the library." />
+            </div>
           ) : (
             graph.gaps.map((g) => (
               <div
                 key={g.domain}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#111319] px-3 py-2.5"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#111319] px-3 py-2"
               >
                 <div className="min-w-0">
                   <div className="text-[12.5px] font-medium text-[#E8E9EF]">{g.label}</div>
-                  <div className="text-[11.5px] text-[#8E94A4]">{g.reason}</div>
+                  <div className="text-[11px] text-[#8E94A4]">{g.reason}</div>
                 </div>
-                <Button size="sm" icon={<Compass className="h-3.5 w-3.5" />} onClick={() => onQueueMission(g.suggestedTopic, g.domain)}>
-                  Queue a campaign
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<Compass className="h-3.5 w-3.5" />}
+                  onClick={() => onQueueMission(g.suggestedTopic, g.domain)}
+                >
+                  Queue campaign
                 </Button>
               </div>
             ))
@@ -303,46 +173,48 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
       {tab === 'digest' && (
         <div className="mt-3 space-y-3">
           <StatRow cols={4}>
-            <Stat label={`New in ${digest.windowDays} days`} value={digest.newPapers.length} hint="verified articles" />
+            <Stat label={`New in ${digest.windowDays}d`} value={digest.newPapers.length} hint="verified articles" />
             <Stat label="New reports" value={digest.newReports.length} hint="research drafts" />
             <Stat
-              label="Needs re-verifying"
+              label="Needs re-verify"
               value={needsReverify}
               hint={`${staleness.fresh} current · ${staleness.unchecked.length} unchecked`}
               tone={needsReverify > 0 ? 'warning' : 'positive'}
             />
-            <Stat label="Queued missions" value={digest.missions.length} hint="all local, 0 tokens" />
+            <Stat label="Digest targets" value={digest.missions.length} hint="all local, 0 tokens" />
           </StatRow>
 
           {needsReverify > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2">
               <div className="min-w-0">
-                <div className="text-[12.5px] font-medium text-[#ECEEF4]">
-                  The workspace envelope changed since {needsReverify} article(s) were certified
+                <div className="text-[12px] font-medium text-[#ECEEF4]">
+                  Workspace envelope changed since {needsReverify} article(s) were certified
                 </div>
-                <div className="text-[11.5px] text-[#9499A8]">
-                  Current fingerprint {staleness.current}. Re-verification recompiles each proof — no tokens.
+                <div className="text-[11px] text-[#9499A8]">
+                  Fingerprint {staleness.current}. Local re-verification uses 0 tokens.
                 </div>
               </div>
               <Button
+                size="sm"
+                variant="primary"
                 icon={<RefreshCw className="h-3.5 w-3.5" />}
                 busy={reverifying}
                 onClick={onReverifyStale}
               >
-                Re-verify them
+                Re-verify all
               </Button>
             </div>
           )}
 
           {digest.byDomain.length > 0 && (
             <div className="rounded-lg border border-white/[0.07] bg-[#111319] p-3">
-              <div className="font-mono text-[10.5px] text-[#7E8494]">Where the week went</div>
+              <div className="font-mono text-[10.5px] text-[#7E8494]">Domain coverage this week</div>
               <div className="mt-2 space-y-1.5">
                 {digest.byDomain.map((d) => (
                   <div key={d.domain} className="flex items-center gap-2">
-                    <span className="w-44 shrink-0 truncate text-[12px] text-[#C8CDD8]">{d.label}</span>
+                    <span className="w-40 shrink-0 truncate text-[11.5px] text-[#C8CDD8]">{d.label}</span>
                     <span
-                      className="h-2 rounded-sm bg-accent-muted/70"
+                      className="h-2 rounded-sm bg-gradient-to-r from-[#ff4d00] to-[#ff8547]"
                       style={{ width: `${Math.min(100, d.count * 18)}%` }}
                     />
                     <span className="font-mono text-[11px] text-[#7E8494] tabular-nums">{d.count}</span>
@@ -353,7 +225,7 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
           )}
 
           <div className="space-y-1.5">
-            <div className="font-mono text-[10.5px] text-[#7E8494]">Missions the digest recommends</div>
+            <div className="font-mono text-[10.5px] text-[#7E8494]">Recommended local missions</div>
             {digest.missions.length === 0 ? (
               <p className="text-[12px] text-[#8E94A4]">Nothing outstanding — the library is consistent and evenly covered.</p>
             ) : (
@@ -363,13 +235,13 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#111319] px-3 py-2"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-[12.5px] text-[#E8E9EF]">{m.topic}</div>
+                    <div className="truncate text-[12px] text-[#E8E9EF]">{m.topic}</div>
                     <div className="truncate text-[11px] text-[#8E94A4]">{m.reason}</div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {m.priority === 'high' && <StatusPill tone="warning">High</StatusPill>}
                     <Button size="sm" onClick={() => onQueueMission(m.topic, m.domain)}>
-                      Run it
+                      Queue
                     </Button>
                   </div>
                 </div>
@@ -377,12 +249,10 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
             )}
           </div>
 
-          <Disclosure title="What a digest is" summary="local, weekly">
-            <p className="text-[12px] leading-relaxed text-[#9499A8]">
-              The digest is derived from your own vault every time you open it — what was added in the last{' '}
-              {digest.windowDays} days, which domains thinned out, what contradicts what, and which proofs
-              predate the current envelope. Nothing is uploaded and no model is called; each line becomes a
-              campaign the local agents can run for free.
+          <Disclosure title="How the local digest works" summary="zero tokens">
+            <p className="text-[11.5px] leading-relaxed text-[#9499A8]">
+              Derived locally from your vault over the last {digest.windowDays} days — tracking new proofs, thin domains,
+              contradictions, and proofs predating the current envelope. Every item can be queued for local Q15 agents at 0 token cost.
             </p>
           </Disclosure>
         </div>

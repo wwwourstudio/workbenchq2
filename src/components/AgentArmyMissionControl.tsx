@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
   Check,
   Compass,
   FlaskConical,
+  ListPlus,
   Loader2,
   Swords,
   Wrench,
@@ -14,39 +15,15 @@ import { Button, Disclosure, EmptyState, Panel, PanelHeader, Segmented, Stat, St
 import type { WikiDomainId, WikiPaperDoc } from '../types/workbench';
 import { WIKI_DOMAIN_META, WIKI_DOMAINS } from '../engine/leanWikiEngine';
 
-export type MissionTargetMode = 'weakest' | 'topic' | 'rna' | 'report';
-
-export type MissionStepId = 'scope' | 'research' | 'formalize' | 'verify' | 'distill' | 'file';
-
-export interface MissionStepState {
-  id: MissionStepId;
-  label: string;
-  detail: string;
-  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
-  result?: string;
-}
-
-export const MISSION_STEPS: Array<{ id: MissionStepId; label: string; detail: string }> = [
-  { id: 'scope', label: 'Pick the target', detail: 'Choose the weakest domain, or take the topic you typed.' },
-  { id: 'research', label: 'Gather evidence', detail: 'Local agents pull related theorems and prior reports.' },
-  { id: 'formalize', label: 'Draft the proof', detail: 'Write a Pure Lean 4 Core theorem with a concrete witness.' },
-  { id: 'verify', label: 'Verify under Tier-1', detail: 'Compile, auto-repair, and reject anything with a sorry.' },
-  { id: 'distill', label: 'Train JEPA', detail: 'Distill the verified proof into local Q15 weights.' },
-  { id: 'file', label: 'File to the Wiki', detail: 'Publish the article and link it into the library.' },
-];
-
-export interface MissionRunRecord {
-  id: string;
-  startedAtMs: number;
-  targetLabel: string;
-  outcome: 'published' | 'quarantined';
-  theoremName?: string;
-  paperId?: string;
-  generation?: number;
-  oodBefore?: number;
-  oodAfter?: number;
-  durationMs: number;
-}
+// One definition of a campaign and its steps, shared with the app-level runner.
+export {
+  MISSION_STEPS,
+  type MissionRunRecord,
+  type MissionStepId,
+  type MissionStepState,
+  type MissionTargetMode,
+} from '../engine/agentArmyRunner.ts';
+import { MISSION_STEPS, type MissionRunRecord, type MissionStepState, type MissionTargetMode } from '../engine/agentArmyRunner.ts';
 
 export interface AgentArmyMissionControlProps {
   running: boolean;
@@ -66,6 +43,7 @@ export interface AgentArmyMissionControlProps {
     domain?: WikiDomainId;
     reportId?: string;
   }) => Promise<unknown>;
+  onQueueMission?: (topic: string, domain?: WikiDomainId) => void;
   /** Saved research reports the army can formalize without any new paid call. */
   reports: Array<{ id: string; title: string; citations: number }>;
   onCancelMission: () => void;
@@ -76,8 +54,8 @@ export interface AgentArmyMissionControlProps {
 }
 
 const STATUS_TONE = {
-  pending: 'text-[#6E7382]',
-  running: 'text-emphasis',
+  pending: 'text-[#767B8A]',
+  running: 'text-[#ff6e30]',
   done: 'text-emerald-400',
   failed: 'text-rose-400',
   skipped: 'text-[#6E7382]',
@@ -96,6 +74,7 @@ export const AgentArmyMissionControl: React.FC<AgentArmyMissionControlProps> = (
   secondsToNextWrite,
   onToggleAutoEvolve,
   onRunMission,
+  onQueueMission,
   onCancelMission,
   onOpenPaper,
   onOpenRnaLab,
@@ -105,13 +84,22 @@ export const AgentArmyMissionControl: React.FC<AgentArmyMissionControlProps> = (
 }) => {
   const [mode, setMode] = useState<MissionTargetMode>('weakest');
   const [topic, setTopic] = useState('');
-  const [domain, setDomain] = useState<WikiDomainId>(weakestDomain);
+  const [selectedDomain, setSelectedDomain] = useState<WikiDomainId | 'auto'>('auto');
   const [reportId, setReportId] = useState<string>('');
+
+  const resolvedDomain: WikiDomainId = selectedDomain === 'auto' ? weakestDomain : selectedDomain;
+
+  useEffect(() => {
+    if (reportId && !reports.some((r) => r.id === reportId)) {
+      setReportId('');
+    }
+  }, [reports, reportId]);
 
   const lastRun = history[0] ?? null;
   const publishedCount = history.filter((h) => h.outcome === 'published').length;
   const successRate = history.length > 0 ? Math.round((publishedCount / history.length) * 100) : null;
 
+  // Fixed: accurately reflects user-selected domain instead of always displaying weakestDomain
   const targetLabel = useMemo(() => {
     if (mode === 'topic') return topic.trim() || 'your topic';
     if (mode === 'rna') return rnaHandoffLabel ?? 'the current RNA construct';
@@ -119,8 +107,10 @@ export const AgentArmyMissionControl: React.FC<AgentArmyMissionControlProps> = (
       const r = reports.find((x) => x.id === reportId) ?? reports[0];
       return r ? r.title : 'a saved research report';
     }
-    return `${WIKI_DOMAIN_META[weakestDomain].label} (weakest coverage)`;
-  }, [mode, topic, rnaHandoffLabel, weakestDomain, reports, reportId]);
+    return selectedDomain === 'auto'
+      ? `${WIKI_DOMAIN_META[weakestDomain].label} (weakest coverage)`
+      : WIKI_DOMAIN_META[resolvedDomain].label;
+  }, [mode, topic, rnaHandoffLabel, selectedDomain, weakestDomain, resolvedDomain, reports, reportId]);
 
   const canRun =
     !running &&
@@ -128,283 +118,311 @@ export const AgentArmyMissionControl: React.FC<AgentArmyMissionControlProps> = (
     (mode !== 'rna' || Boolean(rnaHandoffLabel)) &&
     (mode !== 'report' || reports.length > 0);
 
-  return (
-    <div className="space-y-4">
-      <Panel>
-        <PanelHeader
-          icon={<Swords className="h-4 w-4" />}
-          title="Mission control"
-          description="One run takes a target all the way from evidence to a verified, published article — and trains JEPA on the way. Local agents only, 0 tokens."
-          actions={
-            <StatusPill tone={running ? 'warning' : verifiedStreak > 0 ? 'positive' : 'neutral'}>
-              {running ? 'Campaign running' : `${activeUnits} units ready`}
-            </StatusPill>
-          }
-        />
+  const canQueue =
+    Boolean(onQueueMission) &&
+    (mode !== 'topic' || topic.trim().length >= 4) &&
+    (mode !== 'rna' || Boolean(rnaHandoffLabel)) &&
+    (mode !== 'report' || reports.length > 0);
 
-        <div className="mt-4 space-y-4">
-          <section>
-            <div className="text-[12.5px] font-medium text-[#D6DAE4]">1 · What should the army work on?</div>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Segmented
-                ariaLabel="Mission target"
-                value={mode}
-                onChange={(v) => setMode(v)}
-                options={[
-                  { value: 'weakest' as MissionTargetMode, label: 'Weakest domain' },
-                  { value: 'topic' as MissionTargetMode, label: 'My topic' },
-                  { value: 'rna' as MissionTargetMode, label: 'RNA construct' },
-                  { value: 'report' as MissionTargetMode, label: 'A saved report' },
-                ]}
-              />
-              {mode === 'weakest' && (
+  const handleQueueCurrent = () => {
+    if (!onQueueMission) return;
+    if (mode === 'topic') {
+      onQueueMission(topic.trim(), undefined);
+    } else if (mode === 'rna' && rnaHandoffLabel) {
+      onQueueMission(`Formalize Q15 RNA bounds for ${rnaHandoffLabel}`, 'materials_lattice');
+    } else if (mode === 'report') {
+      const r = reports.find((x) => x.id === reportId) ?? reports[0];
+      if (r) onQueueMission(`Formalize report: ${r.title}`, undefined);
+    } else {
+      onQueueMission(`Strengthen verified proof coverage in ${WIKI_DOMAIN_META[resolvedDomain].label}`, resolvedDomain);
+    }
+  };
+
+  return (
+    <Panel className="flex h-full flex-col">
+      <PanelHeader
+        icon={<Swords className="h-4 w-4" />}
+        title="Mission control"
+        description="Draft, Lean-verify, distill into JEPA, and file to the Wiki locally (0 tokens)."
+        actions={
+          <StatusPill tone={running ? 'warning' : verifiedStreak > 0 ? 'positive' : 'neutral'}>
+            {running ? 'Running' : `${activeUnits} units`}
+          </StatusPill>
+        }
+      />
+
+      <div className="mt-3.5 space-y-3.5">
+        {/* Step 1: Target Picker */}
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Segmented
+              ariaLabel="Mission target"
+              size="sm"
+              value={mode}
+              onChange={(v) => setMode(v)}
+              options={[
+                { value: 'weakest' as MissionTargetMode, label: 'Domain' },
+                { value: 'topic' as MissionTargetMode, label: 'Topic' },
+                { value: 'rna' as MissionTargetMode, label: 'RNA' },
+                { value: 'report' as MissionTargetMode, label: 'Report' },
+              ]}
+            />
+            {mode === 'weakest' && (
+              <select
+                value={selectedDomain}
+                onChange={(e) => setSelectedDomain(e.target.value as WikiDomainId | 'auto')}
+                aria-label="Domain to strengthen"
+                className="h-[28px] max-w-[230px] rounded-lg border border-white/[0.1] bg-[#111319] px-2 text-[11.5px] text-[#D6DAE6] focus:border-[#ff4d00]/60 focus:outline-none"
+              >
+                <option value="auto">Auto · {WIKI_DOMAIN_META[weakestDomain].shortLabel} (weakest)</option>
+                {WIKI_DOMAINS.map((d) => (
+                  <option key={d} value={d}>
+                    {WIKI_DOMAIN_META[d].label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {mode === 'topic' && (
+            <input
+              type="text"
+              value={topic}
+              onChange={(e) => setTopic(e.target.value.slice(0, 180))}
+              placeholder="e.g. qLDPC decoder latency bounds under shot-budget drift"
+              className="h-8 w-full rounded-lg border border-white/[0.1] bg-[#111319] px-3 text-xs text-white placeholder-[#767B8A] focus:border-[#ff4d00]/60 focus:outline-none"
+            />
+          )}
+
+          {mode === 'report' && (
+            <div>
+              {reports.length === 0 ? (
+                <p className="text-[11.5px] text-[#9499A8]">
+                  No saved reports yet. Run Deep Research once and the army can formalize it locally for free.
+                </p>
+              ) : (
                 <select
-                  value={domain}
-                  onChange={(e) => setDomain(e.target.value as WikiDomainId)}
-                  aria-label="Domain to strengthen"
-                  className="h-[30px] rounded-lg border border-white/[0.1] bg-[#111319] px-2 text-[11.5px] text-[#D6DAE6] focus:border-accent/60 focus:outline-none"
+                  value={reportId || reports[0].id}
+                  onChange={(e) => setReportId(e.target.value)}
+                  aria-label="Research report to formalize"
+                  className="h-8 w-full rounded-lg border border-white/[0.1] bg-[#111319] px-2.5 text-xs text-white focus:border-[#ff4d00]/60 focus:outline-none"
                 >
-                  <option value={weakestDomain}>Auto · {WIKI_DOMAIN_META[weakestDomain].shortLabel}</option>
-                  {WIKI_DOMAINS.filter((d) => d !== weakestDomain).map((d) => (
-                    <option key={d} value={d}>
-                      {WIKI_DOMAIN_META[d].label}
+                  {reports.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.title.slice(0, 84)} · {r.citations} source(s)
                     </option>
                   ))}
                 </select>
               )}
             </div>
+          )}
 
-            {mode === 'topic' && (
-              <input
-                type="text"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value.slice(0, 180))}
-                placeholder="e.g. qLDPC decoder latency bounds under shot-budget drift"
-                className="mt-2 h-9 w-full rounded-lg border border-white/[0.1] bg-[#111319] px-3 text-xs text-white placeholder-[#767B8A] focus:border-accent/60 focus:outline-none"
-              />
-            )}
-
-            {mode === 'report' && (
-              <div className="mt-2">
-                {reports.length === 0 ? (
-                  <p className="text-[12px] text-[#9499A8]">
-                    No saved reports yet. Run Deep Research once and the army can formalize it from then on —
-                    no further paid calls.
-                  </p>
-                ) : (
-                  <>
-                    <select
-                      value={reportId || reports[0].id}
-                      onChange={(e) => setReportId(e.target.value)}
-                      aria-label="Research report to formalize"
-                      className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#111319] px-2.5 text-xs text-white focus:border-accent/60 focus:outline-none"
-                    >
-                      {reports.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.title.slice(0, 90)} · {r.citations} source(s)
-                        </option>
-                      ))}
-                    </select>
-                    <p className="mt-1.5 text-[11.5px] text-[#8E94A4]">
-                      Turns research you already paid for into a Lean proof, verifies it and files it — the
-                      rest of the chain is free and runs locally.
-                    </p>
-                  </>
-                )}
-              </div>
-            )}
-
-            {mode === 'rna' && (
-              <p className="mt-2 text-[12px] text-[#9499A8]">
-                {rnaHandoffLabel ? (
-                  <>
-                    The army will formalize bounds for <span className="text-[#D6DAE4]">{rnaHandoffLabel}</span>{' '}
-                    and file the result beside the design.
-                  </>
-                ) : (
-                  <>
-                    No construct in the RNA Lab yet.{' '}
-                    <button type="button" onClick={onOpenRnaLab} className="text-emphasis hover:text-white">
-                      Design one first →
-                    </button>
-                  </>
-                )}
-              </p>
-            )}
-          </section>
-
-          <section className="border-t border-white/[0.07] pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[12.5px] font-medium text-[#D6DAE4]">2 · Run the campaign</div>
-              <div className="flex flex-wrap items-center gap-2">
-                {running ? (
-                  <Button icon={<X className="h-3.5 w-3.5" />} onClick={onCancelMission}>
-                    Stop after this step
-                  </Button>
-                ) : (
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    icon={<Swords className="h-4 w-4" />}
-                    disabled={!canRun}
-                    onClick={() =>
-                      void onRunMission({
-                        mode,
-                        topic: mode === 'topic' ? topic.trim() : undefined,
-                        domain: mode === 'weakest' ? domain : undefined,
-                        reportId:
-                          mode === 'report' ? reportId || reports[0]?.id : undefined,
-                      })
-                    }
-                  >
-                    Deploy campaign
-                  </Button>
-                )}
-                <Button onClick={onToggleAutoEvolve}>
-                  {autoEvolve ? `Auto-run on · next in ${secondsToNextWrite}s` : 'Auto-run off'}
-                </Button>
-              </div>
-            </div>
-            <p className="mt-1.5 text-[12px] text-[#8E94A4]">
-              Target: <span className="text-[#C8CDD8]">{targetLabel}</span>
+          {mode === 'rna' && (
+            <p className="text-[11.5px] text-[#9499A8]">
+              {rnaHandoffLabel ? (
+                <>
+                  Formalize bounds for <span className="text-[#D6DAE4]">{rnaHandoffLabel}</span> and file beside the design.
+                </>
+              ) : (
+                <>
+                  No construct in RNA Lab yet.{' '}
+                  <button type="button" onClick={onOpenRnaLab} className="text-[#ff6e30] hover:text-white">
+                    Design one first →
+                  </button>
+                </>
+              )}
             </p>
+          )}
+        </section>
 
-            <ol className="mt-3 space-y-0.5">
-              {steps.map((step, idx) => (
-                <li
-                  key={step.id}
-                  className={`flex items-start gap-3 rounded-lg px-2.5 py-2 ${
-                    step.status === 'running' ? 'bg-tint/70' : ''
-                  }`}
+        {/* Step 2: Action Controls + Compact 2x3 Pipeline */}
+        <section className="border-t border-white/[0.07] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 text-[11.5px] text-[#8E94A4]">
+              Target: <span className="font-medium text-[#E2E5EE]">{targetLabel}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {running ? (
+                <Button size="sm" icon={<X className="h-3.5 w-3.5" />} onClick={onCancelMission}>
+                  Stop after step
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={<Swords className="h-3.5 w-3.5" />}
+                  disabled={!canRun}
+                  onClick={() =>
+                    void onRunMission({
+                      mode,
+                      topic: mode === 'topic' ? topic.trim() : undefined,
+                      domain: mode === 'weakest' ? resolvedDomain : undefined,
+                      reportId: mode === 'report' ? reportId || reports[0]?.id : undefined,
+                    })
+                  }
                 >
-                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
+                  Deploy now
+                </Button>
+              )}
+              {onQueueMission && (
+                <Button
+                  size="sm"
+                  icon={<ListPlus className="h-3.5 w-3.5" />}
+                  disabled={!canQueue}
+                  onClick={handleQueueCurrent}
+                  title="Add this target to the standing work list"
+                >
+                  Queue
+                </Button>
+              )}
+              <Button size="sm" onClick={onToggleAutoEvolve}>
+                {autoEvolve ? `Auto · ${secondsToNextWrite}s` : 'Auto off'}
+              </Button>
+            </div>
+          </div>
+
+          <ol className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {steps.map((step, idx) => (
+              <li
+                key={step.id}
+                className={`rounded-lg border px-2.5 py-2 transition-colors ${
+                  step.status === 'running'
+                    ? 'border-[#ff4d00]/55 bg-[#ff4d00]/[0.09]'
+                    : step.status === 'done'
+                    ? 'border-emerald-500/20 bg-emerald-500/[0.04]'
+                    : 'border-white/[0.06] bg-[#111319]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                     {step.status === 'running' ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-emphasis" />
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#ff4d00]" />
                     ) : step.status === 'done' ? (
-                      <Check className="h-4 w-4 text-emerald-400" />
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
                     ) : step.status === 'failed' ? (
-                      <X className="h-4 w-4 text-rose-400" />
+                      <X className="h-3.5 w-3.5 text-rose-400" />
                     ) : (
-                      <span className="font-mono text-[11px] text-[#6E7382]">{idx + 1}</span>
+                      <span className="font-mono text-[10px] text-[#6E7382]">{idx + 1}</span>
                     )}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className={`text-[12.5px] font-medium ${STATUS_TONE[step.status]}`}>{step.label}</span>
-                    <span className="block text-[11.5px] leading-relaxed text-[#8E94A4]">
-                      {step.result || step.detail}
-                    </span>
+                  <span className={`truncate text-[11.5px] font-medium ${STATUS_TONE[step.status]}`}>
+                    {step.label}
                   </span>
-                </li>
-              ))}
-            </ol>
-          </section>
+                </div>
+                <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[#8E94A4]">
+                  {step.result || step.detail}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </section>
 
-          <section className="border-t border-white/[0.07] pt-4">
-            <div className="text-[12.5px] font-medium text-[#D6DAE4]">3 · What came out</div>
-            {lastRun ? (
-              <div className="mt-3 space-y-3">
-                <StatRow cols={4}>
-                  <Stat
-                    label="Last run"
-                    value={lastRun.outcome === 'published' ? 'Published' : 'Quarantined'}
-                    hint={`${(lastRun.durationMs / 1000).toFixed(1)}s · ${lastRun.targetLabel}`}
-                    tone={lastRun.outcome === 'published' ? 'positive' : 'warning'}
-                  />
-                  <Stat label="JEPA generation" value={`#${lastRun.generation ?? generation}`} hint="after distillation" />
-                  <Stat
-                    label="OOD error"
-                    value={
-                      lastRun.oodBefore !== undefined && lastRun.oodAfter !== undefined
-                        ? `${lastRun.oodBefore} → ${lastRun.oodAfter}`
-                        : '—'
-                    }
-                    hint="Q15, lower is better"
-                    tone={
-                      lastRun.oodAfter !== undefined &&
-                      lastRun.oodBefore !== undefined &&
-                      lastRun.oodAfter < lastRun.oodBefore
-                        ? 'positive'
-                        : 'neutral'
-                    }
-                  />
-                  <Stat
-                    label="Campaigns verified"
-                    value={successRate !== null ? `${successRate}%` : '—'}
-                    hint={`${publishedCount} of ${history.length} published`}
-                  />
-                </StatRow>
+        {/* Step 3: Latest Result */}
+        <section className="border-t border-white/[0.07] pt-3">
+          {lastRun ? (
+            <div className="space-y-2.5">
+              <StatRow cols={4}>
+                <Stat
+                  label="Last run"
+                  value={lastRun.outcome === 'published' ? 'Published' : 'Quarantined'}
+                  hint={`${(lastRun.durationMs / 1000).toFixed(1)}s`}
+                  tone={lastRun.outcome === 'published' ? 'positive' : 'warning'}
+                />
+                <Stat label="JEPA gen" value={`#${lastRun.generation ?? generation}`} hint="distilled" />
+                <Stat
+                  label="OOD error"
+                  value={
+                    lastRun.oodBefore !== undefined && lastRun.oodAfter !== undefined
+                      ? `${lastRun.oodBefore}→${lastRun.oodAfter}`
+                      : '—'
+                  }
+                  hint="Q15"
+                  tone={
+                    lastRun.oodAfter !== undefined &&
+                    lastRun.oodBefore !== undefined &&
+                    lastRun.oodAfter < lastRun.oodBefore
+                      ? 'positive'
+                      : 'neutral'
+                  }
+                />
+                <Stat
+                  label="Pass rate"
+                  value={successRate !== null ? `${successRate}%` : '—'}
+                  hint={`${publishedCount}/${history.length} filed`}
+                />
+              </StatRow>
 
-                {lastRun.outcome === 'published' && lastRun.paperId && (
-                  <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-3">
-                    <Button
-                      variant="primary"
-                      icon={<BookOpen className="h-3.5 w-3.5" />}
-                      onClick={() => onOpenPaper(lastRun.paperId!)}
-                    >
-                      Open the article
-                    </Button>
-                    <Button
-                      icon={<Compass className="h-3.5 w-3.5" />}
-                      onClick={() => onResearchTopic(`Extend and stress-test ${lastRun.theoremName ?? lastRun.targetLabel}`)}
-                    >
-                      Deep Research it
-                    </Button>
-                    <Button icon={<FlaskConical className="h-3.5 w-3.5" />} onClick={onOpenRnaLab}>
-                      Take it to the RNA Lab
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <EmptyState
-                compact
-                icon={<Wrench className="h-5 w-5" />}
-                title="No campaign run yet"
-                body="Deploy a campaign and the army will draft, verify, distill and file an article without spending any tokens."
-              />
-            )}
-          </section>
-        </div>
-
-        <Disclosure className="mt-4" title="Campaign history" summary={`${history.length} run(s) saved on this device`}>
-          {history.length === 0 ? (
-            <p className="text-[12px] text-[#8E94A4]">Nothing yet.</p>
-          ) : (
-            <div className="space-y-1.5">
-              {history.map((run) => (
-                <button
-                  key={run.id}
-                  type="button"
-                  disabled={!run.paperId}
-                  onClick={() => run.paperId && onOpenPaper(run.paperId)}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#111319] px-3 py-2 text-left transition-colors enabled:hover:border-accent/50 disabled:opacity-70"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-[12.5px] text-[#E8E9EF]">
-                      {run.theoremName ?? run.targetLabel}
-                    </span>
-                    <span className="block font-mono text-[10.5px] text-[#7E8494] tabular-nums">
-                      {new Date(run.startedAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ·{' '}
-                      {(run.durationMs / 1000).toFixed(1)}s · Gen #{run.generation ?? '—'}
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <StatusPill tone={run.outcome === 'published' ? 'positive' : 'warning'}>
-                      {run.outcome === 'published' ? 'Published' : 'Quarantined'}
-                    </StatusPill>
-                    {run.paperId && <ArrowRight className="h-3.5 w-3.5 text-[#7E8494]" />}
-                  </span>
-                </button>
-              ))}
+              {lastRun.outcome === 'published' && lastRun.paperId && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={<BookOpen className="h-3.5 w-3.5" />}
+                    onClick={() => onOpenPaper(lastRun.paperId!)}
+                  >
+                    Open article
+                  </Button>
+                  <Button
+                    size="sm"
+                    icon={<Compass className="h-3.5 w-3.5" />}
+                    onClick={() => onResearchTopic(`Extend and stress-test ${lastRun.theoremName ?? lastRun.targetLabel}`)}
+                  >
+                    Deep Research
+                  </Button>
+                  <Button size="sm" icon={<FlaskConical className="h-3.5 w-3.5" />} onClick={onOpenRnaLab}>
+                    RNA Lab
+                  </Button>
+                </div>
+              )}
             </div>
+          ) : (
+            <EmptyState
+              compact
+              icon={<Wrench className="h-4 w-4" />}
+              title="Ready to deploy"
+              body="Deploy a campaign to draft, verify, distill, and publish locally at 0 token cost."
+            />
           )}
-        </Disclosure>
+        </section>
+      </div>
 
-        <p className="mt-3 border-t border-white/[0.07] pt-3 text-[11.5px] leading-relaxed text-[#8E94A4]">
-          Every step above runs on local deterministic Q15 agents, so a campaign costs 0 tokens. The library now
-          holds {papers.length} verified article{papers.length === 1 ? '' : 's'} at JEPA generation #{generation}.
-        </p>
-      </Panel>
-    </div>
+      <Disclosure className="mt-3" title="Campaign history" summary={`${history.length} run(s)`}>
+        {history.length === 0 ? (
+          <p className="text-[11.5px] text-[#8E94A4]">Nothing yet.</p>
+        ) : (
+          <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+            {history.map((run) => (
+              <button
+                key={run.id}
+                type="button"
+                disabled={!run.paperId}
+                onClick={() => run.paperId && onOpenPaper(run.paperId)}
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#111319] px-2.5 py-1.5 text-left transition-colors enabled:hover:border-[#ff4d00]/50 disabled:opacity-70"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-[12px] text-[#E8E9EF]">
+                    {run.theoremName ?? run.targetLabel}
+                  </span>
+                  <span className="block font-mono text-[10px] text-[#7E8494] tabular-nums">
+                    {new Date(run.startedAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ·{' '}
+                    {(run.durationMs / 1000).toFixed(1)}s · Gen #{run.generation ?? '—'}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <StatusPill tone={run.outcome === 'published' ? 'positive' : 'warning'}>
+                    {run.outcome === 'published' ? 'Published' : 'Quarantined'}
+                  </StatusPill>
+                  {run.paperId && <ArrowRight className="h-3 w-3 text-[#7E8494]" />}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </Disclosure>
+
+      <p className="mt-auto border-t border-white/[0.07] pt-2.5 text-[11px] text-[#7E8494]">
+        {papers.length} verified article{papers.length === 1 ? '' : 's'} · JEPA gen #{generation} · local Q15 deterministic agents
+      </p>
+    </Panel>
   );
 };

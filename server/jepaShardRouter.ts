@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import { getFirebaseUser, requireFirebaseUser } from './firebaseAuth.ts';
 import { applyScopedCors } from './security.ts';
 import { jepaBatchClosedLoopCpu } from '../src/engine/q15.ts';
 
@@ -46,7 +47,9 @@ export function createJepaShardRouter(
     });
   });
 
-  router.get('/api/manifest-lock', (req, res) => {
+  const verifiedAuth = requireFirebaseUser({ requireVerifiedEmail: true });
+
+  router.get('/api/manifest-lock', verifiedAuth, (req, res) => {
     applyScopedCors(req, res);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -59,8 +62,9 @@ export function createJepaShardRouter(
     });
   });
 
-  router.post('/api/jepa-shard', jepaShardRateLimiter, (req, res) => {
+  router.post('/api/jepa-shard', jepaShardRateLimiter, verifiedAuth, (req, res) => {
     applyScopedCors(req, res);
+    const uid = getFirebaseUser(res)!.uid;
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Request body must be a JSON object.' });
@@ -140,7 +144,8 @@ export function createJepaShardRouter(
       return;
     }
 
-    const existing = shardDomainLru.get(domainHash);
+    const domainKey = `${uid}:${domainHash}`;
+    const existing = shardDomainLru.get(domainKey);
     if (existing && windowNonce <= existing.lastNonce) {
       res.status(409).json({
         error: 'Stale or replayed window_nonce for domain_hash.',
@@ -239,13 +244,13 @@ export function createJepaShardRouter(
     ].join('|');
     const sealedWindowHash = crypto.createHash('sha256').update(sealInput, 'utf8').digest('hex');
 
-    if (shardDomainLru.has(domainHash)) {
-      shardDomainLru.delete(domainHash);
+    if (shardDomainLru.has(domainKey)) {
+      shardDomainLru.delete(domainKey);
     } else if (shardDomainLru.size >= SHARD_MAX_DOMAINS) {
       const oldestKey = shardDomainLru.keys().next().value;
       if (oldestKey !== undefined) shardDomainLru.delete(oldestKey);
     }
-    shardDomainLru.set(domainHash, {
+    shardDomainLru.set(domainKey, {
       lastNonce: windowNonce,
       lastWindowHash: sealedWindowHash,
       subEpsAccum: subEpsOut,

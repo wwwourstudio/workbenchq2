@@ -18,6 +18,8 @@ interface SurpriseSpacetimePanelProps {
   estimatedCycleNs: number;
   surpriseFrames: FreeWillFrame[];
   surpriseHistory: number[];
+  dynamicsPredictor?: { enabled: boolean; samples: number; periodTicks: number | null };
+  onToggleDynamics?: (enabled: boolean) => void;
   overlayOn: boolean;
   onToggleOverlay: () => void;
   onSelectTile: (tileId: number) => void;
@@ -53,6 +55,8 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
   estimatedCycleNs,
   surpriseFrames,
   surpriseHistory,
+  dynamicsPredictor,
+  onToggleDynamics,
   overlayOn,
   onToggleOverlay,
   onSelectTile,
@@ -142,6 +146,39 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
         </div>
         <Sparkline values={surpriseHistory} />
       </div>
+
+      {dynamicsPredictor && onToggleDynamics && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#0F1117] px-3 py-2.5">
+          <div className="min-w-0">
+            <div className="text-[12px] font-medium text-white">Rhythm predictor</div>
+            <div className="truncate font-mono text-[10.5px] text-[#7E8494]">
+              {!dynamicsPredictor.enabled
+                ? 'Off: the model only carries the last value forward'
+                : dynamicsPredictor.samples < 3
+                  ? 'Learning this universe…'
+                  : dynamicsPredictor.periodTicks
+                    ? `Learned a rhythm of ${dynamicsPredictor.periodTicks} ticks`
+                    : 'Learned the drift; no clear rhythm'}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={dynamicsPredictor.enabled}
+            aria-label="Rhythm predictor"
+            onClick={() => onToggleDynamics(!dynamicsPredictor.enabled)}
+            className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent hover:border-accent ${
+              dynamicsPredictor.enabled ? 'border-line-strong bg-control' : 'border-white/[0.12] bg-[#0B0D12]'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all ${
+                dynamicsPredictor.enabled ? 'left-[18px] bg-white' : 'left-0.5 bg-[#5E6372]'
+              }`}
+            />
+          </button>
+        </div>
+      )}
 
       <div className="rounded-lg border border-white/[0.07] bg-[#0F1117] px-3 py-2.5">
         <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">

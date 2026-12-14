@@ -605,8 +605,8 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
           >
             <defs>
               <linearGradient id="jepaPowerGradSimple" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#B68D76" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#B68D76" stopOpacity="0.01" />
+                <stop offset="0%" stopColor="#ff4d00" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#ff4d00" stopOpacity="0.01" />
               </linearGradient>
             </defs>
 
@@ -666,7 +666,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
             <path
               d={chartData.powerPath}
               fill="none"
-              stroke="#B68D76"
+              stroke="#ff4d00"
               strokeWidth="2"
               strokeLinejoin="round"
             />
@@ -711,7 +711,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                     cx={pt.x}
                     cy={pt.yPower}
                     r={isSelected ? 4.5 : 2.5}
-                    fill="#B68D76"
+                    fill="#ff4d00"
                     stroke={isSelected ? '#14161D' : 'none'}
                     strokeWidth={isSelected ? 1.5 : 0}
                   />

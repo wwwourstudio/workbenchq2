@@ -27,6 +27,16 @@ import {
   type QpuMarketState,
 } from '../engine/qpuMarket';
 import type { QpuCatalogSystem } from '../types/workbench';
+import { auth } from '../lib/firebase';
+import {
+  cancelResaleListing,
+  consumeHeldShots,
+  getHoldings,
+  getMyResaleListings,
+  getPaymentsConfig,
+  listShotsForResale,
+  type PaidReceipt,
+} from '../services/paymentsService';
 
 /**
  * Browser-side owner of the QPU market ledger. Holdings, wallet credit and
@@ -40,6 +50,11 @@ export interface QpuMarketSnapshot {
   market: QpuMarketState;
   books: Record<string, OrderBook>;
   lastSyncMs: number | null;
+  /**
+   * Card payments are on (PayPal): holdings and listings are owned on the server ledger and this
+   * device mirrors them; buys go through card checkout, not the simulated wallet.
+   */
+  paid: boolean;
 }
 
 function load(): QpuMarketState {
@@ -79,7 +94,73 @@ class QpuMarketStore {
       market: typeof window === 'undefined' ? emptyMarketState() : load(),
       books: {},
       lastSyncMs: null,
+      paid: false,
     };
+    // Another tab changed the ledger: adopt it, so two tabs can't spend the same shots twice.
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (e) => {
+        if (e.key !== STORAGE_SLOT || e.newValue == null) return;
+        try {
+          this.snap = { ...this.snap, market: sanitizeMarketState(JSON.parse(e.newValue)) };
+          this.listeners.forEach((fn) => fn());
+        } catch {
+          // ignore malformed writes
+        }
+      });
+    }
+    if (typeof window !== 'undefined') {
+      void getPaymentsConfig().then((cfg) => {
+        if (!cfg.enabled) return;
+        this.set({ paid: true });
+        auth.onAuthStateChanged(() => void this.syncServerHoldings());
+      });
+    }
+  }
+
+  /** Paid mode: mirror the server-owned lots and listings onto this device. */
+  async syncServerHoldings(): Promise<void> {
+    if (!this.snap.paid || !auth.currentUser) return;
+    try {
+      const [lots, listings] = await Promise.all([getHoldings(), getMyResaleListings()]);
+      this.commit({
+        ...this.snap.market,
+        lots: lots.map((l) => ({
+          id: l.id,
+          systemId: l.systemId,
+          shots: l.shots,
+          listedShots: l.listedShots,
+          escrowedShots: 0,
+          costPer1kCents: l.costPer1kCents,
+          source: l.source === 'bounty_award' ? 'bounty_award' : l.source,
+          acquiredAtMs: l.acquiredAtMs,
+        })),
+        listings: listings.map((l) => ({ ...l })),
+      });
+    } catch {
+      // offline or signed out: keep the last mirror
+    }
+  }
+
+  /** Paid mode: a card checkout for shots finished. Record the fill and refresh the mirror. */
+  async recordPaidBuy(sys: QpuCatalogSystem, shots: number, venue: 'spot' | 'resale', receipt: PaidReceipt, counterparty: string): Promise<MarketFill> {
+    const fill: MarketFill = {
+      id: receipt.orderId,
+      side: 'buy',
+      venue,
+      systemId: sys.id,
+      shots,
+      per1kCents: Math.round((receipt.amountCents * 1000) / Math.max(1, shots)),
+      grossCents: receipt.amountCents,
+      feeCents: venue === 'spot' ? receipt.feeCents : 0,
+      netCents: receipt.amountCents - (venue === 'spot' ? receipt.feeCents : 0),
+      counterparty,
+      atMs: receipt.atMs,
+      note: receipt.card?.last4 ? `Paid by ${receipt.card.brand ?? 'card'} •••• ${receipt.card.last4} via PayPal` : 'Paid by card via PayPal',
+    };
+    this.commit({ ...this.snap.market, fills: [fill, ...this.snap.market.fills].slice(0, 60) });
+    await this.syncServerHoldings();
+    void this.refreshBook(sys.id);
+    return fill;
   }
 
   getSnapshot = (): QpuMarketSnapshot => this.snap;
@@ -147,6 +228,7 @@ class QpuMarketStore {
         const data = await postJson<{ listing: MarketListing; shots: number }>('/api/qpu/market/fill', {
           listingId: listing.id,
           shots,
+          maxPer1kCents: listing.askPer1kCents,
         });
         const res = buyListing(this.snap.market, data.listing, data.shots);
         const paid = payFillWithCredit(res.state, res.fill);
@@ -195,6 +277,19 @@ class QpuMarketStore {
   }
 
   async list(sys: QpuCatalogSystem, shots: number, askPer1kCents: number): Promise<MarketListing> {
+    if (this.snap.paid) {
+      const lot = this.snap.market.lots
+        .filter((l) => l.systemId === sys.id)
+        .sort((a, b) => b.shots - b.listedShots - (a.shots - a.listedShots))[0];
+      const free = lot ? lot.shots - lot.listedShots : 0;
+      if (!lot || free < shots) {
+        throw new MarketError(free > 0 ? `List up to ${free.toLocaleString('en-US')} shots from one purchase at a time.` : 'You have no unlisted shots on this QPU.');
+      }
+      const r = await listShotsForResale(lot.id, shots, askPer1kCents);
+      await this.syncServerHoldings();
+      void this.refreshBook(sys.id);
+      return this.snap.market.listings.find((l) => l.id === r.listing.id) ?? ({ id: r.listing.id, systemId: sys.id, seller: 'you', sellerTag: 'You', shots, askPer1kCents, createdAtMs: Date.now() } as MarketListing);
+    }
     const res = listForResale(this.snap.market, sys.id, shots, askPer1kCents, 'You');
     try {
       await postJson('/api/qpu/market/listings', {
@@ -213,6 +308,12 @@ class QpuMarketStore {
 
   async cancel(listingId: string): Promise<void> {
     const listing = this.snap.market.listings.find((l) => l.id === listingId);
+    if (this.snap.paid) {
+      await cancelResaleListing(listingId);
+      await this.syncServerHoldings();
+      if (listing) void this.refreshBook(listing.systemId);
+      return;
+    }
     await this.syncMine();
     try {
       await postJson(`/api/qpu/market/listings/${encodeURIComponent(listingId)}`, null, 'DELETE');
@@ -225,6 +326,11 @@ class QpuMarketStore {
 
   /** Collect sales of your listings made while you were away. */
   async syncMine(): Promise<MarketFill[]> {
+    if (this.snap.paid) {
+      // Sales settle on the server (seller's balance); just refresh the mirror.
+      await this.syncServerHoldings();
+      return [];
+    }
     try {
       const data = await postJson<{
         listings: MarketListing[];
@@ -260,6 +366,10 @@ class QpuMarketStore {
   fundDispatch(demands: DispatchDemand[]): DispatchFunding[] {
     const res = consumeForDispatch(this.snap.market, demands);
     this.commit(res.state);
+    if (this.snap.paid) {
+      // The server ledger owns paid shots: spend them there too (FIFO, same as here).
+      for (const f of res.funding) if (f.fundedShots > 0) void consumeHeldShots(f.systemId, f.fundedShots).catch(() => undefined);
+    }
     return res.funding;
   }
 

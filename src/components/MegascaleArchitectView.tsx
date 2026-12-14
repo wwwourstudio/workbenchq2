@@ -84,7 +84,7 @@ type ArchitectStageTab = 'blueprint' | 'scaling' | 'proof';
 
 const ARCH_COLORS: Record<MegascaleArchId, string> = {
   planar_baseline: '#CF928F',
-  qldpc_erasure_sc: '#B68D76',
+  qldpc_erasure_sc: '#ff4d00',
   neutral_atom_tweezer: '#B8BDC5',
   photonic_fbqc: '#9DA1A9',
   bosonic_cat_hybrid: '#9ABFAA',
@@ -1205,7 +1205,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       strokeDasharray="4 4"
                       fill="none"
                     />
-                    <polygon points="245,99 253,103 245,107" fill="#B68D76" />
+                    <polygon points="245,99 253,103 245,107" fill="#ff4d00" />
                     <polygon points="485,99 493,103 485,107" fill="#B8BDC5" />
                     <polygon points="725,99 733,103 725,107" fill="#9ABFAA" />
 
@@ -1217,10 +1217,10 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       height="178"
                       rx="10"
                       fill="#10131B"
-                      stroke="#B68D76"
+                      stroke="#ff4d00"
                       strokeOpacity="0.6"
                     />
-                    <text x="22" y="36" fill="#D0A58E" fontSize="10" fontFamily="monospace">
+                    <text x="22" y="36" fill="#ff6e30" fontSize="10" fontFamily="monospace">
                       01 · DESTINATION TARGET
                     </text>
                     <text x="22" y="64" fill="#FFFFFF" fontSize="20" fontWeight="700" fontFamily="monospace">
@@ -1318,7 +1318,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                         selectedSolution.status === 'ok'
                           ? '#9ABFAA'
                           : selectedSolution.status === 'marginal'
-                          ? '#EBBFA7'
+                          ? '#ff9c6e'
                           : '#CF928F'
                       }
                       strokeOpacity="0.65"
@@ -1331,7 +1331,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                         w.status === 'ok'
                           ? '#9ABFAA'
                           : w.status === 'marginal'
-                          ? '#EBBFA7'
+                          ? '#ff9c6e'
                           : '#CF928F';
                       const sym = w.status === 'ok' ? '●' : w.status === 'marginal' ? '▲' : '✖';
                       return (
@@ -1645,7 +1645,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                           y1={scalingChart.powerCeilingY}
                           x2={scalingChart.width - scalingChart.padR}
                           y2={scalingChart.powerCeilingY}
-                          stroke="#EBBFA7"
+                          stroke="#ff9c6e"
                           strokeDasharray="5 4"
                           strokeWidth="1.2"
                         />
@@ -1653,7 +1653,7 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                           x={scalingChart.width - scalingChart.padR - 4}
                           y={scalingChart.powerCeilingY - 5}
                           textAnchor="end"
-                          fill="#EBBFA7"
+                          fill="#ff9c6e"
                           fontSize="10"
                           fontFamily="monospace"
                         >
@@ -1668,14 +1668,14 @@ export const MegascaleArchitectView: React.FC<MegascaleArchitectViewProps> = ({
                       y1={scalingChart.padT}
                       x2={scalingChart.targetX}
                       y2={scalingChart.height - scalingChart.padB}
-                      stroke="#B68D76"
+                      stroke="#ff4d00"
                       strokeDasharray="3 3"
                       strokeOpacity="0.8"
                     />
                     <text
                       x={scalingChart.targetX + 4}
                       y={scalingChart.padT + 10}
-                      fill="#D0A58E"
+                      fill="#ff6e30"
                       fontSize="10"
                       fontFamily="monospace"
                     >

@@ -329,9 +329,9 @@ export const MultiQpuMeshModal: React.FC<MultiQpuMeshModalProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+        <div className="flex-1 space-y-4 sm:space-y-6 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           {/* Cluster KPI Strip */}
-          <div className="grid grid-cols-2 gap-3 font-mono text-xs tabular-nums sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 font-mono text-xs tabular-nums sm:grid-cols-4">
             <div
               className={`wb-telemetry-card wb-telemetry-flash-card rounded-lg border border-white/[0.08] bg-[#111116] p-3.5 ${
                 dispatchBusy || pingingNodeId
@@ -509,29 +509,31 @@ export const MultiQpuMeshModal: React.FC<MultiQpuMeshModalProps> = ({
                 </button>
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={joinMeshId}
                   onChange={(e) => setJoinMeshId(e.target.value)}
                   placeholder="Mesh ID (mesh_...)"
-                  className="min-w-0 flex-1 rounded border border-white/[0.1] bg-[#111116] px-2.5 py-1.5 font-mono text-xs text-white focus:border-accent focus:outline-none"
+                  className="min-h-[38px] sm:min-h-0 min-w-0 flex-1 rounded border border-white/[0.1] bg-[#111116] px-2.5 py-1.5 font-mono text-xs text-white focus:border-accent focus:outline-none"
                 />
-                <input
-                  type="text"
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value)}
-                  placeholder="Code"
-                  className="w-24 rounded border border-white/[0.1] bg-[#111116] px-2.5 py-1.5 font-mono text-xs text-white focus:border-accent focus:outline-none"
-                />
-                <button
-                  type="button"
-                  disabled={meshBusy}
-                  onClick={() => void handleJoinMesh()}
-                  className="shrink-0 rounded border border-white/[0.14] bg-[#141418] px-3 py-1.5 text-xs font-medium text-white hover:border-accent disabled:opacity-50"
-                >
-                  Join
-                </button>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value)}
+                    placeholder="Code"
+                    className="min-h-[38px] sm:min-h-0 flex-1 sm:w-24 sm:flex-initial rounded border border-white/[0.1] bg-[#111116] px-2.5 py-1.5 font-mono text-xs text-white focus:border-accent focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={meshBusy}
+                    onClick={() => void handleJoinMesh()}
+                    className="min-h-[38px] sm:min-h-0 shrink-0 rounded border border-white/[0.14] bg-[#141418] px-3.5 py-1.5 text-xs font-medium text-white hover:border-accent disabled:opacity-50"
+                  >
+                    Join
+                  </button>
+                </div>
               </div>
             </div>
 

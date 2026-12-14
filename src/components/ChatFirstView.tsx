@@ -2644,8 +2644,8 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
             : 'border-white/[0.11] bg-[#161922]/95 focus-within:border-white/[0.24]'
         } ${
           variant === 'hero'
-            ? 'p-3 sm:p-4 shadow-[0_14px_40px_rgba(0,0,0,0.34)]'
-            : 'p-2.5 sm:p-3'
+            ? 'p-2.5 sm:p-4 shadow-[0_14px_40px_rgba(0,0,0,0.34)]'
+            : 'p-2 sm:p-3'
         }`}
       >
         {/* Attached Runnable Files & Cited Knowledge Strip (shown only when populated) */}
@@ -2760,7 +2760,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
         />
 
         {/* Sleek Single-Row Bottom Action Bar — Zero Horizontal Overflow on Any Viewport */}
-        <div className="mt-2.5 flex items-center justify-between gap-2">
+        <div className="mt-2 flex items-center justify-between gap-1.5 sm:mt-2.5 sm:gap-2">
           <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
             {/* Unified + Menu (Upload files, Connect GitHub repo, Cite Wiki & Research) */}
             <button
@@ -2772,7 +2772,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
               }}
               aria-label="Attach files, GitHub repo, or citations"
               title="Upload files, connect GitHub, or cite Wiki"
-              className={`flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+              className={`flex h-10 w-10 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                 attachMenuOpen || attachedFiles.length > 0 || attachedKnowledge.length > 0
                   ? 'border-line-strong bg-tint text-emphasis'
                   : 'border-white/[0.09] bg-[#111319] text-[#A2A8B8] hover:border-white/20 hover:text-white'
@@ -2826,7 +2826,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
                   setSettingsPopoverOpen((v) => !v);
                 }}
                 aria-label="Configure reasoning depth and workspace context"
-                className={`flex h-9 sm:h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+                className={`flex h-10 sm:h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
                   settingsPopoverOpen
                     ? 'border-line-strong bg-tint text-white'
                     : 'border-white/[0.08] bg-[#101218] text-[#A2A8B8] hover:border-white/20 hover:text-white'
@@ -2927,14 +2927,14 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
       {/* Main Studio Chat Canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Minimal Chat Sub-Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] bg-[#13151B]/90 px-3 py-2 sm:px-5">
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] bg-[#13151B]/90 px-3 py-1.5 sm:px-5 sm:py-2">
           <div className="flex min-w-0 items-center gap-2">
             {userProfile || threads.length > 0 ? (
               <>
                 <button
                   type="button"
                   onClick={() => setMobileDrawerOpen(true)}
-                  className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181B24] px-3 text-xs font-medium text-[#D4D4DC] hover:text-white lg:hidden"
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181B24] px-3 text-xs font-medium text-[#D4D4DC] hover:text-white lg:hidden"
                   aria-label="Open conversations and workspaces"
                 >
                   <Menu className="h-3.5 w-3.5" />
@@ -3052,18 +3052,18 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
         </div>
 
         {!hasMessages ? (
-          <div className="flex flex-1 flex-col overflow-y-auto px-3.5 py-6 sm:px-6 sm:py-10">
+          <div className="flex flex-1 flex-col overflow-y-auto px-3 py-4 sm:px-6 sm:py-10">
             <div className="mx-auto my-auto w-full max-w-4xl">
-              <h1 className="text-center font-display text-[26px] font-semibold leading-[1.15] tracking-[-0.03em] text-white sm:text-[38px] [text-wrap:balance]">
+              <h1 className="text-center font-display text-[22px] font-semibold leading-[1.16] tracking-[-0.03em] text-white sm:text-[38px] [text-wrap:balance]">
                 What problem should we solve?
               </h1>
-              <p className="mt-2 text-center text-[13.5px] sm:text-[14.5px] text-[#9297A8]">
+              <p className="mt-1.5 text-center text-[12.5px] sm:mt-2 sm:text-[14.5px] text-[#9297A8]">
                 {hasConnectedQpu && userProfile
                   ? 'JEPA Quantum Mesh Super-Agent across your connected QPUs.'
                   : 'JEPA Quantum Mesh Super-Agent with Lean 4 formal verification.'}
               </p>
 
-              <div className="mt-6 sm:mt-7">{renderUnifiedComposer('hero')}</div>
+              <div className="mt-4 sm:mt-7">{renderUnifiedComposer('hero')}</div>
 
               {/* Rotating Research Suggestions: related topics for signed-in users, randomized prompts for visitors */}
               <RotatingSearchSuggestions
@@ -3086,9 +3086,9 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
             <div
               ref={scrollRef}
               onScroll={handleScrollMessages}
-              className="relative flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6"
+              className="relative flex-1 overflow-y-auto px-2.5 py-3 sm:px-6 sm:py-6"
             >
-              <div className="mx-auto w-full max-w-5xl space-y-4 sm:space-y-6">
+              <div className="mx-auto w-full max-w-5xl space-y-3 sm:space-y-6">
                 {messages.map((msg, idx) => {
                   let precedingUserPrompt: string | null = null;
                   if (msg.role === 'assistant') {
@@ -3164,7 +3164,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
             )}
 
             {/* Bottom Docked Compact Unified Composer */}
-            <div className="border-t border-white/[0.07] bg-[#13151B]/95 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-6 sm:py-3">
+            <div className="border-t border-white/[0.07] bg-[#13151B]/95 px-2.5 py-1.5 backdrop-blur-sm sm:px-6 sm:py-3">
               <div className="mx-auto w-full max-w-5xl">{renderUnifiedComposer('docked')}</div>
             </div>
           </>

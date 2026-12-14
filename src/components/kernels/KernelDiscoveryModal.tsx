@@ -120,7 +120,7 @@ export const KernelCelebration: React.FC<{
 
       {payout.gross > 0 && (
         <p className="mt-2 text-[11px] text-[#7E8494]">
-          {formatUsdShort(payout.gross)} pledged, {formatUsdShort(payout.fee)} platform fee. Pledge only: nothing is charged until payments go live.
+          {formatUsdShort(payout.gross)} pledged, {formatUsdShort(payout.fee)} platform fee. Card-funded bounties are paid to your WorkBenchQ balance; pledges are not charged.
         </p>
       )}
 

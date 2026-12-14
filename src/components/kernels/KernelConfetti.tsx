@@ -6,7 +6,7 @@ import React, { useEffect, useRef } from 'react';
  * families from src/index.css, with a few bright sparks. Skipped when the user prefers reduced motion.
  */
 
-const COLORS = ['#e4e5e9', '#d2d4da', '#9499a8', '#a8836f', '#c9b8a8', '#8fae9c', '#a8836f'];
+const COLORS = ['#e4e5e9', '#d2d4da', '#9499a8', '#ff4d00', '#ff9c6e', '#8fae9c', '#ff4d00'];
 
 interface Piece {
   x: number;

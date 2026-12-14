@@ -138,7 +138,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
       theoremName: 'mulQ15_no_i32_overflow',
       leanSource: [
         'import Library.Core.Q15Bounds',
-        'open WorkBench.Core',
+        'open WorkBenchQ.Core',
         '',
         'theorem mulQ15_no_i32_overflow (a b : Int)',
         '    (ha : Q15_MIN <= a ∧ a <= Q15_MAX)',
@@ -176,7 +176,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
       qaPairs: [
         {
           id: 'qa_q15_1',
-          question: 'Why does WorkBench use Q15 fixed-point integers instead of IEEE-754 floats for JEPA and QEC gating?',
+          question: 'Why does WorkBenchQ use Q15 fixed-point integers instead of IEEE-754 floats for JEPA and QEC gating?',
           answer:
             'Q15 integers guarantee bit-identical arithmetic across WebGPU shaders, browser JS, Express APIs, and Python verifiers. Theorem `mulQ15_no_i32_overflow` proves products stay strictly inside `[-2147483648, 2147483647]`, allowing cryptographic SHA-256 window sealing with zero floating-point drift.',
           citedTheorem: 'mulQ15_no_i32_overflow',
@@ -224,7 +224,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
       theoremName: 'subEpsStep_bounded',
       leanSource: [
         'import Library.Core.Q15Bounds',
-        'open WorkBench.Core',
+        'open WorkBenchQ.Core',
         '',
         'theorem subEpsStep_bounded (accum residual cap : Int) (hcap : 0 <= cap) :',
         '    -cap <= subEpsStep accum residual cap ∧ subEpsStep accum residual cap <= cap := by',
@@ -312,7 +312,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
       theoremName: 'ibpMulQ15_sound',
       leanSource: [
         'import Library.Core.Q15Bounds',
-        'open WorkBench.Core',
+        'open WorkBenchQ.Core',
         '',
         'theorem ibpMulQ15_sound (lo x hi w : Int)',
         '    (hlo : Q15_MIN <= lo) (hhi : hi <= Q15_MAX)',
@@ -396,7 +396,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
       theoremName: 'clampStepQ15_bounded',
       leanSource: [
         'import Library.Core.Q15Bounds',
-        'open WorkBench.Core',
+        'open WorkBenchQ.Core',
         '',
         'theorem clampStepQ15_bounded (pred target alpha : Int) :',
         '    Q15_MIN <= clampStepQ15 pred target alpha ∧ clampStepQ15 pred target alpha <= Q15_MAX := by',
@@ -430,7 +430,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
       qaPairs: [
         {
           id: 'qa_dyn_1',
-          question: 'How does WorkBench prevent JEPA latent representation collapse?',
+          question: 'How does WorkBenchQ prevent JEPA latent representation collapse?',
           answer:
             'Every candidate weight promotion checks a hard VICReg variance floor (`min_std >= 128 Q15`) across latent lanes alongside Q15 integer EMA target updates. If any lane collapses toward a constant vector, promotion is automatically rolled back.',
           citedTheorem: 'clampStepQ15_bounded',
@@ -446,7 +446,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
           id: 'qa_dyn_3',
           question: 'What prevents a faulty self-improvement cycle from degrading JEPA?',
           answer:
-            'WorkBench uses a fail-closed shadow-training league: candidate weights must simultaneously pass 64-round Freivalds algebraic verification, VICReg collapse checks, strict continuous OOD MSE non-regression, and all-4-specialist Hall-of-Fame checks—otherwise the previous checkpoint is kept untouched.',
+            'WorkBenchQ uses a fail-closed shadow-training league: candidate weights must simultaneously pass 64-round Freivalds algebraic verification, VICReg collapse checks, strict continuous OOD MSE non-regression, and all-4-specialist Hall-of-Fame checks—otherwise the previous checkpoint is kept untouched.',
           citedTheorem: 'witness_clampStepQ15_nonvacuous',
         },
       ],
@@ -478,7 +478,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
       theoremName: 'consumer_closed_loop_transition_safe',
       leanSource: [
         'import Library.Core.Q15Bounds',
-        'open WorkBench.Core',
+        'open WorkBenchQ.Core',
         '',
         'theorem consumer_closed_loop_transition_safe (env : ShardEnvelope) (pred target : Int)',
         '    (_henv : envelopeValid env) :',
@@ -554,7 +554,7 @@ export function createCanonicalWikiPapers(ownerId = 'system_lean_wiki'): WikiPap
       theoremName: 'quadratic_error_nonneg',
       leanSource: [
         'import Library.Core.Q15Bounds',
-        'open WorkBench.Core',
+        'open WorkBenchQ.Core',
         '',
         'theorem quadratic_error_nonneg (r : Int) : 0 <= r * r := by',
         '  by_cases h : 0 <= r',
@@ -838,7 +838,7 @@ export function synthesizeCandidateDraft(params: {
 
   const leanSource = [
     'import Library.Core.Q15Bounds',
-    'open WorkBench.Core',
+    'open WorkBenchQ.Core',
     '',
     `theorem ${theoremName}_envelope_admissible :`,
     '    envelopeValid {',
@@ -886,7 +886,7 @@ export function synthesizeCandidateDraft(params: {
     {
       id: `qa_${theoremName}_3`,
       question: `What telemetry baseline anchored ${theoremName}?`,
-      answer: `Drafted against live WorkBench telemetry at ${savingsPct}% QPU shot savings, ${rmseQ15} Q15 batch RMSE, ${cosPct}% JEPA latent cosine similarity, and Fabric Generation #${params.fabric.generation}.`,
+      answer: `Drafted against live WorkBenchQ telemetry at ${savingsPct}% QPU shot savings, ${rmseQ15} Q15 batch RMSE, ${cosPct}% JEPA latent cosine similarity, and Fabric Generation #${params.fabric.generation}.`,
       citedTheorem: `witness_${theoremName}_nonvacuous`,
     },
   ];
@@ -895,7 +895,7 @@ export function synthesizeCandidateDraft(params: {
     domain,
     title: focusTitle,
     theoremName: `${theoremName}_envelope_admissible`,
-    abstract: `This Lean-verified study establishes an admissible Q15 gate envelope for ${meta.label} grounded in live WorkBench telemetry (${savingsPct}% QPU savings, ${rmseQ15} Q15 RMSE, ${cosPct}% JEPA cosine similarity). The candidate proof passes multi-pass Pure Lean 4 Core compilation and directly teaches the local Q15 Agent-JEPA fabric.`,
+    abstract: `This Lean-verified study establishes an admissible Q15 gate envelope for ${meta.label} grounded in live WorkBenchQ telemetry (${savingsPct}% QPU savings, ${rmseQ15} Q15 RMSE, ${cosPct}% JEPA cosine similarity). The candidate proof passes multi-pass Pure Lean 4 Core compilation and directly teaches the local Q15 Agent-JEPA fabric.`,
     methodology: `Synthesized deterministically (zero external LLM calls) from current GateEnvelope parameters (eps=${eps}, maxSqErr=${maxSq}, minMargin=${minMargin}, alpha=${alpha}, driftCap=${driftCap}, maxResync=${resync}). Audited via Pure Lean 4 Core AST + Q15 bound verifier with concrete NonVacuityAudit witness before curriculum distillation.`,
     empiricalTelemetry: `Live snapshot: QPU savings ${savingsPct}% · Batch RMSE ${rmseQ15} Q15 · JEPA Cosine ${cosPct}% · VICReg Std ${vicStd} Q15 · Fabric Gen ${params.fabric.generation}.`,
     summaryPoints: [
@@ -1259,7 +1259,7 @@ export function formatPaperBibTeX(paper: WikiPaperDoc): string {
   return [
     `@article{workbench_${key}_${year},`,
     `  title     = {${paper.title}},`,
-    `  author    = {{WorkBench AGI Agent Army} and {Lean 4 CEGIS Verifier}},`,
+    `  author    = {{WorkBenchQ AGI Agent Army} and {Lean 4 CEGIS Verifier}},`,
     `  journal   = {Lean Scientific Wiki (${WIKI_DOMAIN_META[paper.domain].label})},`,
     `  year      = {${year}},`,
     `  note      = {Tier-1 Lean 4 Verified; Theorem: ${paper.theoremName}; SHA-256: ${paper.statementSha256.slice(0, 16)}; JEPA Gen-${paper.jepaGeneration}}`,

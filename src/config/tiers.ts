@@ -1,10 +1,10 @@
-import {
+import type {
   BillingCycle,
   PaygTokenPack,
   SubscriptionTier,
   TokenActionKey,
   UserProfileDoc,
-} from '../types/workbench';
+} from '../types/workbench.ts';
 
 export interface TierDefinition {
   id: SubscriptionTier;

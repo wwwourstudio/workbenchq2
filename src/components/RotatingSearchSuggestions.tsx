@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -23,7 +23,6 @@ import {
 } from '../types/workbench';
 import {
   buildSearchSuggestionPool,
-  SearchSuggestionItem,
   SuggestionIconKey,
 } from '../engine/searchSuggestionEngine';
 
@@ -54,12 +53,87 @@ const ICON_MAP: Record<SuggestionIconKey, React.ComponentType<{ className?: stri
 };
 
 const CARD_COUNT = 4;
-const STAGGER_MS = 70;
+const STAGGER_MS = 55;
+
+/** Clean raw snake_case Lean/wiki identifiers into crisp human-readable card titles. */
+function formatSuggestionTitle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.includes('_')) return trimmed;
+  return trimmed
+    .replace(/\bwiki_([a-z0-9_]+)\b/gi, (_, rest: string) =>
+      rest
+        .split('_')
+        .filter(Boolean)
+        .map((part) => (part.length <= 3 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
+        .join(' '),
+    )
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /**
- * Starter prompts under the empty chat. Cards stay put until the person asks for new ones
- * (Shuffle) or their research history changes: content that swaps itself under the cursor
- * is hard to read and easy to mis-click.
+ * Single-line excerpt that stays cleanly truncated at rest and glides smoothly
+ * right-to-left while its parent `.wb-idea-card` is hovered or focused.
+ */
+const HoverMarqueeLine: React.FC<{ text: string; className?: string }> = ({ text, className = '' }) => {
+  const viewportRef = useRef<HTMLSpanElement>(null);
+  const trackRef = useRef<HTMLSpanElement>(null);
+  const [overflowPx, setOverflowPx] = useState(0);
+
+  const measure = useCallback(() => {
+    const vp = viewportRef.current;
+    const tr = trackRef.current;
+    if (!vp || !tr) return;
+    const diff = Math.ceil(tr.scrollWidth - vp.clientWidth);
+    setOverflowPx(diff > 4 ? diff + 12 : 0);
+  }, []);
+
+  useLayoutEffect(() => {
+    measure();
+    const vp = viewportRef.current;
+    if (!vp || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(vp);
+    return () => ro.disconnect();
+  }, [measure, text]);
+
+  const hasOverflow = overflowPx > 0;
+  const durationSec = hasOverflow ? Math.max(3.6, Math.min(14, overflowPx / 42 + 1.8)) : 0;
+
+  return (
+    <span
+      ref={viewportRef}
+      className={`wb-marquee-viewport block w-full min-w-0 ${
+        hasOverflow ? 'wb-marquee-viewport--overflow' : ''
+      } ${className}`}
+    >
+      <span
+        ref={trackRef}
+        className={`wb-marquee-track ${
+          hasOverflow
+            ? 'wb-marquee-track--overflow overflow-hidden text-ellipsis group-hover:overflow-visible group-hover:text-clip group-focus-visible:overflow-visible group-focus-visible:text-clip'
+            : 'truncate'
+        }`}
+        style={
+          hasOverflow
+            ? ({
+                '--wb-marquee-dist': `-${overflowPx}px`,
+                '--wb-marquee-dur': `${durationSec.toFixed(2)}s`,
+              } as React.CSSProperties)
+            : undefined
+        }
+      >
+        {text}
+      </span>
+    </span>
+  );
+};
+
+/**
+ * Compact starter cards under the empty chat.
+ * Titles and 1-line excerpts stay strictly contained; hovering a card scrolls long
+ * 1-line excerpts right-to-left without shifting layout.
  */
 export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps> = memo(
   ({
@@ -75,7 +149,6 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
     composerHasText = false,
     onSelectPrompt,
   }) => {
-    // Rebuild the pool only when the history that feeds it meaningfully changes.
     const historyFingerprint = useMemo(() => {
       const uid = userProfile?.uid ?? 'guest';
       const sig = <T,>(list: T[] | undefined, n: number, f: (x: T) => string) =>
@@ -107,7 +180,6 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
       [historyFingerprint],
     );
 
-    // `round` re-keys the cards so each new set plays its entrance once.
     const [round, setRound] = useState(0);
     const [offset, setOffset] = useState(0);
     const lastFingerprint = useRef(historyFingerprint);
@@ -133,12 +205,12 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
     if (visible.length === 0) return null;
 
     return (
-      <section className="mt-5" aria-label="Suggested prompts">
-        <div className="mb-2.5 flex items-center justify-between px-0.5">
+      <section className="mt-4" aria-label="Suggested prompts">
+        <div className="mb-2 flex items-center justify-between px-0.5">
           <h2 className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#8B91A2]">
             {userProfile && isPersonalized ? (
               <>
-                <Sparkles className="h-3 w-3 text-emphasis" aria-hidden="true" />
+                <Sparkles className="h-3 w-3 text-accent" aria-hidden="true" />
                 Picked from your research
               </>
             ) : (
@@ -150,7 +222,7 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
               type="button"
               onClick={shuffle}
               disabled={streaming}
-              className="group inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-medium text-[#8B91A2] transition-colors hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
+              className="group inline-flex min-h-[28px] items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium text-[#8B91A2] transition-colors hover:bg-white/[0.05] hover:text-accent disabled:opacity-40"
             >
               <Shuffle
                 key={round}
@@ -163,40 +235,46 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
         </div>
 
         <ul
-          className={`-mx-3.5 flex snap-x snap-mandatory scroll-px-3.5 gap-2.5 overflow-x-auto px-3.5 pb-1 [scrollbar-width:none] sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 sm:pb-0 [&::-webkit-scrollbar]:hidden transition-opacity duration-300 ${
+          className={`-mx-3.5 flex snap-x snap-mandatory scroll-px-3.5 gap-2 overflow-x-auto px-3.5 pb-1 [scrollbar-width:none] sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 sm:pb-0 [&::-webkit-scrollbar]:hidden transition-opacity duration-300 ${
             composerHasText ? 'opacity-55 hover:opacity-100' : ''
           }`}
         >
           {visible.map((item, idx) => {
             const Icon = ICON_MAP[item.icon] ?? Compass;
+            const displayTitle = formatSuggestionTitle(item.title);
+            const excerpt = item.relationTag
+              ? `${item.label} · ${item.relationTag}`
+              : item.label;
             return (
               <li
                 key={`${round}-${item.id}`}
-                className="wb-rise-in w-[78%] shrink-0 snap-start sm:w-auto"
+                className="wb-rise-in min-w-0 w-[82%] shrink-0 snap-start overflow-hidden sm:w-auto"
                 style={{ animationDelay: `${idx * STAGGER_MS}ms` }}
               >
                 <button
                   type="button"
                   disabled={streaming}
                   onClick={() => onSelectPrompt(item.prompt)}
-                  className="wb-idea-card group relative flex h-full w-full items-start gap-3 rounded-2xl border border-white/[0.08] bg-[#14171F]/90 p-3.5 text-left hover:border-accent/40 hover:bg-[#181B25] focus-visible:border-accent/70 focus-visible:outline-none disabled:opacity-50"
+                  title={`${displayTitle} — ${item.label}`}
+                  className="wb-idea-card group relative flex w-full min-w-0 max-w-full items-center gap-2.5 overflow-hidden rounded-xl border border-white/[0.08] bg-[#14161D]/95 px-3 py-2.5 text-left hover:border-accent/55 hover:bg-[#191C25] focus-visible:border-accent focus-visible:outline-none disabled:opacity-50"
                 >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-tint text-emphasis transition-colors group-hover:bg-accent/15">
-                    <Icon className="h-4 w-4" />
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#1D202A] text-[#A2A8B8] transition-colors group-hover:border-accent/45 group-hover:bg-accent/15 group-hover:text-accent">
+                    <Icon className="h-3.5 w-3.5" />
                   </span>
-                  <span className="min-w-0 flex-1 pr-4">
-                    <span className="block text-[13.5px] font-medium leading-snug text-white">{item.title}</span>
-                    <span className="mt-0.5 line-clamp-2 block text-[12px] leading-snug text-[#949AAA]">
-                      {item.label}
-                    </span>
-                    {item.relationTag && (
-                      <span className="mt-2 inline-block max-w-full truncate rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[10.5px] text-[#8D93A3]">
-                        {item.relationTag}
-                      </span>
-                    )}
+
+                  <span className="min-w-0 flex-1 overflow-hidden pr-4">
+                    <HoverMarqueeLine
+                      text={displayTitle}
+                      className="text-[12.5px] font-medium leading-tight text-white"
+                    />
+                    <HoverMarqueeLine
+                      text={excerpt}
+                      className="mt-0.5 text-[11.5px] leading-tight text-[#8B91A2] group-hover:text-[#B4BAC8]"
+                    />
                   </span>
+
                   <ArrowUpRight
-                    className="wb-idea-arrow absolute right-3 top-3 h-3.5 w-3.5 text-emphasis opacity-0"
+                    className="wb-idea-arrow absolute right-2.5 top-2.5 h-3.5 w-3.5 text-accent opacity-0"
                     aria-hidden="true"
                   />
                 </button>

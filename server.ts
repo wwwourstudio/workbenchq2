@@ -25,7 +25,14 @@ import { createPaymentsService } from './server/payments/service.ts';
 import { createDurablePayStore, createMemoryPayStore } from './server/payments/store.ts';
 import { createResearchRouter } from './server/researchRouter.ts';
 import { createOpenAiMathRouter } from './server/openAiMathRouter.ts';
-import { authenticateRequest, getFirebaseUser, isAdminUser, requireFirebaseUser } from './server/firebaseAuth.ts';
+import {
+  authenticateRequest,
+  getFirebaseUser,
+  isAdminUser,
+  isVerifiedAccount,
+  requireFirebaseUser,
+} from './server/firebaseAuth.ts';
+import { createServerEntitlements } from './server/serverEntitlements.ts';
 import {
   applySecurityHeaders,
   createRateLimiter,
@@ -110,6 +117,10 @@ async function startServer() {
       put: async (k) => kernelStoreRef.current?.put(k),
     },
   });
+  const serverEntitlements = createServerEntitlements({
+    payStore,
+    paypalEnabled: Boolean(paypal),
+  });
   if (paypalConfig) {
     console.info(`Payments: PayPal ${paypalConfig.env} mode${paypalConfig.webhookId ? '' : ' (PAYPAL_WEBHOOK_ID not set: webhooks are refused)'}.`);
   }
@@ -145,7 +156,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/me', githubRateLimiter, requireFirebaseUser(), (_req, res) => {
+  app.get('/api/me', githubRateLimiter, requireFirebaseUser({ requireVerifiedEmail: true }), (_req, res) => {
     const user = getFirebaseUser(res);
     res.setHeader('Cache-Control', 'no-store');
     res.json({ uid: user?.uid ?? null, isAdmin: isAdminUser(user) });
@@ -176,7 +187,7 @@ async function startServer() {
       paypal,
       identify: async (req) => {
         const user = await authenticateRequest(req);
-        return user ? { uid: user.uid, isAdmin: isAdminUser(user) } : null;
+        return user && isVerifiedAccount(user) ? { uid: user.uid, isAdmin: isAdminUser(user) } : null;
       },
       limiter: paymentsRateLimiter,
       cronSecret: process.env.PAYMENTS_CRON_SECRET?.trim() || null,
@@ -201,7 +212,7 @@ async function startServer() {
       onSolved: (k) => payments.settleSolvedKernel(k.id).then(() => undefined),
       identify: async (req) => {
         const user = await authenticateRequest(req);
-        return user ? { uid: user.uid } : null;
+        return user && isVerifiedAccount(user) ? { uid: user.uid } : null;
       },
       limiter: kernelsRateLimiter,
     }),
@@ -216,18 +227,18 @@ async function startServer() {
       paid: paypal ? { listingsFor: (systemId) => payments.listingsFor(systemId) } : undefined,
       identify: async (req) => {
         const user = await authenticateRequest(req);
-        return user ? { uid: user.uid } : null;
+        return user && isVerifiedAccount(user) ? { uid: user.uid } : null;
       },
       limiter: qpuRateLimiter,
     }),
   );
-  app.use('/api/qpu', createQpuRouter(PORT, qpuRateLimiter));
+  app.use('/api/qpu', createQpuRouter(PORT, qpuRateLimiter, serverEntitlements));
   app.use(createJepaShardRouter(__dirname, jepaShardRateLimiter));
-  app.use('/api/openai-math', createOpenAiMathRouter(openAiMathRateLimiter));
-  app.use('/api', createResearchRouter(__dirname, researchRateLimiter));
+  app.use('/api/openai-math', requireFirebaseUser({ requireVerifiedEmail: true }), createOpenAiMathRouter(openAiMathRateLimiter));
+  app.use('/api', createResearchRouter(__dirname, researchRateLimiter, undefined, serverEntitlements));
 
   // 100% Local Q15 JEPA + Lean 4 + QIR Quantum Solver Chat (Zero External AI)
-  app.post('/api/chat', chatRateLimiter, async (req, res) => {
+  app.post('/api/chat', chatRateLimiter, requireFirebaseUser({ requireVerifiedEmail: true }), async (req, res) => {
     const body = req.body as {
       messages?: IncomingMessage[];
       telemetryContext?: string;
@@ -451,7 +462,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/lean-attack-assumption', chatRateLimiter, (req, res) => {
+  app.post('/api/lean-attack-assumption', chatRateLimiter, requireFirebaseUser({ requireVerifiedEmail: true }), (req, res) => {
     const body = req.body as {
       theoremName?: unknown;
       targetKind?: unknown;

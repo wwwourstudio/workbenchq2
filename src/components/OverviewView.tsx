@@ -479,7 +479,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {/* WorkBenchQ 500x curve */}
               <polyline
                 fill="none"
-                stroke="#B68D76"
+                stroke="#ff4d00"
                 strokeWidth="2.5"
                 points={toPolyline(activeSeries)}
               />
@@ -489,7 +489,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 const y = 175 - (Math.min(yMax, Math.max(0, v)) / yMax) * 145;
                 return (
                   <g key={i}>
-                    <circle cx={x} cy={y} r="3.5" fill="#B68D76" />
+                    <circle cx={x} cy={y} r="3.5" fill="#ff4d00" />
                     <text x={x - 10} y="196" fill="#6B6B76" fontSize="10" fontFamily="JetBrains Mono, monospace">
                       {xLabels[i]}t
                     </text>

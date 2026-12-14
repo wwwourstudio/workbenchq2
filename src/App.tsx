@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildApiHeaders } from './lib/authHeaders';
+import type { PaidReceipt } from './services/paymentsService';
 import { isVerifiedAccount } from './lib/accountTrust';
 import {
   createUserWithEmailAndPassword,
@@ -54,6 +55,13 @@ import {
 import type { MasteryLaunchTarget } from './components/MasteryCatalogStage';
 import { auth, googleProvider } from './lib/firebase';
 import { createSecureId, createSecureJoinCode } from './lib/cryptoRandom';
+import { agentArmyRunner } from './engine/agentArmyRunner.ts';
+import { createMissionExecutor } from './engine/armyCampaign.ts';
+import {
+  missionsFromKernels,
+  missionsFromMasteryBounties,
+} from './engine/armyMissionSources.ts';
+import { listKernels } from './services/kernelsService.ts';
 import { getWorkbenchSessionId } from './lib/sessionId';
 import {
   cancelUserMembership,
@@ -162,23 +170,24 @@ import { jepaModuleEvolution } from './engine/jepaModuleEvolution';
 import { JepaModuleShell, useJepaEvolutionSnapshot } from './components/JepaModuleShell';
 import { JepaInspectorDrawer } from './components/JepaInspectorDrawer';
 import { JepaReleasesView } from './components/JepaReleasesView';
+import { lazyWithReload, setChunkResumeProvider, takeChunkResumeTab } from './lib/chunkReload.ts';
 import { onKernelDiscovered, type KernelDiscovery } from './services/kernelsService.ts';
 import { getLocalLlmSettings, localLlmLabel, rewriteWithLocalLlm } from './services/localLlm.ts';
 
-const CommandPalette = lazy(() =>
+const CommandPalette = lazyWithReload(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
 );
-const AuthModal = lazy(() =>
+const AuthModal = lazyWithReload(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal })),
 );
-const PricingModal = lazy(() =>
+const PricingModal = lazyWithReload(() =>
   import('./components/PricingModal').then((m) => ({ default: m.PricingModal })),
 );
-const KernelsOfTruthView = lazy(() => import('./components/kernels/KernelsOfTruthView.tsx'));
-const KernelCandidateChip = lazy(() =>
+const KernelsOfTruthView = lazyWithReload(() => import('./components/kernels/KernelsOfTruthView.tsx'));
+const KernelCandidateChip = lazyWithReload(() =>
   import('./components/kernels/KernelCandidateChip.tsx').then((m) => ({ default: m.KernelCandidateChip })),
 );
-const KernelDiscoveryModal = lazy(() =>
+const KernelDiscoveryModal = lazyWithReload(() =>
   import('./components/kernels/KernelDiscoveryModal.tsx').then((m) => ({ default: m.KernelDiscoveryModal })),
 );
 
@@ -282,14 +291,13 @@ export default function App() {
   // Kernels of Truth: discoveries waiting to be celebrated, and the kernel the hub should focus.
   const [kernelDiscoveries, setKernelDiscoveries] = useState<KernelDiscovery[]>([]);
   const [focusKernelId, setFocusKernelId] = useState<string | null>(null);
-  // The congratulations moment belongs to the Chat page: a discovery made anywhere else (the hub
-  // celebrates its own claims inline) is never queued to pop up later.
+  // Show discovery celebration modal on any workspace tab except the Hub (which celebrates inline).
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   useEffect(
     () =>
       onKernelDiscovered((d) => {
-        if (activeTabRef.current !== 'chat') return;
+        if (activeTabRef.current === 'kernels') return;
         setKernelDiscoveries((q) => (q.some((x) => x.kernel.id === d.kernel.id) ? q : [...q, d]));
       }),
     [],
@@ -668,6 +676,13 @@ export default function App() {
     }
     simulationStore.setActiveTab(tab);
   }, []);
+
+  // After a stale-chunk reload (new deploy), land back on the page that was open.
+  useEffect(() => {
+    setChunkResumeProvider(() => simulationStore.getState().activeTab);
+    const resume = takeChunkResumeTab();
+    if (resume && resume !== 'chat') handleSelectTab(resume as NavTab);
+  }, [handleSelectTab]);
 
   const handleNavigateModule = useCallback(
     (moduleId: StudioModuleId) => {
@@ -1211,6 +1226,29 @@ export default function App() {
       }
     },
     [firebaseUser, isAdminAccount, showToast, userProfile],
+  );
+
+  /** QPUs in the current fleet (or a default trio): a token pack's 75% goes to their companies. */
+  const currentPaygSystemIds = useCallback((): string[] => {
+    const fleet = activeMesh ? meshNodesRef.current : simulationStore.getState().localFleetNodes;
+    const ids = fleet
+      .map((n) => QPU_CATALOG_SYSTEMS.find((sys) => sys.backendId === n.backendId || sys.providerId === n.providerId)?.id)
+      .filter((id): id is string => Boolean(id));
+    return ids.length > 0 ? [...new Set(ids)] : ['ibm_marrakesh_156q', 'quantinuum_h2_1', 'quera_aquila_256q'];
+  }, [activeMesh]);
+
+  /** A real card payment finished (PayPal): the server already updated the profile; reload it. */
+  const handlePaymentComplete = useCallback(
+    (receipt: PaidReceipt) => {
+      setSandboxBillingMode(false);
+      showToast(`Payment received: ${receipt.title}. Receipt ${receipt.id.slice(-8).toUpperCase()}.`);
+      if (firebaseUser) {
+        void ensureUserProfile(firebaseUser)
+          .then((p) => setUserProfile(p))
+          .catch(() => {});
+      }
+    },
+    [firebaseUser, showToast],
   );
 
   const handleBuyPaygTokens = useCallback(
@@ -2174,6 +2212,64 @@ export default function App() {
     [firebaseUser?.uid, accountVerified],
   );
 
+  // Kept in refs so the army's campaign runner, registered once, always calls
+  // the current versions without being torn down and rebuilt.
+  const firebaseUserRef = useRef(firebaseUser);
+  firebaseUserRef.current = firebaseUser;
+  const handlePublishWikiPaperRef = useRef(handlePublishWikiPaper);
+  handlePublishWikiPaperRef.current = handlePublishWikiPaper;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
+  /**
+   * The Agent Army runs app-wide, not inside the Knowledge Studio page: register
+   * the campaign runner once so a queued mission keeps going wherever the person
+   * navigates. Everything it calls is local — no cloud model in this loop.
+   */
+  useEffect(() => {
+    agentArmyRunner.registerExecutor(
+      createMissionExecutor({
+        getOwnerId: () => firebaseUserRef.current?.uid ?? 'local_lean_wiki',
+        getPapers: () => wikiPapersRef.current,
+        getReports: () => savedReportsRef.current,
+        getSim: () => {
+          const sim = simulationStore.getState();
+          return {
+            envelope: sim.envelope,
+            jepaState: sim.jepaState,
+            fabric: sim.agentJepaFabric,
+            latestReport: sim.latestReport,
+          };
+        },
+        onTeachJepa: simulationStore.teachJepaFromWikiPaper,
+        publishPaper: (paper) => handlePublishWikiPaperRef.current(paper),
+        showToast: (msg) => showToastRef.current(msg),
+      }),
+    );
+  }, []);
+
+  /**
+   * Open kernels and Mastery 100 capabilities with a bounty behind them are real
+   * unsolved problems the app already tracks, so the army takes them as work.
+   * Nothing here claims a bounty: it only tries to prove the statement.
+   */
+  useEffect(() => {
+    const pull = async () => {
+      const { queue } = agentArmyRunner.getSnapshot();
+      if (queue.cadence === 'off' || !queue.autoRefill) return;
+      try {
+        const kernels = await listKernels();
+        agentArmyRunner.addSourcedMissions(missionsFromMasteryBounties(kernels), 'mastery');
+        agentArmyRunner.addSourcedMissions(missionsFromKernels(kernels), 'kernel');
+      } catch {
+        // hub unreachable; the digest still keeps the queue fed
+      }
+    };
+    void pull();
+    const timer = window.setInterval(pull, 10 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const handleOpenKnowledgeStudio = useCallback(
     (opts: {
       stage?: KnowledgeStudioStage;
@@ -2241,6 +2337,7 @@ export default function App() {
       if (target === 'research') {
         const prompt = buildCapabilityResearchPrompt(cap);
         setKnowledgeStage('research');
+        simulationStore.setActiveTab('research');
         knowledgeResearchStore.resetForNewResearch(prompt);
         void (async () => {
           const billed = await handleBillTokenAction('research_launch');
@@ -2533,7 +2630,10 @@ export default function App() {
 
   const isSignedIn = Boolean(userProfile || firebaseUser);
   const isFullHeightStudio =
-    activeTab === 'chat' || activeTab === 'overview' || activeTab === 'research';
+    activeTab === 'chat' ||
+    activeTab === 'overview' ||
+    activeTab === 'research' ||
+    activeTab === 'kernels';
 
   return (
     <div
@@ -2556,6 +2656,7 @@ export default function App() {
         }}
         onSignOut={() => void handleSignOut()}
         onOpenPricing={() => setPricingOpen(true)}
+        onOpenAgentArmy={() => handleOpenKnowledgeStudio({ stage: 'army' })}
       />
 
       {syncErrorMsg && (
@@ -2594,6 +2695,10 @@ export default function App() {
             setAuthModalMode('signin');
             setAuthModalOpen(true);
           }}
+          onOpenQpuConnect={() => setQpuWizardOpen(true)}
+          onOpenMeshSync={() => setMeshModalOpen(true)}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
+          onOpenJepaInspector={() => openJepaInspector('chat')}
           wikiPaperCount={wikiPapers.length + savedReports.length}
           syncedQpuCount={fleetNodes.filter((n) => n.status === 'synced').length}
           releaseCount={jepaSnapshot.releases.length}
@@ -2608,8 +2713,8 @@ export default function App() {
           <main
             className={`flex-1 min-w-0 ${
               isFullHeightStudio
-                ? 'flex min-h-0 flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0'
-                : 'pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-0'
+                ? 'flex min-h-0 flex-col pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0'
+                : 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0'
             }`}
           >
             {activeTab === 'chat' && (
@@ -2699,6 +2804,7 @@ export default function App() {
                     setAuthModalMode('signin');
                     setAuthModalOpen(true);
                   }}
+                  onLaunchMasteryCapability={handleLaunchMasteryCapability}
                 />
               </Suspense>
             )}
@@ -2897,7 +3003,6 @@ export default function App() {
                     setChatStreaming(false);
                   }}
                   onOpenChatWithAttachment={handleOpenChatWithAttachment}
-                  onLaunchMasteryCapability={handleLaunchMasteryCapability}
                 />
               </JepaModuleShell>
             )}
@@ -2933,6 +3038,7 @@ export default function App() {
                         setAuditTabRequest({ tab: 'proofs', seq: Date.now() });
                         handleSelectTab('audit');
                       }}
+                      onOpenKernels={() => handleSelectTab('kernels')}
                     />
                   </JepaModuleShell>
                 )}
@@ -3001,13 +3107,13 @@ export default function App() {
         </Suspense>
       )}
 
-      {activeTab === 'chat' && (
+      {activeTab !== 'kernels' && (
         <Suspense fallback={null}>
           <KernelCandidateChip onOpenHub={() => handleSelectTab('kernels')} />
         </Suspense>
       )}
 
-      {activeTab === 'chat' && kernelDiscoveries.length > 0 && !authModalOpen && (
+      {activeTab !== 'kernels' && kernelDiscoveries.length > 0 && !authModalOpen && (
         <Suspense fallback={null}>
           <KernelDiscoveryModal
             key={kernelDiscoveries[0].kernel.id}
@@ -3045,6 +3151,8 @@ export default function App() {
             onCancelMembership={handleCancelMembership}
             onBuyPaygTokens={handleBuyPaygTokens}
             isSandboxBilling={sandboxBillingMode || !isAdminAccount}
+            paygSystemIds={pricingOpen ? currentPaygSystemIds() : undefined}
+            onPaymentComplete={handlePaymentComplete}
           />
         </Suspense>
       )}
@@ -3055,6 +3163,7 @@ export default function App() {
           onClose={closeQpuWizard}
           activeMesh={activeMesh}
           meshNodes={meshNodes}
+          onNavigateTab={handleSelectTab}
           onCompleteHandshake={handleCompleteQpuHandshake}
           onDisconnect={handleDisconnectQpu}
         />

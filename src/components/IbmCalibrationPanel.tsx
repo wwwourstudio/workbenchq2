@@ -500,7 +500,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
   const yTicks = [0, 0.5, 1].map((f) => yMin + f * (yMax - yMin));
   const metricUnit = metric === 'coherence' ? 'µs' : '%';
   const metricDecimals = metric === 'gate2q' ? 2 : metric === 'readout' ? 2 : 0;
-  const primaryColor = metric === 'coherence' ? '#B8BDC5' : '#B68D76';
+  const primaryColor = metric === 'coherence' ? '#B8BDC5' : '#ff4d00';
 
   const isModified =
     compensation.qubitBank !== DEFAULT_IBM_THERMAL_COMPENSATION.qubitBank ||
@@ -824,7 +824,7 @@ export const IbmCalibrationPanel: React.FC<IbmCalibrationPanelProps> = ({
             step={4}
             decimals={0}
             unit="kHz"
-            accentColor="#B68D76"
+            accentColor="#ff4d00"
             onChange={(zzNullingKhz) => onChangeCompensation({ zzNullingKhz })}
           />
           <RotaryCompensationDial

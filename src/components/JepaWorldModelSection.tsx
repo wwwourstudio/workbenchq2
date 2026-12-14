@@ -261,7 +261,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
                     width={22}
                     height={Math.max(2, predH)}
                     rx={2}
-                    fill="#B68D76"
+                    fill="#ff4d00"
                     fillOpacity={isSelected ? 0.95 : 0.72}
                   />
                   {/* EMA target diamond marker */}
@@ -331,7 +331,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
                   {/* Predicted JEPA rollout energy curve */}
                   <polyline
                     fill="none"
-                    stroke="#B68D76"
+                    stroke="#ff4d00"
                     strokeWidth="2"
                     points={jepaState.rolloutSteps
                       .map((step, i) => {
@@ -350,7 +350,7 @@ export const JepaWorldModelSection: React.FC<JepaWorldModelSectionProps> = ({
                           cx={x}
                           cy={y}
                           r="3.2"
-                          fill={step.withinBound ? '#B68D76' : '#B77C79'}
+                          fill={step.withinBound ? '#ff4d00' : '#B77C79'}
                           stroke="#111319"
                           strokeWidth="1"
                         />

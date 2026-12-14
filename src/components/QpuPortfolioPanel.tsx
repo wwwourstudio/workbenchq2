@@ -79,9 +79,8 @@ export const QpuPortfolioPanel: React.FC<QpuPortfolioPanelProps> = ({ isSignedIn
       </div>
 
       {holdings.length === 0 ? (
-        <p className="text-[11px] leading-relaxed text-[#787E8F]">
-          Buy shots on any QPU card. They land here, run through the Shot Orchestrator, and can be resold or pledged to a
-          Kernel bounty.
+        <p className="text-[11px] text-[#787E8F]">
+          No shots held yet. Buy on any processor card.
         </p>
       ) : (
         <>
@@ -120,10 +119,10 @@ export const QpuPortfolioPanel: React.FC<QpuPortfolioPanelProps> = ({ isSignedIn
             type="button"
             disabled={heldSystems.length === 0}
             onClick={() => onRunOnHeld(heldSystems)}
-            className="inline-flex min-h-[30px] w-full items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-control px-2.5 text-[11.5px] font-semibold text-white transition-colors hover:border-accent disabled:opacity-50"
+            className="inline-flex min-h-[30px] w-full items-center justify-center gap-1.5 rounded-lg border border-accent/55 bg-accent/12 px-2.5 text-[11.5px] font-semibold text-white transition-colors hover:bg-accent hover:border-accent disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
-            Run held shots in the Shot Orchestrator
+            Run held shots in Orchestrator
           </button>
         </>
       )}
@@ -168,9 +167,9 @@ export const QpuPortfolioPanel: React.FC<QpuPortfolioPanelProps> = ({ isSignedIn
         </div>
       )}
       <ReceiptDialog receipt={receipt ? receiptFromFill(receipt) : null} onClose={() => setReceipt(null)} />
-      {lastSyncMs && (
+      {lastSyncMs && recent.length > 0 && (
         <p className="font-mono text-[9.5px] text-[#5F6575]">
-          Test mode · tap any row for its receipt · listings synced {new Date(lastSyncMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          Synced {new Date(lastSyncMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · tap row for receipt
         </p>
       )}
     </div>

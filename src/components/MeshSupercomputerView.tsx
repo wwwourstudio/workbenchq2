@@ -54,6 +54,7 @@ import type { ArchitectureSolution, BackwardsTargetSpec } from '../engine/megasc
 import type { WebGpuPrecompileReport } from '../engine/webgpuPipelineCache';
 import { useNodeTelemetryFlashes } from '../hooks/useNodeTelemetryFlashes';
 import { QuantumHeroHeader } from './QuantumHeroHeader';
+import { MobileAccordion, MobileVisualizerFrame } from './mobile/MobilePrimitives';
 import type { MeshTelemetrySyncReport } from '../store/simulationStore';
 
 const MESH_GUIDE_DISMISSED_KEY = 'wb_mesh_guide_dismissed_v1';
@@ -280,7 +281,7 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
       {
         id: 'mwpm',
         label: 'MWPM p_L',
-        color: '#D4A992',
+        color: '#ff6e30',
         unit: '%',
         decimals: 2,
         values: superState.history.map((p) => p.mwpmLogicalErrorPct),
@@ -348,7 +349,7 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Glassmorphic Hero Header */}
       <QuantumHeroHeader
         accent="emerald"
@@ -943,16 +944,23 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
       ) : (
       <>
       {/* ROW 2: Primary Split CSS Grid (3D WebGL Neural Stage + Unified QEC Inspector Rail) */}
-      <div className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(390px,1fr)]">
+      <div className="grid grid-cols-1 items-stretch gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(390px,1fr)]">
         {/* 3D WebGL Constellation */}
-        <MeshNeuralTopologyCanvas
-          superState={superState}
-          selectedNodeId={superState.selectedNodeId}
-          onSelectNode={onSelectNode}
-          onSyncAllOnline={() => void handleSyncAll()}
-          onOpenQpuWizard={onOpenQpuWizard}
-          onOpenMatchmaker={onNavigateTab ? () => onNavigateTab('qpus') : undefined}
-        />
+        <MobileVisualizerFrame
+          title="3D Mesh Topology"
+          subtitle={`d=${superState.compositeDistance} · ${superState.syncedNodeCount}/${superState.totalNodesCount} online`}
+          previewHeightClass="h-[250px]"
+          className="rounded-xl"
+        >
+          <MeshNeuralTopologyCanvas
+            superState={superState}
+            selectedNodeId={superState.selectedNodeId}
+            onSelectNode={onSelectNode}
+            onSyncAllOnline={() => void handleSyncAll()}
+            onOpenQpuWizard={onOpenQpuWizard}
+            onOpenMatchmaker={onNavigateTab ? () => onNavigateTab('qpus') : undefined}
+          />
+        </MobileVisualizerFrame>
 
         {/* Right QEC & Bit-Flip Inspector Console */}
         <aside className="grid grid-rows-[auto_1fr] overflow-hidden rounded-xl border border-white/[0.08] bg-[#13161E]">
@@ -1370,7 +1378,7 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
                                     key={`mwpm_${idx}`}
                                     points={buildChainPolyline(ch)}
                                     fill="none"
-                                    stroke="#D4A992"
+                                    stroke="#ff6e30"
                                     strokeWidth="2.1"
                                     strokeDasharray="4 2.5"
                                     strokeLinecap="round"
@@ -1403,21 +1411,21 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
                                 const [qx, qy] = qPos(qIdx);
                                 const fill =
                                   errX && errZ
-                                    ? '#D4A992'
+                                    ? '#ff6e30'
                                     : errX
                                       ? '#B77C79'
                                       : errZ
                                         ? '#9FA3AB'
                                         : selectedPatch.logicalParity === 1
-                                          ? '#B68D76'
+                                          ? '#ff4d00'
                                           : '#1E2430';
                                 const ringColor =
                                   chainOverlay === 'mwpm' && recMwpm
-                                    ? '#D4A992'
+                                    ? '#ff6e30'
                                     : chainOverlay !== 'mwpm' && recJepa
                                       ? '#83A793'
                                       : recMwpm
-                                        ? '#D4A992'
+                                        ? '#ff6e30'
                                         : null;
                                 return (
                                   <g
@@ -1818,9 +1826,15 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
       </div>
 
       {/* ROW 3: Streamlined Multi-QPU Fleet & Logical Circuit Register CSS Grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         {/* Online Quantum Nodes Auto-Fit CSS Grid */}
-        <section className="rounded-xl border border-white/[0.08] bg-[#13161E] p-4 sm:p-5">
+        <MobileAccordion
+          title={`Online Quantum Systems (${superState.patches.length})`}
+          summary={`${superState.cuts.length} JEPA synapses`}
+          defaultOpen={false}
+          desktopExpanded
+        >
+        <section className="rounded-xl border border-white/[0.08] bg-[#13161E] p-3.5 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-white">
               Online quantum systems ({superState.patches.length})
@@ -1974,9 +1988,16 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
             </div>
           )}
         </section>
+        </MobileAccordion>
 
         {/* Partitioned Logical Qubit Register Auto-Fit CSS Grid */}
-        <section className="rounded-xl border border-white/[0.08] bg-[#13161E] p-4 sm:p-5">
+        <MobileAccordion
+          title="Partitioned Logical Register"
+          summary={`${superState.logicalRegister.length} logical qubits`}
+          defaultOpen={false}
+          desktopExpanded
+        >
+        <section className="rounded-xl border border-white/[0.08] bg-[#13161E] p-3.5 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Layers className="h-4 w-4 text-cyan-400" />
@@ -2052,10 +2073,17 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
             ))}
           </div>
         </section>
+        </MobileAccordion>
       </div>
 
       {/* ROW 4: Dedicated MWPM vs JEPA Heavy Pauli Bit-Flip Stress Diagnostic Panel */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#13161E] p-4 sm:p-5">
+      <MobileAccordion
+        title="MWPM vs. JEPA Stress Diagnostic"
+        summary={stressResult ? `JEPA ${stressResult.jepaLogicalErrorPct}% vs MWPM ${stressResult.mwpmLogicalErrorPct}%` : `d=${stressDistance} · ${stressTrials} trials`}
+        defaultOpen={false}
+        desktopExpanded
+      >
+      <section className="rounded-xl border border-white/[0.08] bg-[#13161E] p-3.5 sm:p-5">
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(320px,0.85fr)_minmax(0,1.45fr)]">
           {/* Left Controls */}
           <div className="flex flex-col justify-between gap-4 border-b border-white/[0.07] pb-4 xl:border-b-0 xl:border-r xl:pb-0 xl:pr-5">
@@ -2261,11 +2289,11 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
                         <svg viewBox={`0 0 ${w} ${h}`} className="h-36 w-full select-none">
                           <line x1="28" y1={h - 22} x2={w - 14} y2={h - 22} stroke="rgba(255,255,255,0.12)" />
                           <line x1="28" y1="10" x2="28" y2={h - 22} stroke="rgba(255,255,255,0.12)" />
-                          <path d={mwpmPath} fill="none" stroke="#D4A992" strokeWidth="2" />
+                          <path d={mwpmPath} fill="none" stroke="#ff6e30" strokeWidth="2" />
                           <path d={jepaPath} fill="none" stroke="#83A793" strokeWidth="2.2" />
                           {pts.map((p, i) => (
                             <g key={p.physicalErrorPct}>
-                              <circle cx={px(i)} cy={py(p.mwpmLogicalErrorPct)} r="3" fill="#D4A992" />
+                              <circle cx={px(i)} cy={py(p.mwpmLogicalErrorPct)} r="3" fill="#ff6e30" />
                               <circle cx={px(i)} cy={py(p.jepaLogicalErrorPct)} r="3" fill="#83A793" />
                               <text
                                 x={px(i)}
@@ -2414,22 +2442,30 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
           </div>
         </div>
       </section>
+      </MobileAccordion>
 
       {onRunChaosDrill && (
-        <MeshChaosDrillPanel
-          hasOnlineNodes={superState.patches.length > 0}
-          onRunDrill={onRunChaosDrill}
-          onBootstrap={onSyncAllOnline}
-          onReplayFault={(fault) =>
-            onTriggerBitFlip(fault.nodeId, {
-              qubitIndex: fault.qubitIndex,
-              burstCount: fault.burst,
-              pauli: fault.pauli,
-              modeOverride: 'fault_injection',
-            })
-          }
-          onShareToChat={onDiscussInChat ? handleShareChaosToChat : undefined}
-        />
+        <MobileAccordion
+          title="Mesh Chaos Drill"
+          summary="Storm resilience"
+          defaultOpen={false}
+          desktopExpanded
+        >
+          <MeshChaosDrillPanel
+            hasOnlineNodes={superState.patches.length > 0}
+            onRunDrill={onRunChaosDrill}
+            onBootstrap={onSyncAllOnline}
+            onReplayFault={(fault) =>
+              onTriggerBitFlip(fault.nodeId, {
+                qubitIndex: fault.qubitIndex,
+                burstCount: fault.burst,
+                pauli: fault.pauli,
+                modeOverride: 'fault_injection',
+              })
+            }
+            onShareToChat={onDiscussInChat ? handleShareChaosToChat : undefined}
+          />
+        </MobileAccordion>
       )}
       </>
       )}

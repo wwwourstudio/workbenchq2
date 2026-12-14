@@ -102,7 +102,9 @@ type Listener = (d: KernelDiscovery) => void;
 const listeners = new Set<Listener>();
 const candidateListeners = new Set<(c: KernelCandidate[]) => void>();
 const CANDIDATES_KEY = 'workbench_kernel_candidates_v1';
+const DISMISSED_KEY = 'workbench_kernel_dismissed_v1';
 const MAX_CANDIDATES = 12;
+const MAX_DISMISSED = 48;
 
 export function onKernelDiscovered(fn: Listener): () => void {
   listeners.add(fn);
@@ -111,6 +113,24 @@ export function onKernelDiscovered(fn: Listener): () => void {
 
 export function emitKernelDiscovery(d: KernelDiscovery): void {
   for (const fn of listeners) fn(d);
+}
+
+function readDismissed(): string[] {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(DISMISSED_KEY) ?? '[]') as string[];
+    return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberDismissed(fingerprint: string): void {
+  try {
+    const prev = readDismissed().filter((fp) => fp !== fingerprint);
+    window.localStorage.setItem(DISMISSED_KEY, JSON.stringify([fingerprint, ...prev].slice(0, MAX_DISMISSED)));
+  } catch {
+    /* storage blocked */
+  }
 }
 
 export function listCandidates(): KernelCandidate[] {
@@ -145,7 +165,58 @@ export function candidatesFor(target: KernelTarget | null): KernelCandidate[] {
 }
 
 export function dismissCandidate(fingerprint: string): void {
+  rememberDismissed(fingerprint);
   saveCandidates(listCandidates().filter((c) => c.fingerprint !== fingerprint));
+}
+
+/**
+ * Evaluates a local candidate against the live registry: returns whether claiming it would
+ * genuinely solve an open kernel or discover an unrecorded regime (rather than returning `known`).
+ */
+export function evaluateCandidateAgainstRegistry(
+  candidate: KernelCandidate,
+  kernels: PublicKernel[],
+): { claimable: boolean; matchedTarget: PublicKernel | null } {
+  const matchedTarget =
+    kernels.find(
+      (k) =>
+        k.status !== 'solved' &&
+        k.target &&
+        meetsTarget(k.target, candidate.claim.envelope, candidate.claim.codes),
+    ) ?? null;
+  if (matchedTarget) {
+    return { claimable: true, matchedTarget };
+  }
+  const alreadyCovered = kernels.some(
+    (k) =>
+      k.status === 'solved' &&
+      (k.fingerprint === candidate.fingerprint ||
+        (k.proof.envelope &&
+          typeof k.proof.silentPct === 'number' &&
+          regimeCovers(
+            { envelope: k.proof.envelope, silentPct: k.proof.silentPct },
+            { envelope: candidate.envelope, silentPct: candidate.silentPct },
+          ))),
+  );
+  return { claimable: !alreadyCovered, matchedTarget: null };
+}
+
+/** Drops local candidates that are already covered by solved kernels in the registry. */
+export function pruneCoveredCandidates(kernels: PublicKernel[]): KernelCandidate[] {
+  const current = listCandidates();
+  const kept: KernelCandidate[] = [];
+  let changed = false;
+  for (const c of current) {
+    const { claimable } = evaluateCandidateAgainstRegistry(c, kernels);
+    if (claimable) {
+      kept.push(c);
+    } else {
+      rememberDismissed(c.fingerprint);
+      changed = true;
+    }
+  }
+  if (changed) saveCandidates(kept);
+  return kept;
 }
 
 /**
@@ -157,6 +228,8 @@ export function submitVerifiedWindow(receipt: ZeptoWindowReceipt, guardrailPasse
   const codes = receipt.transitions.map((t) => t.code);
   const fp = q15Fingerprint(receipt.envelope, codes);
   if (!fp) return;
+  // Do not re-queue a regime the user already dismissed or that was pruned as already known.
+  if (readDismissed().includes(fp)) return;
   const candidate: KernelCandidate = {
     fingerprint: fp,
     silentPct: silentPct(codes),

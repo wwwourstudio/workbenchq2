@@ -22,7 +22,9 @@ import {
 import { AddPasskeyButton } from './AddPasskeyButton';
 import { isPasskeyAccount, isVerifiedAccount } from '../lib/accountTrust';
 import { LocalWorkPanel } from './LocalWorkPanel';
+import { BillingPanel } from './payments/BillingPanel';
 import { GUEST_OWNER_ID } from '../services/localWorkStore';
+import { MobileAccordion } from './mobile/MobilePrimitives';
 import {
   ComputeBackendKind,
   ConnectedQpuNode,
@@ -199,28 +201,28 @@ const AccountProfileHeader: React.FC = () => {
   const [passkeyMessage, setPasskeyMessage] = useState<string | null>(null);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-6">
-      <div className="flex items-center gap-4">
+    <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-white/[0.08] pb-4 sm:pb-6">
+      <div className="flex items-center gap-3 sm:gap-4 min-w-0">
         {userProfile.photoUrl && /^https?:\/\//i.test(userProfile.photoUrl) ? (
           <img
             src={userProfile.photoUrl}
             alt={userProfile.displayName}
-            className="h-14 w-14 rounded-full object-cover ring-1 ring-white/20"
+            className="h-11 w-11 sm:h-14 sm:w-14 shrink-0 rounded-full object-cover ring-1 ring-white/20"
             referrerPolicy="no-referrer"
           />
         ) : (
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-control font-display text-xl font-semibold text-white">
+          <div className="flex h-11 w-11 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-full bg-control font-display text-lg sm:text-xl font-semibold text-white">
             {userProfile.displayName.charAt(0).toUpperCase()}
           </div>
         )}
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-white">
+        <div className="min-w-0">
+          <h1 className="truncate font-display text-lg sm:text-2xl font-semibold tracking-tight text-white">
             {userProfile.displayName}
           </h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#8E8E98]">
+          <div className="mt-0.5 sm:mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-[#8E8E98]">
             {!passkeyOnly && (
               <>
-                <span>{userProfile.email}</span>
+                <span className="truncate max-w-[200px] sm:max-w-none">{userProfile.email}</span>
                 <span aria-hidden="true">·</span>
               </>
             )}
@@ -231,13 +233,13 @@ const AccountProfileHeader: React.FC = () => {
             </span>
             <span aria-hidden="true">·</span>
             <span className={verified ? 'text-emerald-400' : 'text-amber-400'}>
-              {passkeyOnly ? 'Passkey Account' : verified ? 'Verified Account' : 'Email Verification Pending'}
+              {passkeyOnly ? 'Passkey' : verified ? 'Verified' : 'Unverified'}
             </span>
           </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
         <AddPasskeyButton onMessage={setPasskeyMessage} />
         {passkeyMessage && (
           <span role="status" className="basis-full text-[11.5px] text-[#A1A1AA]">
@@ -247,14 +249,14 @@ const AccountProfileHeader: React.FC = () => {
         <button
           type="button"
           onClick={onOpenPricing}
-          className="rounded-lg border border-white/[0.14] bg-[#111116] px-4 py-2 text-xs font-medium text-white transition-colors hover:border-white/30"
+          className="min-h-[40px] sm:min-h-0 flex-1 sm:flex-initial rounded-lg border border-white/[0.14] bg-[#111116] px-3.5 sm:px-4 py-2 text-xs font-medium text-white transition-colors hover:border-white/30"
         >
           Manage Plan
         </button>
         <button
           type="button"
           onClick={() => void onSignOut()}
-          className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-[#160B0D] px-3.5 py-2 text-xs font-medium text-rose-200 transition-colors hover:border-rose-500/60"
+          className="flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-[#160B0D] px-3.5 py-2 text-xs font-medium text-rose-200 transition-colors hover:border-rose-500/60"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span>Sign out</span>
@@ -415,7 +417,7 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
 
   return (
     <AccountSettingsContext.Provider value={accountContextValue}>
-      <div className="mx-auto max-w-[1320px] space-y-5 sm:space-y-6 px-4 py-4 sm:px-6 sm:py-7">
+      <div className="mx-auto max-w-[1320px] space-y-4 sm:space-y-6 px-3 py-3 sm:px-6 sm:py-7">
         {/* Header Profile Summary */}
         <AccountProfileHeader />
 
@@ -489,11 +491,11 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
 
       {/* SECTION 1: ACCOUNT & PLAN */}
       {section === 'account' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-6 lg:col-span-7">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+          <div className="space-y-4 sm:space-y-6 lg:col-span-7">
             <form
               onSubmit={(e) => void handleSaveName(e)}
-              className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-5 space-y-4"
+              className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-3.5 sm:p-5 space-y-3.5 sm:space-y-4"
             >
               <h2 className="font-display text-base font-semibold text-white">
                 Identity &amp; Security
@@ -579,84 +581,92 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
             </form>
 
             {/* Saved Cloud Workspaces */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-white">
-                    Saved Cloud Workspaces ({savedWorkspaces.length})
-                  </h2>
-                  <p className="mt-0.5 text-xs text-[#8E8E98]">
-                    Restore saved OpenQASM 3.0 circuits, Q15 envelopes, and distilled weights.
-                  </p>
+            <MobileAccordion
+              title={`Saved Cloud Workspaces (${savedWorkspaces.length})`}
+              summary="Snapshots & restore"
+              desktopExpanded
+              defaultOpen={false}
+            >
+              <div className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
+                <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-semibold text-white">
+                      Saved Cloud Workspaces ({savedWorkspaces.length})
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#8E8E98]">
+                      Restore saved OpenQASM 3.0 circuits, Q15 envelopes, and distilled weights.
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              <form onSubmit={(e) => void handleSaveWs(e)} className="flex gap-2">
-                <input
-                  type="text"
-                  value={newWorkspaceName}
-                  onChange={(e) => setNewWorkspaceName(e.target.value)}
-                  placeholder="Name current circuit & envelope snapshot..."
-                  className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#111319] px-3 py-2 text-xs text-white placeholder-[#52525B] focus:border-accent focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={savingWorkspace}
-                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141419] px-3.5 py-2 text-xs font-medium text-white hover:border-accent disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{savingWorkspace ? 'Saving...' : 'Save Snapshot'}</span>
-                </button>
-              </form>
+                <form onSubmit={(e) => void handleSaveWs(e)} className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newWorkspaceName}
+                    onChange={(e) => setNewWorkspaceName(e.target.value)}
+                    placeholder="Name current circuit & envelope snapshot..."
+                    className="min-h-[40px] sm:min-h-0 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#111319] px-3 py-2 text-xs text-white placeholder-[#52525B] focus:border-accent focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingWorkspace}
+                    className="flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141419] px-3.5 py-2 text-xs font-medium text-white hover:border-accent disabled:opacity-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{savingWorkspace ? 'Saving...' : 'Save Snapshot'}</span>
+                  </button>
+                </form>
 
-              {savedWorkspaces.length === 0 ? (
-                <div className="rounded-lg border border-white/[0.06] bg-[#111319] p-4 text-xs text-[#6B6B76]">
-                  No cloud workspaces saved yet. Save your active circuit and Q15 parameters above.
-                </div>
-              ) : (
-                <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.07] bg-[#111319]">
-                  {savedWorkspaces.map((ws) => (
-                    <div
-                      key={ws.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-white">{ws.name}</div>
-                        <div className="mt-0.5 font-mono text-[11px] text-[#8E8E98] tabular-nums">
-                          {ws.presetId} · eps_q15={ws.epsQ15} · delta={ws.maxDeltaQ15} · resync={ws.maxResyncTicks}
+                {savedWorkspaces.length === 0 ? (
+                  <div className="rounded-lg border border-white/[0.06] bg-[#111319] p-3.5 sm:p-4 text-xs text-[#6B6B76]">
+                    No cloud workspaces saved yet. Save your active circuit and Q15 parameters above.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.07] bg-[#111319]">
+                    {savedWorkspaces.map((ws) => (
+                      <div
+                        key={ws.id}
+                        className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-4 py-2.5 sm:py-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-semibold text-white">{ws.name}</div>
+                          <div className="mt-0.5 truncate font-mono text-[11px] text-[#8E8E98] tabular-nums">
+                            {ws.presetId} · eps_q15={ws.epsQ15} · delta={ws.maxDeltaQ15} · resync={ws.maxResyncTicks}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onLoadWorkspace(ws)}
-                          className="flex items-center gap-1.5 rounded-md border border-white/[0.12] px-3 py-1.5 text-xs font-medium text-white hover:border-accent"
-                        >
-                          <FolderOpen className="h-3.5 w-3.5" />
-                          <span>Load</span>
-                        </button>
-                        {onDeleteWorkspace && (
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => void onDeleteWorkspace(ws.id)}
-                            className="flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.1] text-[#8E8E98] transition-colors hover:border-rose-500/40 hover:text-rose-400"
-                            title={`Delete ${ws.name}`}
-                            aria-label={`Delete workspace ${ws.name}`}
+                            onClick={() => onLoadWorkspace(ws)}
+                            className="flex items-center gap-1.5 rounded-md border border-white/[0.12] px-3 py-1.5 text-xs font-medium text-white hover:border-accent"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <FolderOpen className="h-3.5 w-3.5" />
+                            <span>Load</span>
                           </button>
-                        )}
+                          {onDeleteWorkspace && (
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteWorkspace(ws.id)}
+                              className="flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.1] text-[#8E8E98] transition-colors hover:border-rose-500/40 hover:text-rose-400"
+                              title={`Delete ${ws.name}`}
+                              aria-label={`Delete workspace ${ws.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </MobileAccordion>
           </div>
 
           {/* Right Column: Membership, Token Pool & PAYG Top-Ups */}
-          <div className="space-y-6 lg:col-span-5">
-            <div className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-5 space-y-4">
+          <div className="space-y-4 sm:space-y-6 lg:col-span-5">
+            <BillingPanel />
+            <div className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-base font-semibold text-white">
                   Membership &amp; Token Pool
@@ -763,28 +773,35 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-5 space-y-2.5 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-white">
-                <MailCheck className="h-4 w-4 text-emerald-400" />
-                <span>Account Diagnostics</span>
+            <MobileAccordion
+              title="Account Diagnostics"
+              summary={forceCpu ? 'CPU forced' : backend}
+              desktopExpanded
+              defaultOpen={false}
+            >
+              <div className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-3.5 sm:p-5 space-y-2.5 text-xs">
+                <div className="hidden md:flex items-center gap-2 font-semibold text-white">
+                  <MailCheck className="h-4 w-4 text-emerald-400" />
+                  <span>Account Diagnostics</span>
+                </div>
+                <div className="flex justify-between text-[#8E8E98]">
+                  <span>User ID</span>
+                  <span className="font-mono text-[#D4D4DC]">{userProfile.uid.slice(0, 14)}...</span>
+                </div>
+                <div className="flex justify-between text-[#8E8E98]">
+                  <span>Subscription Status</span>
+                  <span className={`font-mono ${memberActive ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {userProfile.subscriptionStatus}
+                  </span>
+                </div>
+                <div className="flex justify-between text-[#8E8E98]">
+                  <span>Active Compute Backend</span>
+                  <span className="font-mono text-white">
+                    {forceCpu ? 'cpu (forced)' : backend}
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between text-[#8E8E98]">
-                <span>User ID</span>
-                <span className="font-mono text-[#D4D4DC]">{userProfile.uid.slice(0, 14)}...</span>
-              </div>
-              <div className="flex justify-between text-[#8E8E98]">
-                <span>Subscription Status</span>
-                <span className={`font-mono ${memberActive ? 'text-emerald-400' : 'text-amber-300'}`}>
-                  {userProfile.subscriptionStatus}
-                </span>
-              </div>
-              <div className="flex justify-between text-[#8E8E98]">
-                <span>Active Compute Backend</span>
-                <span className="font-mono text-white">
-                  {forceCpu ? 'cpu (forced)' : backend}
-                </span>
-              </div>
-            </div>
+            </MobileAccordion>
           </div>
         </div>
       )}

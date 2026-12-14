@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Command,
@@ -9,8 +9,10 @@ import {
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   StepForward,
 } from 'lucide-react';
+import { MobileBottomSheet } from './mobile/MobilePrimitives';
 import {
   ComputeBackendKind,
   ConnectedQpuNode,
@@ -66,6 +68,8 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
   onOpenMeshSync,
   onExportBundle,
 }) => {
+  const [mobileControlsOpen, setMobileControlsOpen] = useState(false);
+
   const activePreset =
     envelope.epsQ15 === ENVELOPE_PRESETS.tight.epsQ15
       ? 'tight'
@@ -76,10 +80,50 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
   const isCpuMode = forceCpu || backend === 'cpu';
   const syncedNodes = fleetNodes.filter((n) => n.status === 'synced');
   const totalQubits = syncedNodes.reduce((acc, n) => acc + n.qubitCapacity, 0);
+  const presetLabel = COMPACT_PRESETS.find((p) => p.key === activePreset)?.label ?? 'Balanced';
 
   return (
     <div className="relative border-b border-white/[0.07] bg-[#101218]/95 backdrop-blur-md">
-      <div className="no-scrollbar mx-auto flex h-[50px] max-w-[1440px] flex-nowrap items-center justify-between gap-3 overflow-x-auto snap-x px-3 pr-8 sm:px-5 text-xs">
+      {/* Compact Mobile Transport Bar (< md) */}
+      <div className="flex h-12 items-center justify-between gap-2 px-3 md:hidden">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors active:scale-[0.97] ${
+              isPlaying
+                ? 'bg-[#ff4d00] text-white'
+                : 'border border-white/[0.1] bg-[#161922] text-[#E4E6EE]'
+            }`}
+          >
+            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            <span>{isPlaying ? 'Live' : 'Paused'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onStepOnce}
+            aria-label="Step one tick"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-white/[0.08] bg-[#161922] text-[#C8CDD9] active:scale-[0.97]"
+          >
+            <StepForward className="h-4 w-4" />
+          </button>
+          <span className="ml-1 truncate font-mono text-[11px] tabular-nums text-[#8E94A4]">
+            {presetLabel} · {envelope.batchWindowTicks}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setMobileControlsOpen(true)}
+          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#161922] px-3 text-xs font-medium text-white active:scale-[0.97]"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5 text-[#ff6e30]" />
+          <span>Controls</span>
+        </button>
+      </div>
+
+      {/* Desktop Full Toolbar (md+) */}
+      <div className="no-scrollbar mx-auto hidden h-[50px] max-w-[1440px] flex-nowrap items-center justify-between gap-3 overflow-x-auto snap-x px-3 pr-8 sm:px-5 text-xs md:flex">
         {/* Left Zone: Unified Transport Dock + Compute Engine + Live Clock */}
         <div className="flex shrink-0 items-center gap-2.5">
           {/* Segmented Transport Dock */}
@@ -286,11 +330,150 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
         </div>
       </div>
 
-      {/* Subtle right-edge scroll fade on small screens */}
+      {/* Subtle right-edge scroll fade on tablet */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[#101218] via-[#101218]/80 to-transparent lg:hidden"
+        className="pointer-events-none hidden md:block lg:hidden absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[#101218] via-[#101218]/80 to-transparent"
       />
+
+      {/* Mobile Simulation & Envelope Controls Bottom Sheet */}
+      <MobileBottomSheet
+        open={mobileControlsOpen}
+        onClose={() => setMobileControlsOpen(false)}
+        title="Simulation Controls"
+        subtitle={
+          latestReport
+            ? `Tick ${latestReport.tick} · ${latestReport.executionUs.toFixed(0)} µs · ${isCpuMode ? 'CPU Q15' : 'WebGPU'}`
+            : isCpuMode
+            ? 'Deterministic CPU Q15 Kernel'
+            : 'WebGPU Compute Stream'
+        }
+      >
+        <div className="space-y-4">
+          {/* Stream Transport & Engine */}
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold ${
+                isPlaying
+                  ? 'bg-[#ff4d00] text-white'
+                  : 'border border-white/[0.1] bg-[#181B24] text-white'
+              }`}
+            >
+              {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              <span>{isPlaying ? 'Pause' : 'Play'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onStepOnce}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#181B24] text-xs font-medium text-[#D6DAE6]"
+            >
+              <StepForward className="h-4 w-4" />
+              <span>Step</span>
+            </button>
+            <button
+              type="button"
+              onClick={onReset}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#181B24] text-xs font-medium text-[#D6DAE6]"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>Reset</span>
+            </button>
+          </div>
+
+          {/* Envelope Preset */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-medium text-[#8E94A4]">Gate Envelope Profile</div>
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/[0.08] bg-[#0D1017] p-1">
+              {COMPACT_PRESETS.map((item) => {
+                const active = activePreset === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => onApplyPreset(item.key)}
+                    className={`min-h-[40px] rounded-lg text-xs font-medium transition-colors ${
+                      active ? 'bg-white/[0.12] text-white' : 'text-[#8B91A2]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Batch Window */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-medium text-[#8E94A4]">Batch Window (Ticks)</div>
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/[0.08] bg-[#0D1017] p-1 font-mono text-xs">
+              {[64, 256, 1024].map((w) => {
+                const active = envelope.batchWindowTicks === w;
+                return (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => onChangeBatchWindow(w)}
+                    className={`min-h-[40px] rounded-lg tabular-nums transition-colors ${
+                      active ? 'bg-[#ff4d00]/20 text-white font-semibold' : 'text-[#8B91A2]'
+                    }`}
+                  >
+                    {w}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Compute Engine & 3D/2D Mode */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onToggleForceCpu}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#181B24] px-3 font-mono text-xs text-white"
+            >
+              <Cpu className={`h-4 w-4 ${isCpuMode ? 'text-[#ff6e30]' : 'text-emerald-400'}`} />
+              <span>{isCpuMode ? 'CPU Q15' : 'WebGPU'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleViewMode}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#181B24] px-3 text-xs font-medium text-white"
+            >
+              {viewMode3D ? <Box className="h-4 w-4 text-[#ff6e30]" /> : <Grid2x2 className="h-4 w-4 text-[#ff6e30]" />}
+              <span>{viewMode3D ? '3D Lattice' : '2D Matrix'}</span>
+            </button>
+          </div>
+
+          {/* Mesh, Export, Command Palette */}
+          <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileControlsOpen(false);
+                if (syncedNodes.length > 0) onOpenMeshSync();
+                else onOpenQpuConnect();
+              }}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#181B24] px-3 text-xs font-medium text-[#D6DAE6]"
+            >
+              <Network className="h-4 w-4 text-emerald-400" />
+              <span>{syncedNodes.length > 0 ? `${syncedNodes.length} QPU · ${totalQubits}Q` : 'Connect QPU'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileControlsOpen(false);
+                onExportBundle();
+              }}
+              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#181B24] px-3 text-xs font-medium text-[#D6DAE6]"
+            >
+              <Download className="h-4 w-4 text-[#9BA1B0]" />
+              <span>Export Audit</span>
+            </button>
+          </div>
+        </div>
+      </MobileBottomSheet>
     </div>
   );
 };

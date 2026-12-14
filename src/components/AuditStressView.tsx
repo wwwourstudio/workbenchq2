@@ -30,6 +30,7 @@ import {
   LEAN_THEOREMS,
   evaluateLeanVerificationSuite,
   generateProductionArtifacts,
+  leanCiProof,
 } from '../engine/leanSpecs';
 import {
   computeLocalKummerWitnesses,
@@ -53,6 +54,7 @@ import {
   StudioPanelExpandButton,
   StudioQirTelemetryModal,
 } from './StudioQirTelemetryModal';
+import { MobileAccordion } from './mobile/MobilePrimitives';
 
 
 /** Text for a window's Groth16 receipt; only `verified` means a proof checked. */
@@ -364,7 +366,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
     });
     onRecordJournalEvent?.(
       'lean_audit',
-      `Lean 4 audit: ${leanSuite.passedCount}/${leanSuite.totalCount} proofs verified · ${leanSuite.sorryAxCount} sorryAx · eps=${envelope.epsQ15} clamp=±${envelope.maxDeltaQ15}`,
+      `Proof audit: ${leanSuite.ciProvedCount} proved in CI, ${leanSuite.passedCount}/${leanSuite.totalCount} live checks pass · ${leanSuite.sorryAxCount} sorryAx · eps=${envelope.epsQ15} clamp=±${envelope.maxDeltaQ15}`,
       leanSuite.auditDigestHex,
     );
   };
@@ -429,10 +431,10 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
       : null;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5 sm:space-y-5">
       {/* Compact Studio Header + Consolidated 3-Tab Switcher + 4-Metric Telemetry Strip */}
       <section className="wb-studio-panel overflow-hidden rounded-xl border border-white/[0.085] bg-[#181A21]/92">
-        <div className="flex flex-col gap-3 border-b border-white/[0.07] px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 border-b border-white/[0.07] px-3.5 py-3 sm:px-5 sm:py-3.5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               <h1 className="font-display text-base sm:text-lg font-semibold tracking-tight text-white whitespace-nowrap">
@@ -485,27 +487,32 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
 
         {/* 4-Metric Hairline Telemetry Strip */}
         <div className="grid grid-cols-2 divide-y divide-white/[0.06] font-mono tabular-nums sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-          <div className="min-w-0 px-4 py-3 sm:px-5">
-            <div className="text-[11px] text-[#8E8E98]">Lean 4 Theorems</div>
-            <div className={`mt-0.5 truncate text-sm font-semibold ${leanSuite.allPassed ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {leanSuite.passedCount}/{leanSuite.totalCount} verified
+          <div className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3">
+            <div className="text-[11px] text-[#8E8E98]">Theorems</div>
+            <div
+              className={`mt-0.5 truncate text-sm font-semibold ${leanSuite.allPassed ? 'text-emerald-400' : 'text-rose-400'}`}
+              title="Proved in CI = a matching theorem in lean/Library/Core/Q15Bounds.lean is built by lake build on every push. Live check = the statement's runtime witness holds on the current state; its Lean source is shown but not compiled."
+            >
+              {leanSuite.ciProvedCount} proved in CI
             </div>
             <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              {leanSuite.sorryAxCount} sorryAx · {leanSuite.allPassed ? 'Sound' : 'Blocked'}
+              {leanSuite.passedCount}/{leanSuite.totalCount} live checks · {leanSuite.sorryAxCount} sorryAx
             </div>
           </div>
 
-          <div className="min-w-0 px-4 py-3 sm:px-5">
+          <div className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3">
             <div className="text-[11px] text-[#8E8E98]">Federated Statechain</div>
             <div className={`mt-0.5 truncate text-sm font-semibold ${anyFaultActive ? 'text-rose-400' : 'text-emerald-400'}`}>
-              {anyFaultActive ? 'Fault Detected' : '3/3 Synced'}
+              {anyFaultActive
+                ? `Fault · ${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} synced`
+                : `${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} Synced`}
             </div>
             <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
               {sealedWindows.length} sealed windows · Gen {distillationGen}
             </div>
           </div>
 
-          <div className="min-w-0 px-4 py-3 sm:px-5">
+          <div className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3">
             <div className="text-[11px] text-[#8E8E98]">200k Stress &amp; Freivalds</div>
             <div className="mt-0.5 truncate text-sm font-semibold text-white">
               {stressRunning
@@ -519,7 +526,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
             </div>
           </div>
 
-          <div className="min-w-0 px-4 py-3 sm:px-5">
+          <div className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3">
             <div className="text-[11px] text-[#8E8E98]">SEQ:HASH Journal</div>
             <div className={`mt-0.5 truncate text-sm font-semibold ${journalCheck.valid ? 'text-white' : 'text-rose-400'}`}>
               {displayedJournal.length} entries · {journalCheck.valid ? 'Intact' : 'Tampered'}
@@ -606,7 +613,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               {lastAuditRun && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-4 py-2 font-mono text-xs text-emerald-300 tabular-nums">
                   <span>
-                    Axiom audit logged to dispatch journal at {lastAuditRun.timestamp}: {lastAuditRun.passedCount}/{lastAuditRun.totalCount} verified · {lastAuditRun.sorryAxCount} sorryAx
+                    Axiom audit logged to dispatch journal at {lastAuditRun.timestamp}: {lastAuditRun.passedCount}/{lastAuditRun.totalCount} live checks pass · {lastAuditRun.sorryAxCount} sorryAx
                   </span>
                   <span className="text-[11px] text-emerald-200/80">
                     0x{lastAuditRun.digest.slice(0, 16)}
@@ -619,9 +626,9 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
             {/* LEFT COLUMN (5 cols): Scannable Theorem List + Global #print axioms Footprint */}
             <div className="rounded-xl border border-white/[0.085] bg-[#161820] lg:col-span-5">
               {/* Category Filter Strip */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-3 sm:px-5 sm:py-3.5">
                 <span className="text-xs font-semibold text-white">Formal Theorems</span>
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="no-scrollbar flex flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto">
                   {(['all', 'q15_bounds', 'closed_loop', 'analysis'] as const).map((cat) => (
                     <button
                       key={cat}
@@ -640,7 +647,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               </div>
 
               {/* Clean Hairline Theorem Rows */}
-              <div className="divide-y divide-white/[0.06]">
+              <div className="max-h-[280px] lg:max-h-none divide-y divide-white/[0.06] overflow-y-auto">
                 {filteredEvaluations.map((ev) => {
                   const isSelected = ev.theorem.id === activeEvaluation.theorem.id;
                   const axiomSummary = !ev.axiomClean
@@ -676,7 +683,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
 
                         <div className="shrink-0 text-right font-mono text-[11px] tabular-nums">
                           <div className={ev.passed ? 'text-emerald-400' : 'text-rose-400'}>
-                            {ev.passed ? 'PASS' : 'FAIL'}
+                            {ev.passed ? (leanCiProof(ev.theorem.id) ? 'CI PROOF' : 'LIVE CHECK') : 'FAIL'}
                           </div>
                           <div
                             className={`mt-0.5 text-[10.5px] ${
@@ -693,77 +700,86 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               </div>
 
               {/* Global #print axioms Footprint Ledger */}
-              <div className="border-t border-white/[0.08] px-5 py-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">
-                    Global #print axioms Footprint
-                  </span>
-                  <span className="font-mono text-[11px] tabular-nums text-[#8E8E98]">
-                    {leanSuite.totalCount} checked
-                  </span>
-                </div>
+              <div className="border-t border-white/[0.08] md:px-5 md:py-4">
+                <MobileAccordion
+                  title="Global #print axioms Footprint"
+                  summary={`${leanSuite.totalCount} checked`}
+                  desktopExpanded
+                  defaultOpen={false}
+                >
+                  <div className="px-3.5 py-3 md:p-0">
+                    <div className="hidden md:flex items-center justify-between">
+                      <span className="text-xs font-semibold text-white">
+                        Global #print axioms Footprint
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-[#8E8E98]">
+                        {leanSuite.totalCount} checked
+                      </span>
+                    </div>
 
-                <div className="mt-3 divide-y divide-white/[0.06] font-mono text-[11px] tabular-nums">
-                  {leanSuite.axiomLedger.map((ax) => {
-                    const isViolation = !ax.allowed && ax.usedByCount > 0;
-                    return (
-                      <div
-                        key={ax.name}
-                        className="flex items-center justify-between gap-3 py-2"
-                      >
-                        <div className="min-w-0">
+                    <div className="md:mt-3 divide-y divide-white/[0.06] font-mono text-[11px] tabular-nums">
+                      {leanSuite.axiomLedger.map((ax) => {
+                        const isViolation = !ax.allowed && ax.usedByCount > 0;
+                        return (
                           <div
-                            className={
-                              isViolation
-                                ? 'font-semibold text-rose-400'
-                                : ax.allowed
-                                ? 'text-white'
-                                : 'text-emerald-400'
-                            }
+                            key={ax.name}
+                            className="flex items-center justify-between gap-3 py-2"
                           >
-                            {ax.name}
+                            <div className="min-w-0">
+                              <div
+                                className={
+                                  isViolation
+                                    ? 'font-semibold text-rose-400'
+                                    : ax.allowed
+                                    ? 'text-white'
+                                    : 'text-emerald-400'
+                                }
+                              >
+                                {ax.name}
+                              </div>
+                              <div className="truncate font-sans text-[11px] text-[#8E8E98]">
+                                {ax.role}
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div
+                                className={
+                                  isViolation
+                                    ? 'font-semibold text-rose-400'
+                                    : !ax.allowed
+                                    ? 'text-emerald-400'
+                                    : 'text-[#D4D4DC]'
+                                }
+                              >
+                                {isViolation
+                                  ? `BLOCKED (${ax.usedByCount})`
+                                  : !ax.allowed
+                                  ? '0 Detected'
+                                  : `${ax.usedByCount}/${leanSuite.totalCount}`}
+                              </div>
+                              <div className="text-[10px] text-[#6B6B76]">
+                                {ax.allowed ? 'Standard' : 'Forbidden'}
+                              </div>
+                            </div>
                           </div>
-                          <div className="truncate font-sans text-[11px] text-[#8E8E98]">
-                            {ax.role}
-                          </div>
-                        </div>
-                        <div className="shrink-0 text-right">
-                          <div
-                            className={
-                              isViolation
-                                ? 'font-semibold text-rose-400'
-                                : !ax.allowed
-                                ? 'text-emerald-400'
-                                : 'text-[#D4D4DC]'
-                            }
-                          >
-                            {isViolation
-                              ? `BLOCKED (${ax.usedByCount})`
-                              : !ax.allowed
-                              ? '0 Detected'
-                              : `${ax.usedByCount}/${leanSuite.totalCount}`}
-                          </div>
-                          <div className="text-[10px] text-[#6B6B76]">
-                            {ax.allowed ? 'Standard' : 'Forbidden'}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </MobileAccordion>
               </div>
             </div>
 
             {/* RIGHT COLUMN (7 cols): Active Theorem Witness, Proof & #print axioms, Live Bounds Sandbox */}
             <div className="rounded-xl border border-white/[0.085] bg-[#161820] lg:col-span-7">
               {/* Selected Theorem Title & Plain-English Guarantee */}
-              <div className="border-b border-white/[0.08] px-6 py-5">
+              <div className="border-b border-white/[0.08] px-3.5 py-4 sm:px-6 sm:py-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="font-mono text-[11px] text-emphasis">
                       {activeEvaluation.theorem.module}.{activeEvaluation.theorem.name}
                     </div>
-                    <h3 className="mt-1 font-display text-lg font-semibold text-white">
+                    <h3 className="mt-1 font-display text-base sm:text-lg font-semibold text-white">
                       {activeEvaluation.theorem.title}
                     </h3>
                   </div>
@@ -775,7 +791,9 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       }
                     >
                       {activeEvaluation.passed
-                        ? '✓ Proof & Live Witness Valid'
+                        ? leanCiProof(activeEvaluation.theorem.id)
+                          ? `✓ Proved in CI (${leanCiProof(activeEvaluation.theorem.id)!.theorem}) · live witness holds`
+                          : '✓ Live witness holds · Lean source not compiled'
                         : !activeEvaluation.axiomClean
                         ? '✕ Rejected: sorryAx Detected'
                         : '✕ Runtime Witness Violation'}
@@ -789,7 +807,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
 
                 {/* Live Runtime Witness Readout (3-column hairline grid) */}
                 <div className="mt-4 grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.08] sm:grid-cols-3 font-mono tabular-nums">
-                  <div className="bg-[#111319] px-4 py-3">
+                  <div className="bg-[#111319] px-3.5 py-2.5 sm:px-4 sm:py-3">
                     <div className="text-[10.5px] text-[#8E8E98]">
                       {activeEvaluation.observedLabel}
                     </div>
@@ -797,7 +815,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       {activeEvaluation.observedValue}
                     </div>
                   </div>
-                  <div className="bg-[#111319] px-4 py-3">
+                  <div className="bg-[#111319] px-3.5 py-2.5 sm:px-4 sm:py-3">
                     <div className="text-[10.5px] text-[#8E8E98]">
                       {activeEvaluation.boundLabel}
                     </div>
@@ -805,7 +823,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       {activeEvaluation.boundValue}
                     </div>
                   </div>
-                  <div className="bg-[#111319] px-4 py-3">
+                  <div className="bg-[#111319] px-3.5 py-2.5 sm:px-4 sm:py-3">
                     <div className="text-[10.5px] text-[#8E8E98]">Live Margin &amp; Axiom Gate</div>
                     <div
                       className={`mt-1 text-xs font-medium ${
@@ -819,8 +837,8 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               </div>
 
               {/* Inspector Mode Tabs */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-6 py-3">
-                <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] px-3.5 py-2.5 sm:px-6 sm:py-3">
+                <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto">
                   {(
                     [
                       { id: 'proof_axioms', label: 'Proof & #print axioms' },
@@ -1228,7 +1246,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
           {stressMode === 'monte_carlo' && (
             <div className="space-y-5">
               {/* 200,000-Trial Heavy-Tail Monte Carlo Lab + Closed-Loop Auto-Distiller (Promoted First) */}
-              <div className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-5">
+              <div className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-3.5 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 className="font-display text-base font-semibold text-white">
@@ -1366,7 +1384,13 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               </div>
 
               {/* 3-Node Federated Causal Statechain + Fault Injection */}
-              <div className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-5">
+              <MobileAccordion
+                title="3-Node Federated Causal PQC Statechain"
+                summary={anyFaultActive ? 'Fault detected' : `${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} synced`}
+                desktopExpanded
+                defaultOpen={false}
+              >
+              <div className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-3.5 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="font-display text-base font-semibold text-white">
@@ -1507,6 +1531,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   </table>
                 </div>
               </div>
+              </MobileAccordion>
             </div>
           )}
 
@@ -1825,7 +1850,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
-              <div className="flex flex-wrap items-center gap-1 rounded-lg bg-white/[0.04] p-1">
+              <div className="no-scrollbar flex w-full sm:w-auto flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto rounded-lg bg-white/[0.04] p-1">
                 {(
                   [
                     { id: 'all', label: `All (${DEEPMIND_ECOSYSTEM_REPOS.length})` },

@@ -137,7 +137,7 @@ export function getVendorBrandMeta(
       return {
         key: 'dwave',
         companyName: 'D-Wave Quantum',
-        accentHex: '#D4A992',
+        accentHex: '#ff6e30',
         accentRgb: '245, 158, 11',
         frameBgClass: 'bg-amber-500/14',
         frameBorderClass: 'border-amber-400/35',
@@ -157,7 +157,7 @@ export function getVendorBrandMeta(
       return {
         key: 'workbenchq',
         companyName: 'WorkBenchQ',
-        accentHex: '#B68D76',
+        accentHex: '#ff4d00',
         accentRgb: '255, 85, 22',
         frameBgClass: 'bg-tint',
         frameBorderClass: 'border-line-strong',
@@ -199,7 +199,7 @@ const VendorMarkSvg: React.FC<{ brandKey: string; className?: string }> = ({
           <path d="M12 4.5L18.5 12L12 19.5L5.5 12Z" stroke="#ABAFB7" strokeWidth="1.7" />
           <circle cx="12" cy="4.5" r="1.8" fill="#9EA3AA" />
           <circle cx="18.5" cy="12" r="1.8" fill="#9ABFAA" />
-          <circle cx="12" cy="19.5" r="1.8" fill="#EBBFA7" />
+          <circle cx="12" cy="19.5" r="1.8" fill="#ff9c6e" />
           <circle cx="5.5" cy="12" r="1.8" fill="#C19780" />
           <circle cx="12" cy="12" r="1.7" fill="#E0F2FE" />
         </svg>
@@ -278,7 +278,7 @@ const VendorMarkSvg: React.FC<{ brandKey: string; className?: string }> = ({
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
           <path
             d="M3.5 14C6 8 8.5 8 11 12C13.5 16 16 16 20.5 8.5"
-            stroke="#EBBFA7"
+            stroke="#ff9c6e"
             strokeWidth="2.1"
             strokeLinecap="round"
           />
@@ -288,15 +288,15 @@ const VendorMarkSvg: React.FC<{ brandKey: string; className?: string }> = ({
     case 'aws_braket':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <path d="M7.5 6L4 12L7.5 18M16.5 6L20 12L16.5 18" stroke="#EBBFA7" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M7.5 6L4 12L7.5 18M16.5 6L20 12L16.5 18" stroke="#ff9c6e" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
           <circle cx="12" cy="12" r="2.2" fill="#D5AA93" />
         </svg>
       );
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <rect x="5" y="5" width="14" height="14" rx="3" stroke="#D0A58E" strokeWidth="1.8" />
-          <circle cx="12" cy="12" r="2.5" fill="#B68D76" />
+          <rect x="5" y="5" width="14" height="14" rx="3" stroke="#ff6e30" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="2.5" fill="#ff4d00" />
         </svg>
       );
   }

@@ -1,29 +1,37 @@
 /**
- * Money types shared by every paid flow in WorkBenchQ (Kernels of Truth bounties, the QPU shot
- * marketplace). Amounts are whole US cents.
+ * Money types shared by every paid flow in WorkBenchQ (plans, QPU token packs, the QPU shot
+ * marketplace, Kernels of Truth bounties). Amounts are whole US cents.
  *
- * Nothing here moves money. No payment provider is integrated: every flow is pledge-only until
- * Nathan approves a provider, so `PaymentProvider` is `null` and `charged` is always `false`.
+ * Nothing here moves money. Card payments are processed by PayPal (server/payments/*) when the
+ * server has PayPal credentials; without them every flow stays a free preview or a pledge, with
+ * `provider: null` and `charged: false`.
  */
 
 export type Cents = number;
 
-/** The provider that would charge a pledge. `null` until one is approved and integrated. */
-export type PaymentProvider = null;
+/** The payment processor. `null` for previews and pledges that were never charged. */
+export type PaymentProvider = 'paypal' | null;
+
+/** Named in the checkout, receipts, Terms and Privacy Policy. */
+export const PAYMENT_PROCESSOR_NAME = 'PayPal';
 
 /**
  * Life of escrowed money.
  * - pledged: promised by the sponsor, not collected.
- * - held: collected and held in escrow (needs a provider; unused today).
+ * - held: charged to the sponsor's card and held by the platform until the proof verifies.
  * - awarded: the work was verified and the money is owed to the solver.
- * - released: paid out to the solver, minus the platform fee (needs a provider; unused today).
- * - refunded: returned to the sponsor, e.g. the problem expired unsolved (needs a provider).
+ * - released: credited to the solver's balance, minus the platform fee (withdrawable by payout).
+ * - refunded: returned to the sponsor, e.g. the problem expired unsolved.
  */
 export type EscrowState = 'pledged' | 'held' | 'awarded' | 'released' | 'refunded';
 
 export interface PaymentRecord {
   provider: PaymentProvider;
-  charged: false;
+  charged: boolean;
+  /** PayPal order and capture ids, when charged. */
+  orderId?: string;
+  captureId?: string;
+  refundId?: string;
 }
 
 export const NO_PAYMENT: PaymentRecord = Object.freeze({ provider: null, charged: false }) as PaymentRecord;
@@ -34,8 +42,13 @@ export const PLATFORM_FEE_BPS = {
   kernel_bounty: 1000,
   /** Taker fee on peer-to-peer resale of QPU shot allocations. */
   qpu_trade: 500,
-  /** Primary spot buys of QPU shots: the platform share (the QPU API gets the rest). */
+  /**
+   * Broker fee on QPU token packs and primary spot buys of QPU shots. The other 75% is owed to
+   * the quantum computer company that runs the shots (Nathan chose 25%, 2026-12-13).
+   */
   qpu_spot: 2500,
+  /** Plans are platform revenue: the whole charge is the platform's. */
+  plan: 10_000,
 } as const;
 
 export type FeeProduct = keyof typeof PLATFORM_FEE_BPS;
@@ -63,4 +76,26 @@ export function formatUsdShort(cents: Cents): string {
   if (d >= 1_000_000) return `$${(d / 1_000_000).toFixed(d >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
   if (d >= 1_000) return `$${(d / 1_000).toFixed(d >= 10_000 ? 0 : 1).replace(/\.0$/, '')}k`;
   return formatUsd(cents);
+}
+
+/**
+ * Splits a broker charge across the QPU companies that will run the work, pro rata by their
+ * wholesale weight. Returns whole cents that sum exactly to `providerCents`.
+ */
+export function splitProRata(providerCents: Cents, weights: Record<string, number>): Record<string, Cents> {
+  const entries = Object.entries(weights).filter(([, w]) => Number.isFinite(w) && w > 0);
+  const out: Record<string, Cents> = {};
+  if (entries.length === 0 || providerCents <= 0) return out;
+  const total = entries.reduce((a, [, w]) => a + w, 0);
+  let given = 0;
+  const parts = entries.map(([k, w]) => {
+    const exact = (providerCents * w) / total;
+    const floor = Math.floor(exact);
+    given += floor;
+    return { k, floor, rem: exact - floor };
+  });
+  parts.sort((a, b) => b.rem - a.rem || a.k.localeCompare(b.k));
+  for (let i = 0; given < providerCents; i = (i + 1) % parts.length, given++) parts[i].floor += 1;
+  for (const p of parts) out[p.k] = (out[p.k] ?? 0) + p.floor;
+  return out;
 }

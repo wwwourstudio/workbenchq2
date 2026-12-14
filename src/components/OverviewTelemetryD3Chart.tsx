@@ -34,7 +34,7 @@ export const OverviewTelemetryD3Chart: React.FC<OverviewTelemetryD3ChartProps> =
         {
           id: 'cpu_us',
           label: 'CPU Parity',
-          color: '#B68D76',
+          color: '#ff4d00',
           unit: ' µs',
           decimals: 1,
           values: slice.map((r) =>
@@ -57,7 +57,7 @@ export const OverviewTelemetryD3Chart: React.FC<OverviewTelemetryD3ChartProps> =
       {
         id: 'divergence',
         label: 'Q15 Divergence',
-        color: '#B68D76',
+        color: '#ff4d00',
         unit: '%',
         decimals: 1,
         areaFill: true,

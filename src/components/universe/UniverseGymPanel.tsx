@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Dices, Dumbbell, Link2, LogIn, RotateCcw } from 'lucide-react';
+import { Dices, Dumbbell, Gem, Link2, LogIn, RotateCcw } from 'lucide-react';
 import {
   describeLaws,
+  gymKernelProposal,
   parseUniverseCode,
+  pickGymProposalRun,
   randomUniverseSeed,
   summarizeGym,
   type UniverseGymRun,
@@ -10,6 +12,7 @@ import {
 } from '../../engine/universeGym';
 import type { UniverseLink } from '../../engine/surpriseSpacetime';
 import { Button, Segmented } from '../neural/NeuralUi';
+import { submitKernelProposal } from '../../services/kernelProposals';
 
 interface UniverseGymPanelProps {
   universe: UniverseSpec | null;
@@ -17,6 +20,10 @@ interface UniverseGymPanelProps {
   links: UniverseLink[];
   running: boolean;
   progress: number;
+  /** When these results were saved on this device (null = not saved). */
+  savedAt?: number | null;
+  /** The live envelope; a proposed kernel's target uses its eps and clamp. */
+  envelope?: { epsQ15: number; maxDeltaQ15: number };
   onLoadUniverse: (seed: number | null) => void;
   onRunGym: (opts: { count: number; ticks: number; baseSeed: number }) => void;
 }
@@ -30,6 +37,8 @@ export const UniverseGymPanel: React.FC<UniverseGymPanelProps> = ({
   links,
   running,
   progress,
+  savedAt = null,
+  envelope,
   onLoadUniverse,
   onRunGym,
 }) => {
@@ -40,6 +49,23 @@ export const UniverseGymPanel: React.FC<UniverseGymPanelProps> = ({
 
   const summary = useMemo(() => summarizeGym(runs, links), [runs, links]);
   const codeBySeed = useMemo(() => new Map(runs.map((r) => [r.seed, r.code])), [runs]);
+  const proposalRun = useMemo(() => pickGymProposalRun(runs), [runs]);
+  const [proposing, setProposing] = useState(false);
+  const [proposalNote, setProposalNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const proposeKernel = async () => {
+    if (!proposalRun || !envelope || proposing) return;
+    setProposing(true);
+    setProposalNote(null);
+    try {
+      const k = await submitKernelProposal('universe_gym', gymKernelProposal(proposalRun, envelope));
+      setProposalNote({ ok: true, text: `Posted "${k.title}" as an open kernel in Kernels of Truth.` });
+    } catch (err) {
+      setProposalNote({ ok: false, text: err instanceof Error ? err.message : 'Could not post the kernel.' });
+    } finally {
+      setProposing(false);
+    }
+  };
 
   const loadFromInput = () => {
     const seed = parseUniverseCode(codeInput);
@@ -135,12 +161,15 @@ export const UniverseGymPanel: React.FC<UniverseGymPanelProps> = ({
             <div className="h-full bg-accent-muted transition-all" style={{ width: `${progress}%` }} />
           </div>
         )}
-        <p className="text-[10.5px] text-[#7E8494]">Every 4th universe is held out and visited last, so its starting curvature is a zero-shot test.</p>
+        <p className="text-[10.5px] text-[#7E8494]">
+          One predictor carries over from universe to universe. Every 4th universe is held out: it never teaches the
+          model, and it runs twice (carried over and cold) so the gap shows what transferred.
+        </p>
       </div>
 
       {runs.length > 0 && (
         <div className="space-y-3">
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <div className="text-[11px] text-[#8E94A4]">Flattened</div>
               <div className="font-mono text-[17px] font-semibold tabular-nums text-white">
@@ -155,6 +184,19 @@ export const UniverseGymPanel: React.FC<UniverseGymPanelProps> = ({
                 {summary.heldOut ? summary.heldOutStartCurvature.toFixed(2) : '—'}
               </div>
               <div className="font-mono text-[10.5px] text-[#7E8494]">vs {summary.trainStartCurvature.toFixed(2)} first seen</div>
+            </div>
+            <div>
+              <div className="text-[11px] text-[#8E94A4]">Carry-over</div>
+              <div className="font-mono text-[17px] font-semibold tabular-nums text-white">
+                {summary.heldOutTransferGainPct === null
+                  ? '—'
+                  : `${summary.heldOutTransferGainPct >= 0 ? '−' : '+'}${Math.abs(summary.heldOutTransferGainPct).toFixed(0)}%`}
+              </div>
+              <div className="font-mono text-[10.5px] text-[#7E8494]">
+                {summary.heldOutTransferGainPct === null
+                  ? 'turn the predictor on'
+                  : `early miss vs cold · ${summary.transferWins}/${summary.heldOut} better`}
+              </div>
             </div>
             <div>
               <div className="text-[11px] text-[#8E94A4]">Hardest</div>
@@ -180,6 +222,15 @@ export const UniverseGymPanel: React.FC<UniverseGymPanelProps> = ({
                       {r.code}
                       <span className="ml-1 text-[#7E8494]">· {r.regime}</span>
                       {r.heldOut && <span className="ml-1 text-[10px] text-emphasis">· held out</span>}
+                      {typeof r.transferGainPct === 'number' && (
+                        <span
+                          className="ml-1 text-[10px] text-[#9AA0B0]"
+                          title="Early curvature with the carried-over model versus a cold start (lower is better)"
+                        >
+                          · {r.transferGainPct >= 0 ? '−' : '+'}
+                          {Math.abs(r.transferGainPct).toFixed(0)}% vs cold
+                        </span>
+                      )}
                     </td>
                     <td className="px-2 py-1.5 text-right text-white">
                       {r.startCurvature.toFixed(2)} → {r.endCurvature.toFixed(2)}
@@ -202,6 +253,41 @@ export const UniverseGymPanel: React.FC<UniverseGymPanelProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+
+          <div className="space-y-1.5 rounded-md border border-white/[0.07] bg-[#0F1117] p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 text-[11.5px] text-[#C8CCD8]">
+                {proposalRun ? (
+                  <>
+                    Hardest {proposalRun.heldOut ? 'held-out ' : ''}universe:{' '}
+                    <span className="font-mono text-white">{proposalRun.code}</span>
+                  </>
+                ) : (
+                  'No universe to propose yet.'
+                )}
+              </div>
+              <Button
+                variant="secondary"
+                onClick={() => void proposeKernel()}
+                disabled={!proposalRun || !envelope || proposing || running}
+              >
+                <Gem className="h-3.5 w-3.5" />
+                {proposing ? 'Posting…' : 'Propose as kernel'}
+              </Button>
+            </div>
+            <p className="text-[10.5px] leading-snug text-[#7E8494]">
+              Opens a challenge in Kernels of Truth: beat this model's silent-lane share with a verified window. Only the
+              title, a one-line summary and the target are sent. Your runs stay on this device.
+            </p>
+            {proposalNote && (
+              <p role="status" className={`text-[10.5px] ${proposalNote.ok ? 'text-[#C8CCD8]' : 'text-emphasis'}`}>
+                {proposalNote.text}
+              </p>
+            )}
+            {savedAt !== null && (
+              <p className="font-mono text-[10px] text-[#6E7484]">Saved on this device {new Date(savedAt).toLocaleString()}</p>
+            )}
           </div>
 
           <div>

@@ -1,6 +1,7 @@
 import { GateEnvelope, TileFrame4D } from '../types/workbench';
 import { clampQ15, mixU32 } from './hybridEngine';
 import { WGSL_JEPA_PREDICTOR } from './jepaEngine';
+import { ComputePipelineRequest, webgpuPipelineCache } from './webgpuPipelineCache';
 
 export type KernelPrecisionMode = 'dp4a_i8x4' | 'subgroup_matrix_f16' | 'lut2_q15' | 'jepa_latent_q15';
 
@@ -320,26 +321,15 @@ export async function probeDawnAndWebGpuCapabilities(): Promise<DawnCapabilityRe
     let timestampQuery = false;
 
     try {
-      const gpuApi = (navigator as unknown as {
-        gpu?: {
-          requestAdapter: () => Promise<{
-            features?: Set<string>;
-            info?: { vendor?: string; architecture?: string; description?: string };
-          } | null>;
-        };
-      })?.gpu;
-
-      if (gpuApi) {
-        const adapter = await gpuApi.requestAdapter();
-        if (adapter) {
-          webgpuAvailable = true;
-          const vendor = adapter.info?.vendor || adapter.info?.description || 'WebGPU Adapter';
-          const arch = adapter.info?.architecture ? ` (${adapter.info.architecture})` : '';
-          adapterVendor = `${vendor}${arch}`;
-          subgroups = Boolean(adapter.features?.has('subgroups'));
-          shaderF16 = Boolean(adapter.features?.has('shader-f16'));
-          timestampQuery = Boolean(adapter.features?.has('timestamp-query'));
-        }
+      const shared = await webgpuPipelineCache.acquireDevice();
+      if (shared) {
+        webgpuAvailable = true;
+        const vendor = shared.info.vendor || shared.info.description || 'WebGPU Adapter';
+        const arch = shared.info.architecture ? ` (${shared.info.architecture})` : '';
+        adapterVendor = `${vendor}${arch}`;
+        subgroups = Boolean(shared.adapter.features?.has('subgroups'));
+        shaderF16 = Boolean(shared.adapter.features?.has('shader-f16'));
+        timestampQuery = Boolean(shared.adapter.features?.has('timestamp-query'));
       }
     } catch {
       webgpuAvailable = false;
@@ -491,37 +481,6 @@ fn compact_free_will_dp4a(
 }`;
 }
 
-interface BenchmarkGpuBuffer {
-  mapAsync: (m: number) => Promise<void>;
-  getMappedRange: () => ArrayBuffer;
-  unmap: () => void;
-  destroy: () => void;
-}
-
-interface BenchmarkGpuPool {
-  device: {
-    lost?: Promise<unknown>;
-    queue: { writeBuffer: (b: unknown, o: number, d: BufferSource) => void; submit: (c: unknown[]) => void };
-    createShaderModule: (d: { code: string }) => unknown;
-    createComputePipeline: (d: { layout: 'auto'; compute: { module: unknown; entryPoint: string } }) => {
-      getBindGroupLayout: (i: number) => unknown;
-    };
-    createBuffer: (d: { size: number; usage: number }) => BenchmarkGpuBuffer;
-    createBindGroup: (d: { layout: unknown; entries: Array<{ binding: number; resource: { buffer: unknown } }> }) => unknown;
-    createCommandEncoder: () => {
-      beginComputePass: () => {
-        setPipeline: (p: unknown) => void;
-        setBindGroup: (i: number, bg: unknown) => void;
-        dispatchWorkgroups: (x: number, y: number, z: number) => void;
-        end: () => void;
-      };
-      copyBufferToBuffer: (s: unknown, so: number, d: unknown, doff: number, sz: number) => void;
-      finish: () => unknown;
-    };
-  };
-  pipelines: Record<KernelPrecisionMode, { getBindGroupLayout: (i: number) => unknown }>;
-}
-
 const KERNEL_ENTRY_POINTS: Record<KernelPrecisionMode, string> = {
   dp4a_i8x4: 'compact_free_will_dp4a',
   subgroup_matrix_f16: 'dawn_subgroup_matrix_adapt',
@@ -529,103 +488,139 @@ const KERNEL_ENTRY_POINTS: Record<KernelPrecisionMode, string> = {
   lut2_q15: 'free_will_lut_filter',
 };
 
-const WGSL_MIX_U32 = `
+/**
+ * Unified multi-entry-point WGSL bundle for all 4 Free-Will benchmark kernels.
+ * Compiling a single shared GPUShaderModule with one explicit 5-binding GPUPipelineLayout
+ * parses/validates WGSL once instead of 4x and maximizes Dawn/Metal/Vulkan disk cache reuse.
+ */
+const FREE_WILL_BENCHMARK_BUNDLE_WGSL = `
+struct Cfg { eps: i32, max_d: i32, cap: u32, mode_tag: u32 };
+@group(0) @binding(0) var<uniform> cfg: Cfg;
+@group(0) @binding(1) var<storage, read> src: array<vec4<i32>>;
+@group(0) @binding(2) var<storage, read_write> count: atomic<u32>;
+@group(0) @binding(3) var<storage, read_write> out_buf: array<vec4<i32>>;
+// Full-buffer commutative XOR digest: order-independent, so it matches the CPU path bit for bit.
+@group(0) @binding(4) var<storage, read_write> xor_digest: atomic<u32>;
+
 fn mix_u32(a: u32, b: u32) -> u32 {
   var x = a ^ (b * 2654435761u);
   x = (x ^ (x >> 16u)) * 2246822519u;
   x = (x ^ (x >> 13u)) * 3266489917u;
   return x ^ (x >> 16u);
 }
+
+@compute @workgroup_size(64)
+fn compact_free_will_dp4a(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= cfg.cap) { return; }
+  let row = src[gid.x];
+  let w_i8 = clamp(row.w >> 7, -127, 127);
+  let x_i8 = clamp(row.x >> 7, -127, 127);
+  let dp4 = (w_i8 * x_i8) >> 4;
+  let pred = clamp(row.x + dp4, -32768, 32767);
+  let res = row.y - pred;
+  if (abs(res) > cfg.eps) {
+    let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
+    let slot = atomicAdd(&count, 1u);
+    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
+    atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
+  }
+}
+
+@compute @workgroup_size(32)
+fn dawn_subgroup_matrix_adapt(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= cfg.cap) { return; }
+  let row = src[gid.x];
+  let a = f32(row.x) / 32768.0;
+  let b = f32(row.w) / 32768.0;
+  let tile_fma = fma(a, b, f32(row.x) / 32768.0);
+  let pred = clamp(i32(tile_fma * 32768.0), -32768, 32767);
+  let res = row.y - pred;
+  if (abs(res) > cfg.eps) {
+    let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
+    let slot = atomicAdd(&count, 1u);
+    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
+    atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
+  }
+}
+
+@compute @workgroup_size(64)
+fn jepa_latent_ema_predict(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= cfg.cap) { return; }
+  let row = src[gid.x];
+  // Stop-gradient EMA latent coordinate update (tau = 0.996 -> 1/256 blend)
+  let ema_target = row.x + ((row.y - row.x) >> 2);
+  let latent_pred = row.x + ((row.w * 3) >> 5);
+  let energy = ema_target - latent_pred;
+  if (abs(energy) > cfg.eps) {
+    let clamped_res = clamp(energy, -cfg.max_d, cfg.max_d);
+    let slot = atomicAdd(&count, 1u);
+    out_buf[slot] = vec4<i32>(i32(gid.x), latent_pred, ema_target, clamped_res);
+    atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
+  }
+}
+
+@compute @workgroup_size(64)
+fn free_will_lut_filter(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= cfg.cap) { return; }
+  let row = src[gid.x];
+  let lut_sign = select(-1, 1, row.w >= 0);
+  let lut_mag = select(0, 1, abs(row.w) > 128);
+  let pred = clamp(row.x + lut_sign * lut_mag * 24, -32768, 32767);
+  let res = row.y - pred;
+  if (abs(res) > cfg.eps) {
+    let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
+    let slot = atomicAdd(&count, 1u);
+    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
+    atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
+  }
+}
 `;
 
-function buildPortableBenchmarkShader(mode: KernelPrecisionMode): string {
-  const entry = KERNEL_ENTRY_POINTS[mode];
-  const bindings = `
-    struct Cfg { eps: i32, max_d: i32, cap: u32, mode_tag: u32 };
-    @group(0) @binding(0) var<uniform> cfg: Cfg;
-    @group(0) @binding(1) var<storage, read> src: array<vec4<i32>>;
-    @group(0) @binding(2) var<storage, read_write> count: atomic<u32>;
-    @group(0) @binding(3) var<storage, read_write> out_buf: array<vec4<i32>>;
-    @group(0) @binding(4) var<storage, read_write> xor_digest: atomic<u32>;
-    ${WGSL_MIX_U32}
-  `;
+const BENCHMARK_BINDINGS = [
+  { binding: 0, type: 'uniform' },
+  { binding: 1, type: 'read-only-storage' },
+  { binding: 2, type: 'storage' },
+  { binding: 3, type: 'storage' },
+  { binding: 4, type: 'storage' },
+] as const;
 
-  if (mode === 'dp4a_i8x4') {
-    return `${bindings}
-      @compute @workgroup_size(64)
-      fn ${entry}(@builtin(global_invocation_id) gid: vec3<u32>) {
-        if (gid.x >= cfg.cap) { return; }
-        let row = src[gid.x];
-        let w_i8 = clamp(row.w >> 7, -127, 127);
-        let x_i8 = clamp(row.x >> 7, -127, 127);
-        let dp4 = (w_i8 * x_i8) >> 4;
-        let pred = clamp(row.x + dp4, -32768, 32767);
-        let res = row.y - pred;
-        if (abs(res) > cfg.eps) {
-          let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
-          let slot = atomicAdd(&count, 1u);
-          out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
-          atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
-        }
-      }
-    `;
-  }
-  if (mode === 'subgroup_matrix_f16') {
-    return `${bindings}
-      @compute @workgroup_size(32)
-      fn ${entry}(@builtin(global_invocation_id) gid: vec3<u32>) {
-        if (gid.x >= cfg.cap) { return; }
-        let row = src[gid.x];
-        let a = f32(row.x) / 32768.0;
-        let b = f32(row.w) / 32768.0;
-        let tile_fma = fma(a, b, f32(row.x) / 32768.0);
-        let pred = clamp(i32(tile_fma * 32768.0), -32768, 32767);
-        let res = row.y - pred;
-        if (abs(res) > cfg.eps) {
-          let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
-          let slot = atomicAdd(&count, 1u);
-          out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
-          atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
-        }
-      }
-    `;
-  }
-  if (mode === 'jepa_latent_q15') {
-    return `${bindings}
-      @compute @workgroup_size(64)
-      fn ${entry}(@builtin(global_invocation_id) gid: vec3<u32>) {
-        if (gid.x >= cfg.cap) { return; }
-        let row = src[gid.x];
-        let ema_target = row.x + ((row.y - row.x) >> 2);
-        let latent_pred = row.x + ((row.w * 3) >> 5);
-        let energy = ema_target - latent_pred;
-        if (abs(energy) > cfg.eps) {
-          let clamped_res = clamp(energy, -cfg.max_d, cfg.max_d);
-          let slot = atomicAdd(&count, 1u);
-          out_buf[slot] = vec4<i32>(i32(gid.x), latent_pred, ema_target, clamped_res);
-          atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
-        }
-      }
-    `;
-  }
-  return `${bindings}
-    @compute @workgroup_size(64)
-    fn ${entry}(@builtin(global_invocation_id) gid: vec3<u32>) {
-      if (gid.x >= cfg.cap) { return; }
-      let row = src[gid.x];
-      let lut_sign = select(-1, 1, row.w >= 0);
-      let lut_mag = select(0, 1, abs(row.w) > 128);
-      let pred = clamp(row.x + lut_sign * lut_mag * 24, -32768, 32767);
-      let res = row.y - pred;
-      if (abs(res) > cfg.eps) {
-        let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
-        let slot = atomicAdd(&count, 1u);
-        out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
-        atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
-      }
-    }
-  `;
-}
+const BENCHMARK_MODES: readonly KernelPrecisionMode[] = [
+  'dp4a_i8x4',
+  'subgroup_matrix_f16',
+  'jepa_latent_q15',
+  'lut2_q15',
+];
+
+const BENCHMARK_KERNEL_REQUESTS: Record<KernelPrecisionMode, ComputePipelineRequest> = {
+  dp4a_i8x4: {
+    label: 'freewill-dp4a-i8x4',
+    sourceCode: FREE_WILL_BENCHMARK_BUNDLE_WGSL,
+    entryPoint: KERNEL_ENTRY_POINTS.dp4a_i8x4,
+    priority: 'background',
+    bindings: BENCHMARK_BINDINGS,
+  },
+  subgroup_matrix_f16: {
+    label: 'freewill-subgroup-f16',
+    sourceCode: FREE_WILL_BENCHMARK_BUNDLE_WGSL,
+    entryPoint: KERNEL_ENTRY_POINTS.subgroup_matrix_f16,
+    priority: 'background',
+    bindings: BENCHMARK_BINDINGS,
+  },
+  jepa_latent_q15: {
+    label: 'freewill-jepa-q15',
+    sourceCode: FREE_WILL_BENCHMARK_BUNDLE_WGSL,
+    entryPoint: KERNEL_ENTRY_POINTS.jepa_latent_q15,
+    priority: 'background',
+    bindings: BENCHMARK_BINDINGS,
+  },
+  lut2_q15: {
+    label: 'freewill-lut2-q15',
+    sourceCode: FREE_WILL_BENCHMARK_BUNDLE_WGSL,
+    entryPoint: KERNEL_ENTRY_POINTS.lut2_q15,
+    priority: 'background',
+    bindings: BENCHMARK_BINDINGS,
+  },
+};
 
 export function computeFreeWillDigestCpu(
   tiles: TileFrame4D[],
@@ -675,52 +670,8 @@ export function computeFreeWillDigestCpu(
   return { compacted, suppressed, xorDigest };
 }
 
-let cachedBenchmarkPool: BenchmarkGpuPool | null = null;
-let benchmarkPoolPromise: Promise<BenchmarkGpuPool | null> | null = null;
-
-async function getBenchmarkGpuPool(): Promise<BenchmarkGpuPool | null> {
-  if (cachedBenchmarkPool) return cachedBenchmarkPool;
-  if (benchmarkPoolPromise) return benchmarkPoolPromise;
-
-  benchmarkPoolPromise = (async (): Promise<BenchmarkGpuPool | null> => {
-    try {
-      const gpuApi = (navigator as unknown as {
-        gpu?: {
-          requestAdapter: () => Promise<{
-            requestDevice: () => Promise<BenchmarkGpuPool['device']>;
-          } | null>;
-        };
-      })?.gpu;
-      if (!gpuApi) return null;
-      const adapter = await gpuApi.requestAdapter();
-      const device = adapter ? await adapter.requestDevice() : null;
-      if (!device) return null;
-
-      const modes: KernelPrecisionMode[] = ['dp4a_i8x4', 'subgroup_matrix_f16', 'jepa_latent_q15', 'lut2_q15'];
-      const pipelines = {} as BenchmarkGpuPool['pipelines'];
-      for (const m of modes) {
-        const mod = device.createShaderModule({ code: buildPortableBenchmarkShader(m) });
-        pipelines[m] = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: mod, entryPoint: KERNEL_ENTRY_POINTS[m] },
-        });
-      }
-      const pool: BenchmarkGpuPool = { device, pipelines };
-      cachedBenchmarkPool = pool;
-      device.lost?.then(() => {
-        if (cachedBenchmarkPool === pool) {
-          cachedBenchmarkPool = null;
-        }
-      });
-      return pool;
-    } catch {
-      return null;
-    } finally {
-      benchmarkPoolPromise = null;
-    }
-  })();
-
-  return benchmarkPoolPromise;
+for (const mode of BENCHMARK_MODES) {
+  webgpuPipelineCache.registerKernel(BENCHMARK_KERNEL_REQUESTS[mode]);
 }
 
 export async function runFreeWillKernelBenchmark(
@@ -746,12 +697,19 @@ export async function runFreeWillKernelBenchmark(
   let compacted = 0;
   let hash = mixU32(0x51545345, modeSalt);
 
-  // Portable execution on pooled hardware WebGPU device with lossless WGSL atomicXor reduction
+  // Execute on shared hardware WebGPU device using cached multi-entry WGSL module & explicit layout
   try {
-    const pool = await getBenchmarkGpuPool();
-    if (pool) {
-      const { device, pipelines } = pool;
-      const pipe = pipelines[mode];
+    const compiled = await webgpuPipelineCache.getOrCompilePipeline(
+      BENCHMARK_KERNEL_REQUESTS[mode],
+    );
+    if (compiled) {
+      // Warm sibling precision modes in parallel off the critical path for instant mode switching
+      const siblings = BENCHMARK_MODES.filter((m) => m !== mode).map(
+        (m) => BENCHMARK_KERNEL_REQUESTS[m],
+      );
+      void webgpuPipelineCache.prewarmBatch(siblings);
+
+      const { device, pipeline, bindGroupLayout } = compiled;
       const packedIn = new Int32Array(n * 4);
       for (let i = 0; i < n; i++) {
         const tile = tiles[i % tiles.length];
@@ -761,13 +719,13 @@ export async function runFreeWillKernelBenchmark(
         packedIn[i * 4 + 3] = weightsQ15[i % weightsQ15.length] ?? 0;
       }
       const inBytes = packedIn.byteLength;
-      let cfgBuf: BenchmarkGpuBuffer | null = null;
-      let inBuf: BenchmarkGpuBuffer | null = null;
-      let cntBuf: BenchmarkGpuBuffer | null = null;
-      let outBuf: BenchmarkGpuBuffer | null = null;
-      let digestBuf: BenchmarkGpuBuffer | null = null;
-      let readCnt: BenchmarkGpuBuffer | null = null;
-      let readDigest: BenchmarkGpuBuffer | null = null;
+      let cfgBuf: GPUBuffer | null = null;
+      let inBuf: GPUBuffer | null = null;
+      let cntBuf: GPUBuffer | null = null;
+      let outBuf: GPUBuffer | null = null;
+      let readCnt: GPUBuffer | null = null;
+      let digestBuf: GPUBuffer | null = null;
+      let readDigest: GPUBuffer | null = null;
       let mappedCnt = false;
       let mappedDigest = false;
 
@@ -786,7 +744,7 @@ export async function runFreeWillKernelBenchmark(
         device.queue.writeBuffer(digestBuf, 0, new Uint32Array([0]));
 
         const bg = device.createBindGroup({
-          layout: pipe.getBindGroupLayout(0),
+          layout: bindGroupLayout,
           entries: [
             { binding: 0, resource: { buffer: cfgBuf } },
             { binding: 1, resource: { buffer: inBuf } },
@@ -799,7 +757,7 @@ export async function runFreeWillKernelBenchmark(
         const workgroupDiv = mode === 'subgroup_matrix_f16' ? 32 : 64;
         const enc = device.createCommandEncoder();
         const pass = enc.beginComputePass();
-        pass.setPipeline(pipe);
+        pass.setPipeline(pipeline);
         pass.setBindGroup(0, bg);
         pass.dispatchWorkgroups(Math.ceil(n / workgroupDiv), 1, 1);
         pass.end();
@@ -833,7 +791,6 @@ export async function runFreeWillKernelBenchmark(
       }
     }
   } catch {
-    cachedBenchmarkPool = null;
     executionPath = 'typed_simd_parity';
   }
 
@@ -853,14 +810,7 @@ export async function runFreeWillKernelBenchmark(
   const baselineBytes = n * 64;
   const wireBytesEmitted = compacted * abiStride;
   const compactionBoost = Number(
-    Math.min(
-      12,
-      Math.max(
-        1.2,
-        (baselineBytes / Math.max(64, wireBytesEmitted + n * 4)) *
-          (mode === 'subgroup_matrix_f16' ? 1.45 : mode === 'dp4a_i8x4' ? 1.25 : mode === 'jepa_latent_q15' ? 1.3 : 1.1),
-      ),
-    ).toFixed(1),
+    Math.min(12, Math.max(1.2, (baselineBytes / Math.max(64, wireBytesEmitted + n * 4)) * (mode === 'subgroup_matrix_f16' ? 1.45 : mode === 'dp4a_i8x4' ? 1.25 : mode === 'jepa_latent_q15' ? 1.3 : 1.1))).toFixed(1),
   );
   const gpuTimestampNs = Math.round(elapsedUs * (executionPath === 'webgpu_hardware' ? 210 : 420));
 

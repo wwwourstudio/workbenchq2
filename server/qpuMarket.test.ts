@@ -209,3 +209,56 @@ describe('QPU market order book API', () => {
     assert.equal((await call('GET', '/mine')).json.listings.length, 0);
   });
 });
+
+describe('QPU market hardening', () => {
+  test('reserved shots with no listing behind them are released on load', () => {
+    let s = buySpot(emptyMarketState(), sys, 4000, T0).state;
+    s = listForResale(s, sys.id, 3000, 100, 'You', T0).state;
+    const broken = { ...s, listings: [] };
+    const fixed = sanitizeMarketState(JSON.parse(JSON.stringify(broken)));
+    assert.equal(fixed.lots.reduce((a, l) => a + l.listedShots, 0), 0);
+    assert.equal(totalAvailable(fixed, sys.id), 4000);
+    // A healthy state keeps its reservation.
+    const kept = sanitizeMarketState(JSON.parse(JSON.stringify(s)));
+    assert.equal(totalAvailable(kept, sys.id), 1000);
+  });
+
+  test('fill refuses a price above what the buyer reviewed; stale and excess listings are dropped', async () => {
+    let clock = T0;
+    let who: string | null = 'seller';
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/m',
+      createQpuMarketRouter({
+        identify: async () => (who ? { uid: who } : null),
+        now: () => clock,
+        maxTotalListings: 2,
+        listingTtlMs: 1000,
+      }),
+    );
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/m`;
+    const call = async (method: string, p: string, body?: unknown) => {
+      const r = await fetch(`${url}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return { status: r.status, json: (await r.json()) as Record<string, any> };
+    };
+    try {
+      assert.equal((await call('POST', '/listings', { systemId: sys.id, shots: 1000, askPer1kCents: 120, listingId: 'ask_px0001' })).status, 200);
+      assert.equal((await call('POST', '/listings', { systemId: sys.id, shots: 1000, askPer1kCents: 130 })).status, 200);
+      assert.equal((await call('POST', '/listings', { systemId: sys.id, shots: 1000, askPer1kCents: 140 })).status, 503, 'book cap');
+
+      who = 'buyer';
+      const tooHigh = await call('POST', '/fill', { listingId: 'ask_px0001', shots: 500, maxPer1kCents: 110 });
+      assert.equal(tooHigh.status, 409);
+      const ok = await call('POST', '/fill', { listingId: 'ask_px0001', shots: 500, maxPer1kCents: 120 });
+      assert.equal(ok.status, 200);
+
+      clock += 2000;
+      assert.equal((await call('GET', `/book?systemId=${sys.id}`)).json.book.asks.filter((a: any) => a.seller === 'peer').length, 0, 'expired');
+    } finally {
+      srv.close();
+    }
+  });
+});

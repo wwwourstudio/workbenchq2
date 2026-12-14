@@ -712,6 +712,14 @@ export function sanitizeMarketState(raw: unknown): QpuMarketState {
     listedBySys.set(l.systemId, left - l.shots);
     return true;
   });
+  // ...and reserved shots with no listing behind them go back to available, so they are never stuck.
+  const orphaned = new Map(listedBySys);
+  s.lots = s.lots.map((l) => {
+    const extra = Math.min(l.listedShots, orphaned.get(l.systemId) ?? 0);
+    if (extra <= 0) return l;
+    orphaned.set(l.systemId, (orphaned.get(l.systemId) ?? 0) - extra);
+    return { ...l, listedShots: l.listedShots - extra };
+  });
   return s;
 }
 

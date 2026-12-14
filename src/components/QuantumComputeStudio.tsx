@@ -29,9 +29,9 @@ const STUDIO_STAGES: Array<{
   shortLabel: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'qpus', step: 1, label: 'Hardware & Matchmaker', shortLabel: 'Hardware', icon: Cpu },
-  { id: 'compiler', step: 2, label: 'Compiler & QIR', shortLabel: 'Compiler', icon: Code2 },
-  { id: 'mesh', step: 3, label: 'Mesh & FTQC Scale', shortLabel: 'Mesh', icon: Network },
+  { id: 'qpus', step: 1, label: 'Hardware', shortLabel: 'Hardware', icon: Cpu },
+  { id: 'compiler', step: 2, label: 'Compiler', shortLabel: 'Compiler', icon: Code2 },
+  { id: 'mesh', step: 3, label: 'Mesh Scale', shortLabel: 'Mesh', icon: Network },
   { id: 'viewport', step: 4, label: '4D Lattice', shortLabel: '4D Lattice', icon: Box },
 ];
 
@@ -54,7 +54,7 @@ export const QuantumComputeStudio: React.FC<QuantumComputeStudioProps> = ({
     <div className="flex flex-col">
       {/* Unified Zero-Logo Studio Pipeline Navigation Strip */}
       <div className="border-b border-white/[0.07] bg-[#0F1117]/95">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-6 sm:py-2">
           <nav
             aria-label="Quantum Compute pipeline stages"
             className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
@@ -68,7 +68,7 @@ export const QuantumComputeStudio: React.FC<QuantumComputeStudioProps> = ({
                   type="button"
                   onClick={() => onSelectTab(stage.id)}
                   aria-current={isActive ? 'step' : undefined}
-                  className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`inline-flex min-h-[38px] sm:min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                     isActive
                       ? 'border-line-strong bg-control text-white'
                       : 'border-transparent bg-transparent text-[#9BA1B0] hover:border-white/[0.08] hover:bg-white/[0.04] hover:text-white'
@@ -87,7 +87,7 @@ export const QuantumComputeStudio: React.FC<QuantumComputeStudioProps> = ({
             <button
               type="button"
               onClick={onOpenMeshSync}
-              className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#161922] px-2.5 text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+              className="inline-flex min-h-[36px] sm:min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#161922] px-2.5 text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
               title="Manage synced QPU fleet and cloud mesh room"
             >
               <span
@@ -122,7 +122,7 @@ export const QuantumComputeStudio: React.FC<QuantumComputeStudioProps> = ({
       {/* Active Studio Stage Content — Unified Canonical Page Frame */}
       <div
         key={activeTab}
-        className="wb-stage-enter mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6 sm:py-6"
+        className="wb-stage-enter mx-auto w-full max-w-[1440px] px-3 py-3 sm:px-6 sm:py-6"
       >
         {children}
       </div>

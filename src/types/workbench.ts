@@ -827,7 +827,6 @@ export interface ChatToolTraceItem {
 }
 
 export type KnowledgeStudioStage =
-  | 'mastery'
   | 'research'
   | 'article'
   | 'compiler'

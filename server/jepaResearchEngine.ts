@@ -534,7 +534,7 @@ export function answerJepaResearchFollowup(input: {
   interactionId: string;
   answer: string;
   citations: JepaResearchCitation[];
-} {
+} | null {
   const candidatePrior = sessionStore.get(input.previousInteractionId);
   const prior =
     candidatePrior &&
@@ -545,6 +545,10 @@ export function answerJepaResearchFollowup(input: {
     candidatePrior.sessionOwnerKey === input.sessionOwnerKey
       ? candidatePrior
       : undefined;
+
+  if (!prior) {
+    return null;
+  }
 
   const followupId = `jepa_fu_${Date.now().toString(36)}_${crypto.randomBytes(8).toString('hex')}`;
   const slug = slugifyTopic(input.question);

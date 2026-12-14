@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { readReleaseKernelScores } from '../engine/kernelTests.ts';
 import {
   Archive,
   ArrowUpRight,
@@ -364,6 +365,8 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
     );
   };
 
+  // Kernel test pass rate per release, recorded on this device while each release was active.
+  const kernelScores = useMemo(() => readReleaseKernelScores(), [snapshot.activeReleaseId, snapshot.releases.length]);
   const storagePct = Math.min(100, Math.round((snapshot.storageBytesUsed / 524_288) * 100));
   const selectedReleaseIdx = useMemo(
     () => (selectedRelease ? snapshot.releases.findIndex((r) => r.id === selectedRelease.id) : -1),
@@ -376,7 +379,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
       : null;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5 sm:space-y-5">
       <input
         ref={fileInputRef}
         type="file"
@@ -387,7 +390,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
 
       {/* Compact Studio Header + Single-Row Actions + 4-Metric Health Strip */}
       <section className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92">
-        <div className="flex flex-col gap-3 border-b border-white/[0.07] px-4 py-3.5 sm:px-5 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex flex-col gap-3 border-b border-white/[0.07] px-3.5 py-3 sm:px-5 sm:py-3.5 xl:flex-row xl:items-center xl:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               <h1 className="font-display text-base sm:text-lg font-semibold tracking-tight text-white whitespace-nowrap">
@@ -591,9 +594,9 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
         {/* 4-Column Unboxed Hairline KPI Strip */}
         <div
           aria-label="Ledger Health and Vault Overview"
-          className="grid grid-cols-1 divide-y divide-white/[0.06] sm:grid-cols-2 sm:divide-y-0 xl:grid-cols-4 xl:divide-x"
+          className="grid grid-cols-2 divide-y divide-white/[0.06] sm:divide-y-0 xl:grid-cols-4 xl:divide-x"
         >
-          <div className="flex flex-col justify-between gap-1.5 px-4 py-3 sm:px-5">
+          <div className="flex flex-col justify-between gap-1.5 px-3 py-2.5 sm:px-5 sm:py-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-[#8E94A4]">Hash Chain Integrity</span>
               <button
@@ -617,8 +620,11 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
           <div className="flex flex-col justify-between gap-1.5 px-4 py-3 sm:px-5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-[#8E94A4]">Backup Vault</span>
-              <span className="font-mono text-[11px] tabular-nums text-[#A5AAB8]">
-                {formatKb(snapshot.storageBytesUsed)} / 512 KB
+              <span
+                className="font-mono text-[11px] tabular-nums text-[#A5AAB8]"
+                title="Size of the genome and release history stored on this device. A backup file can be restored up to 512 KB."
+              >
+                {formatKb(snapshot.storageBytesUsed)} · 512 KB file limit
               </span>
             </div>
             <div className="space-y-1">
@@ -804,12 +810,12 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
               <select
                 aria-label="Filter releases by module"
                 value={moduleFilter}
                 onChange={(e) => setModuleFilter(e.target.value as 'all' | JepaAnyModuleId)}
-                className="rounded-lg border border-white/[0.1] bg-[#111318] px-2.5 py-1.5 text-xs text-[#DCE0EA] focus:border-accent focus:outline-none"
+                className="min-h-[38px] sm:min-h-0 w-full sm:w-auto rounded-lg border border-white/[0.1] bg-[#111318] px-2.5 py-1.5 text-xs text-[#DCE0EA] focus:border-accent focus:outline-none"
               >
                 <option value="all">All Modules &amp; APIs</option>
                 {STUDIO_MODULE_IDS.map((id) => (
@@ -824,14 +830,14 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 ))}
               </select>
 
-              <div className="relative">
+              <div className="relative w-full sm:w-auto">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6F7586]" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search version, hash, param..."
-                  className="w-52 rounded-lg border border-white/[0.1] bg-[#111318] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#6D7384] focus:border-accent focus:outline-none"
+                  className="min-h-[38px] sm:min-h-0 w-full sm:w-52 rounded-lg border border-white/[0.1] bg-[#111318] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#6D7384] focus:border-accent focus:outline-none"
                 />
               </div>
             </div>
@@ -860,7 +866,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
             </div>
           </div>
 
-          <div className="max-h-[720px] divide-y divide-white/[0.06] overflow-y-auto">
+          <div className="max-h-[300px] lg:max-h-[720px] divide-y divide-white/[0.06] overflow-y-auto">
             {filteredReleases.length === 0 ? (
               <div className="px-4 py-12 text-center space-y-2">
                 <p className="text-xs text-[#888E9F]">No releases match the current filter.</p>
@@ -918,6 +924,14 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums text-[#757B8C]">
                       <span>{formatTimestamp(rel.createdAtMs)}</span>
                       <span>
+                        {kernelScores[rel.id] && (
+                          <span
+                            className="mr-1.5 text-[#A5AAB8]"
+                            title="Solved kernels this release's live model reproduced when it was active (Neural Engine › Guardrails › Kernel tests)"
+                          >
+                            {kernelScores[rel.id].passed}/{kernelScores[rel.id].total} kernels ·
+                          </span>
+                        )}
                         {rel.changeCount} {rel.changeCount === 1 ? 'change' : 'changes'} ·{' '}
                         {rel.integritySha256.slice(0, 8)}
                       </span>
@@ -941,7 +955,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
           ) : (
             <div className="flex flex-col divide-y divide-white/[0.08]">
               {/* Selected Release Header & Actions */}
-              <div className="p-5 space-y-4">
+              <div className="p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">

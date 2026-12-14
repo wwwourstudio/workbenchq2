@@ -105,6 +105,7 @@ async function fetchGitHubUser(token: string): Promise<GitHubSessionUser | null>
   try {
     const resp = await fetch(`${GITHUB_API_BASE}/user`, {
       headers: buildGitHubHeaders(token),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!resp.ok) return null;
     const data = (await resp.json()) as {
@@ -187,6 +188,7 @@ export function createGitHubOAuthRouter(rateLimiter: express.RequestHandler): ex
           code,
           redirect_uri: getRedirectUri('/auth/callback'),
         }),
+        signal: AbortSignal.timeout(10_000),
       });
 
       const tokenData = (await tokenResp.json()) as {
@@ -235,7 +237,8 @@ export function createGitHubOAuthRouter(rateLimiter: express.RequestHandler): ex
 
   // 4. Logout / disconnect (Origin-validated CSRF defense for SameSite=None cookies)
   router.post(['/api/auth/logout', '/api/github/disconnect'], rateLimiter, (req, res) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    const reqHost = req.header('x-forwarded-host') || req.header('host');
+    if (!isAllowedRequestOrigin(req.headers.origin, reqHost)) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -257,7 +260,7 @@ export function createGitHubOAuthRouter(rateLimiter: express.RequestHandler): ex
     try {
       const resp = await fetch(
         `${GITHUB_API_BASE}/user/repos?sort=updated&per_page=40&affiliation=owner,collaborator,organization_member`,
-        { headers: buildGitHubHeaders(token) },
+        { headers: buildGitHubHeaders(token), signal: AbortSignal.timeout(10_000) },
       );
       if (resp.status === 401) {
         deleteSessionToken(sid);
@@ -326,7 +329,7 @@ export function createGitHubOAuthRouter(rateLimiter: express.RequestHandler): ex
       if (!branch) {
         const metaResp = await fetch(
           `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-          { headers },
+          { headers, signal: AbortSignal.timeout(10_000) },
         );
         if (metaResp.status === 404) {
           res.status(404).json({
@@ -356,7 +359,7 @@ export function createGitHubOAuthRouter(rateLimiter: express.RequestHandler): ex
 
       const treeResp = await fetch(
         `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
-        { headers },
+        { headers, signal: AbortSignal.timeout(10_000) },
       );
       if (!treeResp.ok) {
         res.status(treeResp.status === 404 ? 404 : 500).json({
@@ -440,7 +443,7 @@ export function createGitHubOAuthRouter(rateLimiter: express.RequestHandler): ex
     try {
       const resp = await fetch(
         `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${querySuffix}`,
-        { headers: buildGitHubHeaders(token) },
+        { headers: buildGitHubHeaders(token), signal: AbortSignal.timeout(10_000) },
       );
 
       if (resp.status === 404) {

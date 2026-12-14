@@ -36,7 +36,7 @@ export const Panel: React.FC<{
   return (
     <Tag
       ref={innerRef as React.Ref<HTMLElement>}
-      className={`rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-5 ${className}`}
+      className={`rounded-xl border border-white/[0.08] bg-[#161820]/94 p-4 ${className}`}
     >
       {children}
     </Tag>
@@ -51,31 +51,31 @@ export const PanelHeader: React.FC<{
   description?: React.ReactNode;
   actions?: React.ReactNode;
 }> = ({ step, icon, title, description, actions }) => (
-  <div className="flex flex-wrap items-start justify-between gap-3">
-    <div className="flex min-w-0 items-start gap-3">
+  <div className="flex flex-wrap items-start justify-between gap-2.5">
+    <div className="flex min-w-0 items-start gap-2.5">
       {step !== undefined && (
         <span
           aria-hidden="true"
-          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line-strong bg-tint font-mono text-[11px] font-semibold text-emphasis"
+          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#ff4d00]/45 bg-[#ff4d00]/15 font-mono text-[10.5px] font-semibold text-[#ff6e30]"
         >
           {step}
         </span>
       )}
-      {icon && step === undefined && <span className="mt-0.5 shrink-0 text-emphasis">{icon}</span>}
+      {icon && step === undefined && <span className="mt-0.5 shrink-0 text-[#ff4d00]">{icon}</span>}
       <div className="min-w-0">
-        <h2 className="font-display text-[15px] font-semibold tracking-tight text-white">{title}</h2>
-        {description && <p className="mt-0.5 text-[13px] leading-relaxed text-[#9499A8]">{description}</p>}
+        <h2 className="font-display text-[14.5px] font-semibold tracking-tight text-white">{title}</h2>
+        {description && <p className="mt-0.5 text-[12px] leading-snug text-[#9499A8]">{description}</p>}
       </div>
     </div>
-    {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    {actions && <div className="flex flex-wrap items-center gap-1.5">{actions}</div>}
   </div>
 );
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost';
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-  primary: 'bg-control text-white border border-line-strong hover:bg-accent hover:border-accent',
-  secondary: 'border border-white/[0.11] bg-[#111319] text-[#D6DAE6] hover:border-accent/60 hover:text-white',
+  primary: 'bg-[#ff4d00] text-white border border-[#ff6e30]/60 shadow-[0_0_16px_rgba(255,77,0,0.22)] hover:bg-[#ff5e1a] hover:border-[#ff824a]',
+  secondary: 'border border-white/[0.11] bg-[#111319] text-[#D6DAE6] hover:border-[#ff4d00]/60 hover:text-white',
   ghost: 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white',
 };
 
@@ -142,7 +142,7 @@ export function Segmented<T extends string | number>({
             disabled={opt.disabled}
             onClick={() => onChange(opt.value)}
             className={`whitespace-nowrap rounded-md px-2.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${FOCUS} ${
-              active ? 'bg-control font-medium text-white' : 'text-[#9499A8] hover:text-white'
+              active ? 'bg-[#ff4d00] font-medium text-white shadow-[0_0_12px_rgba(255,77,0,0.28)]' : 'text-[#9499A8] hover:text-white'
             }`}
           >
             {opt.label}
@@ -162,15 +162,15 @@ export const Stat: React.FC<{
   className?: string;
 }> = ({ label, value, hint, tone = 'neutral', className = '' }) => (
   <div className={`min-w-0 ${className}`}>
-    <div className="text-[11.5px] text-[#8E94A4]">{label}</div>
-    <div className={`mt-0.5 truncate font-mono text-[17px] font-semibold tabular-nums ${TONE_TEXT[tone]}`}>{value}</div>
-    {hint && <div className="mt-0.5 truncate font-mono text-[11px] text-[#7E8494]">{hint}</div>}
+    <div className="text-[11px] text-[#8E94A4]">{label}</div>
+    <div className={`mt-0.5 truncate font-mono text-[15.5px] font-semibold tabular-nums ${TONE_TEXT[tone]}`}>{value}</div>
+    {hint && <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#7E8494]">{hint}</div>}
   </div>
 );
 
 export const StatRow: React.FC<{ children: React.ReactNode; cols?: 2 | 3 | 4 }> = ({ children, cols = 4 }) => (
   <div
-    className={`grid grid-cols-2 gap-x-5 gap-y-4 ${
+    className={`grid grid-cols-2 gap-x-4 gap-y-3 ${
       cols === 4 ? 'sm:grid-cols-4' : cols === 3 ? 'sm:grid-cols-3' : ''
     }`}
   >
@@ -208,18 +208,18 @@ export const Disclosure: React.FC<{
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
-        className={`group flex w-full items-center justify-between gap-3 py-3 text-left ${FOCUS} rounded-md`}
+        className={`group flex w-full items-center justify-between gap-3 py-2.5 text-left ${FOCUS} rounded-md`}
       >
-        <span className="flex items-center gap-2 text-[13px] font-medium text-[#D6DAE4] group-hover:text-white">
+        <span className="flex items-center gap-2 text-[12.5px] font-medium text-[#D6DAE4] group-hover:text-white">
           <ChevronDown
-            className={`h-4 w-4 text-[#7E8494] transition-transform group-hover:text-accent ${open ? '' : '-rotate-90'}`}
+            className={`h-3.5 w-3.5 text-[#7E8494] transition-transform group-hover:text-[#ff4d00] ${open ? '' : '-rotate-90'}`}
           />
           {title}
         </span>
         {summary && <span className="truncate font-mono text-[11px] text-[#7E8494]">{summary}</span>}
       </button>
       {open && (
-        <div id={id} className="pb-4">
+        <div id={id} className="pb-3">
           {children}
         </div>
       )}
@@ -276,7 +276,7 @@ export const SliderField: React.FC<{
   <div>
     <div className="flex items-baseline justify-between gap-3 text-xs">
       <span className="text-[#D4D6DF]">{label}</span>
-      <span className="font-mono tabular-nums text-emphasis">{valueLabel}</span>
+      <span className="font-mono tabular-nums text-[#ff6e30]">{valueLabel}</span>
     </div>
     <input
       type="range"
@@ -286,7 +286,7 @@ export const SliderField: React.FC<{
       value={value}
       onChange={(e) => onChange(Number(e.target.value))}
       aria-label={ariaLabel}
-      className="mt-1.5 w-full accent-accent-muted"
+      className="mt-1.5 w-full accent-[#ff4d00]"
     />
     {hint && <div className="mt-0.5 text-[11px] text-[#7E8494]">{hint}</div>}
   </div>
@@ -326,7 +326,7 @@ export const HistoryBars: React.FC<{
             width={w * 0.64}
             height={h}
             rx={0.6}
-            fill={win ? 'var(--color-accent-muted)' : 'rgba(255,255,255,0.18)'}
+            fill={win ? '#ff4d00' : 'rgba(255,255,255,0.18)'}
           >
             <title>{`${v}${win ? '' : ' (held back)'}`}</title>
           </rect>

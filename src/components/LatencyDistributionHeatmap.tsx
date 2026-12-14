@@ -243,7 +243,7 @@ export const LatencyDistributionHeatmap: React.FC<LatencyDistributionHeatmapProp
         <HeatmapLane
           lane="cpu"
           title="CPU Q15 Sequential Fallback"
-          accentHex="#B68D76"
+          accentHex="#ff4d00"
           matrix={matrix}
           p50={stats.cpuP50}
           p99={stats.cpuP99}

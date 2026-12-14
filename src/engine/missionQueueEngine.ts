@@ -9,7 +9,14 @@
 import type { WikiDomainId } from '../types/workbench.ts';
 import type { DigestMission, KnowledgeDigest } from './knowledgeGraphEngine.ts';
 
-export type MissionSource = 'digest' | 'conflict' | 'gap' | 'manual' | 'auto';
+export type MissionSource =
+  | 'digest'
+  | 'conflict'
+  | 'gap'
+  | 'manual'
+  | 'auto'
+  | 'kernel'
+  | 'mastery';
 
 export type QueuedMissionState = 'queued' | 'running' | 'done' | 'failed';
 
@@ -27,6 +34,10 @@ export interface QueuedMission {
   /** Theorem that was filed, when the run published one. */
   theoremName?: string;
   paperId?: string;
+  /** Open kernel this mission is aimed at, when it came from the hub. */
+  kernelId?: string;
+  /** Pledged bounty behind it, in cents. Display only — nothing is claimed here. */
+  bountyCents?: number;
 }
 
 /** How often the army drains the queue unattended. */
@@ -116,6 +127,8 @@ export function enqueueMission(
     source: mission.source,
     state: 'queued',
     createdAtMs: Date.now(),
+    kernelId: mission.kernelId,
+    bountyCents: mission.bountyCents,
   };
   return { ...state, missions: [...state.missions, entry] };
 }

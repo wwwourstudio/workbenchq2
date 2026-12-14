@@ -63,8 +63,12 @@ export const ProofChecks: React.FC<{ kernel: PublicKernel; compact?: boolean }> 
       />
       <CheckRow
         ok={verified && p.checks.lean}
-        label="Lean codec"
-        detail={verified ? 'Residual codec proved in Q15Bounds.lean' : 'Checked when solved'}
+        label="Codec proved in Lean"
+        detail={
+          verified
+            ? 'The residual codec is proved once in Q15Bounds.lean and built in CI. This kernel itself is not Lean-checked.'
+            : 'Checked when solved'
+        }
       />
     </ul>
   );
@@ -137,8 +141,8 @@ export const KernelMark: React.FC<{ size?: number; burst?: boolean; solved?: boo
       <polygon points="32,3 57,17.5 57,46.5 32,61 7,46.5 7,17.5" fill={solved ? '#24262c' : '#1b1d23'} stroke={solved ? '#d2d4da' : '#5a5f6c'} strokeWidth="1.6" />
       <polygon points="32,14 47,22.5 47,41.5 32,50 17,41.5 17,22.5" fill={solved ? '#30333b' : '#22242a'} stroke={solved ? '#9499a8' : '#43464f'} strokeWidth="1" />
       <path d="M32 3 L32 14 M57 17.5 L47 22.5 M57 46.5 L47 41.5 M32 61 L32 50 M7 46.5 L17 41.5 M7 17.5 L17 22.5" stroke={solved ? '#6b7080' : '#3a3d45'} strokeWidth="1" />
-      <polygon points="32,22 40,27 40,37 32,42 24,37 24,27" fill={solved ? '#a8836f' : '#43464f'} />
-      <polygon points="32,22 40,27 32,32 24,27" fill={solved ? '#c9b8a8' : '#5a5f6c'} opacity=".9" />
+      <polygon points="32,22 40,27 40,37 32,42 24,37 24,27" fill={solved ? '#ff4d00' : '#43464f'} />
+      <polygon points="32,22 40,27 32,32 24,27" fill={solved ? '#ff9c6e' : '#5a5f6c'} opacity=".9" />
     </svg>
   </div>
 );

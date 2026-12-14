@@ -31,20 +31,23 @@ export function isSafeHttpUrl(candidate: unknown): candidate is string {
   }
 }
 
+const PAYPAL_HOSTS = 'https://www.paypal.com https://www.sandbox.paypal.com https://*.paypal.com https://*.paypalobjects.com';
+
 const DEFAULT_FRAME_ANCESTORS = "'self' https://aistudio.google.com";
 
 /**
  * Content-Security-Policy for the production build. Allows only this origin plus the Google /
- * Firebase endpoints the Auth + Firestore SDKs need, Google Fonts, and WebAssembly compilation.
+ * Firebase endpoints the Auth + Firestore SDKs need, Google Fonts, WebAssembly compilation, and
+ * PayPal's hosted card fields (script, iframes, 3-D Secure challenge frames and API calls).
  * Override framing with CSP_FRAME_ANCESTORS; set CSP_REPORT_ONLY=1 to observe before enforcing.
  */
 export function buildContentSecurityPolicy(): string {
   const frameAncestors = process.env.CSP_FRAME_ANCESTORS?.trim() || DEFAULT_FRAME_ANCESTORS;
   return [
     "default-src 'self'",
-    "script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/",
-    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com",
-    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com/recaptcha/",
+    `script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ ${PAYPAL_HOSTS}`,
+    `connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com ${PAYPAL_HOSTS}`,
+    `frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com/recaptcha/ ${PAYPAL_HOSTS} https://*.cardinalcommerce.com`,
     "img-src 'self' data: blob: https:",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
@@ -64,7 +67,7 @@ export function applySecurityHeaders(
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   // Camera stays allowed for this origin only (planned presence check); everything else off.
-  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(self), payment=(), usb=()');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=(self), payment=(self "https://www.paypal.com" "https://www.sandbox.paypal.com"), usb=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   if (process.env.NODE_ENV === 'production') {
     const header =
@@ -89,11 +92,26 @@ export function applyScopedCors(req: express.Request, res: express.Response): vo
   const configuredAppUrl = process.env.APP_URL?.trim().replace(/\/+$/, '');
   if (configuredAppUrl) allowedOrigins.add(configuredAppUrl);
 
-  if (origin && allowedOrigins.has(origin.replace(/\/+$/, ''))) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
+  const reqHost = (req.header('x-forwarded-host') ?? req.header('host') ?? '').split(',')[0].trim().toLowerCase();
+  const normalizedOrigin = origin ? origin.replace(/\/+$/, '') : '';
+  let matchesHost = false;
+  if (normalizedOrigin && reqHost) {
+    try {
+      const parsed = new URL(normalizedOrigin);
+      const originHost = parsed.host.toLowerCase();
+      if (originHost === reqHost && (parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+        matchesHost = true;
+      }
+    } catch {
+      matchesHost = false;
+    }
+  }
+
+  if (normalizedOrigin && (allowedOrigins.has(normalizedOrigin) || matchesHost)) {
+    res.setHeader('Access-Control-Allow-Origin', origin!);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-WB-Session-Id');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-WB-Session-Id');
   }
 }
 

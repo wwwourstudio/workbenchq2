@@ -440,8 +440,8 @@ service cloud.firestore {
           'measuredDelta', 'reason', 'ibpVerified', 'freivaldsPassed'
         ])
         && item.moduleId in [
-          'chat', 'research', 'mesh', 'neural', 'overview', 'viewport',
-          'compiler', 'sweeps', 'audit', 'releases', 'account',
+          'chat', 'research', 'qpus', 'mesh', 'neural', 'overview', 'viewport',
+          'compiler', 'sweeps', 'audit', 'releases', 'kernels', 'account',
           'api_chat', 'api_research', 'api_lean', 'api_qpu', 'api_jepa_shard'
         ]
         && item.category in ['ui_ux', 'bottleneck', 'vulnerability']

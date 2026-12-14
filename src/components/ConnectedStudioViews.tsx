@@ -24,8 +24,6 @@ import {
   WgpuTransportMode,
   WikiPaperDoc,
 } from '../types/workbench';
-import type { QuantumMasteryCapability } from '../engine/quantumMasteryCatalog';
-import type { MasteryLaunchTarget } from './MasteryCatalogStage';
 import type { User } from 'firebase/auth';
 import { shallowEqualObject, simulationStore, useSimSelector } from '../store/simulationStore';
 import {
@@ -33,7 +31,7 @@ import {
   QPU_SYSTEM_BY_ID,
   solveJepaProblemToMesh,
 } from '../engine/qpuCatalogAndPricing';
-import { evaluateLeanVerificationSuite } from '../engine/leanSpecs';
+import { evaluateLeanVerificationSuite, leanSuiteLabel } from '../engine/leanSpecs';
 import { ivlExpQ15 } from '../engine/formalMath';
 import { getWorkbenchSessionId } from '../lib/sessionId';
 import { TopBar } from './TopBar';
@@ -41,7 +39,11 @@ import { WorkspaceToolbar } from './WorkspaceToolbar';
 import { AccountSettingsView } from './AccountSettingsView';
 import { AgentsProofStudio, type AgentsProofTab } from './AgentsProofStudio';
 import type { AuditSubTab } from './AuditStressView';
-import { PageSkeleton } from './PageSkeletons';
+import { importWithReload, isChunkLoadError } from '../lib/chunkReload.ts';
+import { FlywheelStrip } from './neural/FlywheelStrip';
+import { hubTotals, useKernelHub } from '../services/useKernelHub.ts';
+import { runKernelTests } from '../engine/kernelTests.ts';
+import { requestNeuralWorkspace } from '../lib/neuralWorkspaceBus.ts';
 import type { LocalChatMessage } from './ChatFirstView';
 import type { ImportedMeshTelemetrySignal } from './MegascaleArchitectView';
 import type { JepaAssistantTurn, ProbeTelemetryResult } from './QuantumHardwareView';
@@ -56,6 +58,9 @@ async function retryImport<T>(loader: () => Promise<T>): Promise<T> {
     try {
       return await loader();
     } catch (err) {
+      // A missing hashed chunk means a newer build was deployed: retrying the
+      // same URL can't help, so reload once to fetch the new index.html.
+      if (isChunkLoadError(err) && i >= 1) return importWithReload(() => Promise.reject(err));
       if (i === delays.length) throw err;
       await new Promise((resolve) => globalThis.setTimeout(resolve, delays[i]));
     }
@@ -117,7 +122,6 @@ const QuantumHardwareView = lazy(() =>
   ),
 );
 
-export const StudioViewSkeleton: React.FC = () => <PageSkeleton variant="default" />;
 
 export const ConnectedTopBar: React.FC<{
   onSelectTab: (tab: NavTab) => void;
@@ -130,6 +134,7 @@ export const ConnectedTopBar: React.FC<{
   onOpenAuth: (mode: 'signin' | 'signup') => void;
   onSignOut: () => void;
   onOpenPricing: () => void;
+  onOpenAgentArmy?: () => void;
 }> = ({
   onSelectTab,
   activeMesh,
@@ -141,6 +146,7 @@ export const ConnectedTopBar: React.FC<{
   onOpenAuth,
   onSignOut,
   onOpenPricing,
+  onOpenAgentArmy,
 }) => {
   const localFleetNodes = useSimSelector((s) => s.localFleetNodes);
   const fleetNodes = activeMesh ? meshNodes : localFleetNodes;
@@ -158,6 +164,7 @@ export const ConnectedTopBar: React.FC<{
       onOpenAuth={onOpenAuth}
       onSignOut={onSignOut}
       onOpenPricing={onOpenPricing}
+      onOpenAgentArmy={onOpenAgentArmy}
     />
   );
 };
@@ -240,10 +247,6 @@ export const ConnectedKnowledgeStudioTab: React.FC<{
   onSendGroundedChat: (prompt: string, attachments: ChatKnowledgeAttachment[]) => Promise<void>;
   onStopChatStreaming: () => void;
   onOpenChatWithAttachment: (attachment: ChatKnowledgeAttachment, prefillPrompt?: string) => void;
-  onLaunchMasteryCapability: (
-    cap: QuantumMasteryCapability,
-    target: MasteryLaunchTarget,
-  ) => void;
 }> = ({
   userProfile,
   onNavigate,
@@ -266,7 +269,6 @@ export const ConnectedKnowledgeStudioTab: React.FC<{
   onSendGroundedChat,
   onStopChatStreaming,
   onOpenChatWithAttachment,
-  onLaunchMasteryCapability,
 }) => {
   const slice = useSimSelector(
     (s) => ({
@@ -279,7 +281,7 @@ export const ConnectedKnowledgeStudioTab: React.FC<{
   );
 
   return (
-    <Suspense fallback={<PageSkeleton variant="knowledge" />}>
+    <Suspense fallback={null}>
       <KnowledgeStudioView
         papers={wikiPapers}
         savedReports={savedReports}
@@ -303,7 +305,6 @@ export const ConnectedKnowledgeStudioTab: React.FC<{
         onShowToast={onShowToast}
         onBillTokenAction={onBillTokenAction}
         onLoadQasmToComposer={(qasm) => simulationStore.loadQasmToComposer(qasm, false)}
-        onLaunchMasteryCapability={onLaunchMasteryCapability}
         chatMessages={chatMessages}
         chatStreaming={chatStreaming}
         onSendGroundedChat={onSendGroundedChat}
@@ -342,7 +343,7 @@ export const ConnectedOverviewTab: React.FC<{
   );
 
   return (
-    <Suspense fallback={<PageSkeleton variant="knowledge" />}>
+    <Suspense fallback={null}>
       <LeanWikiView
         papers={wikiPapers}
         onPublishPaper={onPublishWikiPaper}
@@ -406,8 +407,10 @@ export const ConnectedViewportTab: React.FC<{
       universeLinks: s.universeLinks,
       universeGymRunning: s.universeGymRunning,
       universeGymProgress: s.universeGymProgress,
+      universeGymSavedAt: s.universeGymSavedAt,
       surpriseFrames: s.surpriseFrames,
       surpriseHistory: s.surpriseHistory,
+      dynamicsPredictor: s.dynamicsPredictor,
       localFleetNodes: s.localFleetNodes,
     }),
     shallowEqualObject,
@@ -428,7 +431,7 @@ export const ConnectedViewportTab: React.FC<{
     : null;
 
   return (
-    <Suspense fallback={<PageSkeleton variant="viewport" inStudioShell />}>
+    <Suspense fallback={null}>
       <ViewportView
         tiles={slice.tiles}
         selectedTileId={slice.selectedTileId}
@@ -482,8 +485,12 @@ export const ConnectedViewportTab: React.FC<{
           universeLinks: slice.universeLinks,
           gymRunning: slice.universeGymRunning,
           gymProgress: slice.universeGymProgress,
+          gymSavedAt: slice.universeGymSavedAt,
+          envelope: slice.envelope,
           surpriseFrames: slice.surpriseFrames,
           surpriseHistory: slice.surpriseHistory,
+          dynamicsPredictor: slice.dynamicsPredictor,
+          onToggleDynamics: simulationStore.setDynamicsPredictorEnabled,
           onLoadUniverse: (seed) => simulationStore.loadUniverse(seed),
           onRunGym: (opts) => void simulationStore.runUniverseGym(opts),
         }}
@@ -688,7 +695,7 @@ export const ConnectedQuantumHardwareTab: React.FC<{
   }, []);
 
   return (
-    <Suspense fallback={<PageSkeleton variant="qpus" inStudioShell />}>
+    <Suspense fallback={null}>
       <QuantumHardwareView
         userProfile={userProfile}
         isSignedIn={isSignedIn}
@@ -789,7 +796,7 @@ export const ConnectedCompilerTab: React.FC<{
   const fleetNodes = activeMesh ? meshNodes : slice.localFleetNodes;
 
   return (
-    <Suspense fallback={<PageSkeleton variant="compiler" inStudioShell />}>
+    <Suspense fallback={null}>
       <CompilerQpuView
         selectedPresetId={slice.selectedPresetId}
         qasmSource={slice.qasmSource}
@@ -860,6 +867,7 @@ export const ConnectedAgentsProofStudio: React.FC<{
       stressRunning: s.stressRunning,
       stressProgress: s.stressProgress,
       jepaGeneration: s.agentJepaFabric.generation,
+      surpriseHistory: s.surpriseHistory,
       envelope: s.envelope,
       tiles: s.tiles,
       weightsQ15: s.weightsQ15,
@@ -869,6 +877,10 @@ export const ConnectedAgentsProofStudio: React.FC<{
     }),
     shallowEqualObject,
   );
+
+  const hub = useKernelHub();
+  const totals = useMemo(() => hubTotals(hub), [hub]);
+  const kernelTests = useMemo(() => runKernelTests(hub.kernels, slice.tiles), [hub.kernels, slice.tiles]);
 
   const leanSummary = useMemo(() => {
     const bsdInterval = ivlExpQ15(
@@ -885,7 +897,7 @@ export const ConnectedAgentsProofStudio: React.FC<{
       bsdInterval,
     });
     return {
-      label: `${suite.passedCount}/${suite.totalCount} Proofs`,
+      label: leanSuiteLabel(suite),
       allPassed: suite.allPassed,
     };
   }, [
@@ -909,6 +921,25 @@ export const ConnectedAgentsProofStudio: React.FC<{
       chainValid={chainValid}
       leanPassedLabel={leanSummary.label}
       leanAllPassed={leanSummary.allPassed}
+      flywheel={
+        <FlywheelStrip
+          surpriseHistory={slice.surpriseHistory}
+          candidates={totals.waitingOnDevice}
+          solved={totals.solved}
+          open={totals.open}
+          openBountyCents={totals.openBountyCents}
+          openBountyShotsK={totals.openBountyShotsK}
+          hubOffline={hub.offline}
+          testPassed={kernelTests.passed}
+          testTotal={kernelTests.total}
+          jepaGeneration={slice.jepaGeneration}
+          onSelectTab={onSelectTab}
+          onOpenKernelTests={() => {
+            requestNeuralWorkspace('guardrails');
+            onSelectTab('neural');
+          }}
+        />
+      }
     >
       {children}
     </AgentsProofStudio>
@@ -921,7 +952,8 @@ export const ConnectedNeuralTab: React.FC<{
   onOpenCompiler: () => void;
   onRunStressAudit: () => void;
   onOpenFormalAudit?: () => void;
-}> = ({ activeMesh, meshNodes = [], onOpenCompiler, onRunStressAudit, onOpenFormalAudit }) => {
+  onOpenKernels?: () => void;
+}> = ({ activeMesh, meshNodes = [], onOpenCompiler, onRunStressAudit, onOpenFormalAudit, onOpenKernels }) => {
   const slice = useSimSelector(
     (s) => ({
       qasmSource: s.qasmSource,
@@ -947,7 +979,7 @@ export const ConnectedNeuralTab: React.FC<{
   const fleetNodes = activeMesh ? meshNodes : slice.localFleetNodes;
 
   return (
-    <Suspense fallback={<PageSkeleton variant="neural" inStudioShell />}>
+    <Suspense fallback={null}>
       <NeuralEngineView
         qasmSource={slice.qasmSource}
         solverResult={slice.solverResult}
@@ -985,6 +1017,7 @@ export const ConnectedNeuralTab: React.FC<{
         onOpenCompiler={onOpenCompiler}
         onRunStressAudit={onRunStressAudit}
         onOpenFormalAudit={onOpenFormalAudit}
+        onOpenKernels={onOpenKernels}
       />
     </Suspense>
   );
@@ -1055,7 +1088,7 @@ export const ConnectedMeshTab: React.FC<{
   };
 
   return (
-    <Suspense fallback={<PageSkeleton variant="mesh" inStudioShell />}>
+    <Suspense fallback={null}>
       <MeshSupercomputerView
         userProfile={userProfile}
         activeMesh={activeMesh}
@@ -1128,7 +1161,7 @@ export const ConnectedArchitectTab: React.FC<{
   const envelope = useSimSelector((s) => s.envelope);
 
   return (
-    <Suspense fallback={<PageSkeleton variant="architect" />}>
+    <Suspense fallback={null}>
       <MegascaleArchitectView
         userProfile={userProfile}
         liveEnvelope={envelope}
@@ -1173,7 +1206,7 @@ export const ConnectedSweepsTab: React.FC = () => {
   );
 
   return (
-    <Suspense fallback={<PageSkeleton variant="sweeps" />}>
+    <Suspense fallback={null}>
       <SweepsCliView
         tiles={slice.tiles}
         envelope={slice.envelope}
@@ -1226,7 +1259,7 @@ export const ConnectedAuditTab: React.FC<{
   );
 
   return (
-    <Suspense fallback={<PageSkeleton variant="audit" inStudioShell />}>
+    <Suspense fallback={null}>
       <AuditStressView
         envelope={slice.envelope}
         onUpdateEnvelope={simulationStore.updateEnvelope}
@@ -1361,7 +1394,7 @@ export const ConnectedResearchTab: React.FC<{
   onDiscussInChat: (summary: string) => void;
   onBillTokenAction?: (action: TokenActionKey) => Promise<boolean>;
 }> = (props) => (
-  <Suspense fallback={<PageSkeleton variant="research" />}>
+  <Suspense fallback={null}>
     <ResearchAssistantView
       onShowToast={props.onShowToast}
       userProfile={props.userProfile}
@@ -1380,6 +1413,7 @@ export const ConnectedQpuWizardModal: React.FC<{
   onClose: () => void;
   activeMesh: QuantumMeshDoc | null;
   meshNodes: ConnectedQpuNode[];
+  onNavigateTab?: (tab: NavTab) => void;
   onCompleteHandshake: (next: {
     providerId: QpuProviderId;
     providerName: string;
@@ -1393,7 +1427,7 @@ export const ConnectedQpuWizardModal: React.FC<{
     gateErr2Q?: number;
   }) => Promise<QpuConnectionProfile>;
   onDisconnect: () => void;
-}> = ({ open, onClose, activeMesh, meshNodes, onCompleteHandshake, onDisconnect }) => {
+}> = ({ open, onClose, activeMesh, meshNodes, onNavigateTab, onCompleteHandshake, onDisconnect }) => {
   const slice = useSimSelector(
     (s) => ({
       wgpuDiagnostics: s.wgpuDiagnostics,
@@ -1423,6 +1457,8 @@ export const ConnectedQpuWizardModal: React.FC<{
         onChangeModality={simulationStore.setModality}
         connection={slice.qpuConnection}
         connectedCount={fleetNodes.length}
+        fleetNodes={fleetNodes}
+        onNavigateTab={onNavigateTab}
         onCompleteHandshake={onCompleteHandshake}
         onDisconnect={onDisconnect}
       />

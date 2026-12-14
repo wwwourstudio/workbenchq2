@@ -31,7 +31,8 @@ import {
   type PreparedSignIn,
 } from "../lib/passkeyClient";
 
-const PresenceCheck = lazy(() =>
+import { lazyWithReload } from "../lib/chunkReload.ts";
+const PresenceCheck = lazyWithReload(() =>
   import("./PresenceCheck").then((m) => ({ default: m.PresenceCheck })),
 );
 
@@ -446,7 +447,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         aria-label={tab === "signup" ? "Create your WorkBenchQ account" : "Sign in to WorkBenchQ"}
       >
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-40 rounded-t-3xl bg-[radial-gradient(60%_100%_at_50%_0%,rgba(182,141,118,0.10),transparent)]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-40 rounded-t-3xl bg-[radial-gradient(60%_100%_at_50%_0%,rgba(255, 77, 0,0.10),transparent)]"
           aria-hidden
         />
 
@@ -560,7 +561,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <div className="mt-4">
               {useCamera ? (
-                <Suspense fallback={<div className="mx-auto aspect-square w-56 sm:w-64" />}>
+                <Suspense fallback={null}>
                   <PresenceCheck
                     key={cameraRun}
                     onDone={(t) => setTranscript(t)}
@@ -594,7 +595,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               onClick={() => (prepareFailed ? prepare() : void runPasskey())}
               className={`mt-4 flex w-full items-center justify-center gap-2.5 rounded-xl px-4 py-3.5 text-[14.5px] font-semibold transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                 canConfirm || prepareFailed
-                  ? "bg-control text-white shadow-[0_10px_30px_-10px_rgba(182,141,118,0.7)] hover:bg-accent active:scale-[0.99]"
+                  ? "bg-control text-white shadow-[0_10px_30px_-10px_rgba(255, 77, 0,0.7)] hover:bg-accent active:scale-[0.99]"
                   : "cursor-not-allowed bg-white/[0.05] text-zinc-500"
               }`}
             >

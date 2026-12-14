@@ -10,7 +10,12 @@ import { compileAndAutoRepairLean, detectLakeBinary } from './leanCompilerRepair
 import { searchLocalKnowledgeBm25 } from './localKnowledgeIndex.ts';
 import { searchOpenSources, type OpenSourceHit } from './webSources.ts';
 import { getFirebaseUser, requireFirebaseUser } from './firebaseAuth.ts';
-import { getSessionScope, hasConfiguredSigningSecret, signSandboxPayload } from './security.ts';
+import { hasConfiguredSigningSecret, signSandboxPayload } from './security.ts';
+import {
+  createServerEntitlements,
+  EntitlementConflictError,
+  type ServerEntitlementsService,
+} from './serverEntitlements.ts';
 
 const ALLOWED_RESEARCH_AGENTS = new Set([
   'deep-research-preview-04-2026',
@@ -30,14 +35,17 @@ const PAYG_PACK_TOKENS: Record<string, number> = {
   pack_1m: 1_000_000,
 };
 
+const verifiedAuth = requireFirebaseUser({ requireVerifiedEmail: true });
+
 export function createResearchRouter(
   rootDir: string,
   researchRateLimiter: express.RequestHandler,
   openSourceSearch: (query: string) => Promise<OpenSourceHit[]> = (q) => searchOpenSources(q),
+  entitlements: ServerEntitlementsService = createServerEntitlements(),
 ): express.Router {
   const router = express.Router();
 
-  router.post('/research', researchRateLimiter, async (req, res) => {
+  router.post('/research', researchRateLimiter, verifiedAuth, async (req, res) => {
     const body = req.body as {
       prompt?: unknown;
       agent?: unknown;
@@ -71,6 +79,15 @@ export function createResearchRouter(
         ? body.toolScope
         : 'all';
 
+    const uid = getFirebaseUser(res)!.uid;
+    if (previousInteractionId) {
+      const candidatePrior = getJepaResearchSession(previousInteractionId);
+      if (!candidatePrior || candidatePrior.sessionOwnerKey !== uid) {
+        res.status(404).json({ error: 'Prior JEPA research session not found.' });
+        return;
+      }
+    }
+
     // Open sources (Wikipedia, arXiv) for full reports, unless the run is code-only.
     const openSources =
       !collaborativePlanning && toolScope !== 'code_only' && process.env.RESEARCH_OPEN_SOURCES !== 'off'
@@ -83,7 +100,7 @@ export function createResearchRouter(
       collaborativePlanning,
       previousInteractionId,
       toolScope,
-      sessionOwnerKey: getSessionScope(req),
+      sessionOwnerKey: uid,
       rootDir,
       openSources,
     });
@@ -103,7 +120,7 @@ export function createResearchRouter(
     });
   });
 
-  router.get('/research/:id', researchRateLimiter, (req, res) => {
+  router.get('/research/:id', researchRateLimiter, verifiedAuth, (req, res) => {
     const interactionId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     if (!/^[a-zA-Z0-9_.\-]{4,200}$/.test(interactionId)) {
       res.status(400).json({ error: 'Invalid research interaction ID.' });
@@ -111,14 +128,9 @@ export function createResearchRouter(
     }
 
     const session = getJepaResearchSession(interactionId);
-    const ownerScope = getSessionScope(req);
+    const uid = getFirebaseUser(res)!.uid;
     const sessionOwner = (session as { sessionOwnerKey?: string } | null)?.sessionOwnerKey;
-    if (
-      !session ||
-      ownerScope === 'anon' ||
-      !sessionOwner ||
-      sessionOwner !== ownerScope
-    ) {
+    if (!session || !sessionOwner || sessionOwner !== uid) {
       res.status(404).json({ error: 'JEPA research session not found.' });
       return;
     }
@@ -138,7 +150,7 @@ export function createResearchRouter(
     });
   });
 
-  router.post('/research/followup', researchRateLimiter, (req, res) => {
+  router.post('/research/followup', researchRateLimiter, verifiedAuth, (req, res) => {
     const body = req.body as {
       question?: unknown;
       previousInteractionId?: unknown;
@@ -161,17 +173,22 @@ export function createResearchRouter(
       return;
     }
 
+    const uid = getFirebaseUser(res)!.uid;
     const reply = answerJepaResearchFollowup({
       previousInteractionId,
       question,
-      sessionOwnerKey: getSessionScope(req),
+      sessionOwnerKey: uid,
       rootDir,
     });
+    if (!reply) {
+      res.status(404).json({ error: 'JEPA research session not found.' });
+      return;
+    }
     res.json(reply);
   });
 
   // 100% Local BM25 + Lean AST Wiki Research Endpoint (zero external APIs)
-  router.post('/wiki-research', researchRateLimiter, (req, res) => {
+  router.post('/wiki-research', researchRateLimiter, verifiedAuth, (req, res) => {
     const body = req.body as { topic?: unknown; theoremContext?: unknown };
     const topic = typeof body?.topic === 'string' ? body.topic.trim().slice(0, 600) : '';
     const theoremContext =
@@ -219,7 +236,7 @@ export function createResearchRouter(
     });
   });
 
-  router.get('/lean-graph', researchRateLimiter, (_req, res) => {
+  router.get('/lean-graph', researchRateLimiter, verifiedAuth, (_req, res) => {
     try {
       const graphPath = path.resolve(rootDir, 'artifacts', 'lean_graph.json');
       if (!fs.existsSync(graphPath)) {
@@ -238,7 +255,7 @@ export function createResearchRouter(
     }
   });
 
-  router.post('/lean-compile-repair', researchRateLimiter, (req, res) => {
+  router.post('/lean-compile-repair', researchRateLimiter, verifiedAuth, (req, res) => {
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Request body must be a JSON object.' });
@@ -274,91 +291,103 @@ export function createResearchRouter(
     res.json(result);
   });
 
-  router.post('/billing/sandbox-entitlement', researchRateLimiter, requireFirebaseUser(), (req, res) => {
+  router.post('/billing/sandbox-entitlement', researchRateLimiter, verifiedAuth, async (req, res) => {
     if (!hasConfiguredSigningSecret() && process.env.NODE_ENV === 'production') {
       res.status(503).json({ error: 'Billing signing is not configured on this server.' });
       return;
     }
+    if (entitlements.paypalEnabled) {
+      res.status(409).json({
+        error: 'Live PayPal billing is active. Complete checkout through PayPal to change your plan or buy tokens.',
+      });
+      return;
+    }
     const body = req.body as {
       action?: unknown;
-      uid?: unknown;
       tier?: unknown;
       billingCycle?: unknown;
       packId?: unknown;
-      currentPaygBalance?: unknown;
     };
 
     const action = typeof body?.action === 'string' ? body.action.trim() : '';
-    // Entitlements are always issued for the authenticated caller, never a client-supplied uid.
     const uid = getFirebaseUser(res)!.uid;
     const issuedAtMs = Date.now();
 
-    if (action === 'select_plan') {
-      const tier = body?.tier === 'pro' || body?.tier === 'lab' ? body.tier : 'free';
-      const billingCycle = body?.billingCycle === 'annual' ? 'annual' : 'monthly';
-      const isStarterTrial = tier === 'free';
-      const entitlement = {
-        uid,
-        tier,
-        billingCycle,
-        subscriptionStatus: isStarterTrial ? ('trialing' as const) : ('active' as const),
-        tokenBalance: TIER_TOKEN_GRANTS[tier],
-        trialEndsAtMs: isStarterTrial ? issuedAtMs + 7 * 86_400_000 : undefined,
-        issuedAtMs,
-      };
-      res.json({
-        ok: true,
-        mode: 'sandbox_preview',
-        entitlement,
-        signature: signSandboxPayload(entitlement),
-      });
-      return;
-    }
-
-    if (action === 'buy_payg') {
-      const packId = typeof body?.packId === 'string' ? body.packId.trim() : '';
-      const addedTokens = PAYG_PACK_TOKENS[packId];
-      if (!addedTokens) {
-        res.status(400).json({ error: 'Unknown PAYG token pack identifier.' });
+    try {
+      if (action === 'select_plan') {
+        const tier = body?.tier === 'pro' || body?.tier === 'lab' ? body.tier : 'free';
+        const billingCycle = body?.billingCycle === 'annual' ? 'annual' : 'monthly';
+        const updated = await entitlements.applySandboxPlan(uid, tier, billingCycle);
+        const entitlement = {
+          uid,
+          tier: updated.tier,
+          billingCycle: updated.billingCycle,
+          subscriptionStatus: updated.subscriptionStatus,
+          tokenBalance: updated.tokenBalance ?? TIER_TOKEN_GRANTS[updated.tier],
+          paygTokenBalance: updated.paygTokenBalance,
+          trialEndsAtMs: updated.trialEndsAtMs,
+          issuedAtMs,
+        };
+        res.json({
+          ok: true,
+          mode: 'sandbox_preview',
+          entitlement,
+          signature: signSandboxPayload(entitlement),
+        });
         return;
       }
-      const prevPayg = Math.max(0, Math.min(50_000_000, Math.round(Number(body?.currentPaygBalance) || 0)));
-      const nextPayg = Math.min(50_000_000, prevPayg + addedTokens);
-      const entitlement = {
-        uid,
-        packId,
-        addedTokens,
-        paygTokenBalance: nextPayg,
-        issuedAtMs,
-      };
-      res.json({
-        ok: true,
-        mode: 'sandbox_preview',
-        entitlement,
-        signature: signSandboxPayload(entitlement),
-      });
-      return;
-    }
 
-    if (action === 'cancel') {
-      const entitlement = {
-        uid,
-        tier: 'free' as const,
-        billingCycle: 'monthly' as const,
-        subscriptionStatus: 'canceled' as const,
-        tokenBalance: 0,
-        issuedAtMs,
-      };
-      res.json({
-        ok: true,
-        mode: 'sandbox_preview',
-        entitlement,
-        signature: signSandboxPayload(entitlement),
-      });
-      return;
-    }
+      if (action === 'buy_payg') {
+        const packId = typeof body?.packId === 'string' ? body.packId.trim() : '';
+        const addedTokens = PAYG_PACK_TOKENS[packId];
+        if (!addedTokens) {
+          res.status(400).json({ error: 'Unknown PAYG token pack identifier.' });
+          return;
+        }
+        const updated = await entitlements.applySandboxPaygPack(uid, addedTokens);
+        const entitlement = {
+          uid,
+          packId,
+          addedTokens,
+          paygTokenBalance: updated.paygTokenBalance,
+          issuedAtMs,
+        };
+        res.json({
+          ok: true,
+          mode: 'sandbox_preview',
+          entitlement,
+          signature: signSandboxPayload(entitlement),
+        });
+        return;
+      }
 
-    res.status(400).json({ error: 'Unsupported billing sandbox action.' });
+      if (action === 'cancel') {
+        const updated = await entitlements.applySandboxCancel(uid);
+        const entitlement = {
+          uid,
+          tier: updated.tier,
+          billingCycle: updated.billingCycle,
+          subscriptionStatus: updated.subscriptionStatus,
+          tokenBalance: updated.tokenBalance,
+          issuedAtMs,
+        };
+        res.json({
+          ok: true,
+          mode: 'sandbox_preview',
+          entitlement,
+          signature: signSandboxPayload(entitlement),
+        });
+        return;
+      }
+
+      res.status(400).json({ error: 'Unsupported billing sandbox action.' });
+    } catch (err) {
+      if (err instanceof EntitlementConflictError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to update billing entitlement.' });
+    }
   });
 
   return router;

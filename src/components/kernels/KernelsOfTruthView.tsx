@@ -1,22 +1,34 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  ArrowUpDown,
+  Award,
   Coins,
+  Compass,
   Crosshair,
+  Crown,
   Download,
   FileCheck2,
+  Flame,
   HandCoins,
+  KeyRound,
   LayoutGrid,
   List,
   Lock,
+  Medal,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
+  Tag,
   Trophy,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   KERNEL_BOUNTY_FEE_PCT,
@@ -56,9 +68,21 @@ import {
 import { QPU_SYSTEM_BY_ID } from '../../engine/qpuCatalogAndPricing.ts';
 import { summarizeHoldings } from '../../engine/qpuMarket.ts';
 import { qpuMarketStore, useQpuMarket } from '../../store/qpuMarketStore.ts';
-import { EscrowTimeline, FeeBreakdown, ReceiptDialog, SecureNote, receiptNumber, type ReceiptData } from '../payments/PaymentUi.tsx';
+import {
+  EscrowTimeline,
+  FeeBreakdown,
+  ReceiptDialog,
+  SecureNote,
+  receiptNumber,
+  type ReceiptData,
+} from '../payments/PaymentUi.tsx';
+import { CardCheckout, usePaymentsConfig } from '../payments/PayPalCardFields.tsx';
+import { MobileBottomSheet } from '../mobile/MobilePrimitives';
 import { Button, EmptyState, InlineNotice, Panel, PanelHeader, Segmented } from '../neural/NeuralUi.tsx';
 import { DomainChip, KernelMark, KernelStatusPill, ProofChecks, shortHash, timeAgo } from './KernelBits.tsx';
+import { Mastery100KernelsGrid, type MasteryBountyDraft } from './Mastery100KernelsGrid.tsx';
+import type { QuantumMasteryCapability } from '../../engine/quantumMasteryCatalog';
+import type { MasteryLaunchTarget } from '../MasteryCatalogStage';
 
 interface Props {
   isSignedIn: boolean;
@@ -67,15 +91,19 @@ interface Props {
   onOpenAudit(): void;
   /** Hunt an open kernel: set the simulation to its envelope and open the lattice. */
   onHunt(kernel: PublicKernel): void;
+  /** Launch any Mastery 100 capability into Solver, Deep Research, or Chat. */
+  onLaunchMasteryCapability?: (cap: QuantumMasteryCapability, target: MasteryLaunchTarget) => void;
   /** Kernel to scroll to and expand (from the discovery moment). */
   focusKernelId?: string | null;
 }
 
+type ArenaStage = 'all' | 'bounties' | 'mastery' | 'runs';
 type Filter = 'all' | KernelStatus;
 type Sort = 'bounty' | 'newest' | 'hunted' | 'closing';
+type IndexMode = 'bounties' | 'tags';
 
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
-const INPUT = `w-full rounded-lg border border-white/[0.1] bg-[#111319] px-3 py-2 text-[13px] text-white placeholder:text-[#6B7080] hover:border-white/20 focus:border-accent/70 ${FOCUS}`;
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff4d00]/70';
+const INPUT = `w-full rounded-lg border border-white/[0.1] bg-[#0D0F14] px-3 py-2 text-[13px] text-white placeholder:text-[#6B7080] hover:border-white/20 focus:border-[#ff4d00]/70 ${FOCUS}`;
 const DAY = 24 * 60 * 60 * 1000;
 
 function useCandidates(): KernelCandidate[] {
@@ -96,7 +124,11 @@ const CreditPicker: React.FC<{
     onChange={onChange}
     options={[
       { value: 'anonymous', label: 'Anonymous' },
-      { value: 'username', label: displayName ? `As ${displayName}` : 'Username', title: displayName ? undefined : 'Add a display name in Account' },
+      {
+        value: 'username',
+        label: displayName ? `As ${displayName}` : 'Username',
+        title: displayName ? undefined : 'Add a display name in Account',
+      },
     ]}
   />
 );
@@ -107,150 +139,100 @@ function deadlineLabel(k: PublicKernel, now = Date.now()): string | null {
   return d <= 0 ? 'bounty lapsed' : `${d}d left`;
 }
 
-// --- Bounty workflow --------------------------------------------------------------------------
+// --- Workflow Steps (Visual Interactive Arena Guide) -------------------------------------------
 
 const STEPS: Array<{ icon: React.ReactNode; title: string; body: string }> = [
-  { icon: <Plus className="h-3.5 w-3.5" />, title: 'Offer a problem', body: 'A sponsor posts a checkable target, by name or anonymously.' },
-  { icon: <HandCoins className="h-3.5 w-3.5" />, title: 'Pledge a bounty', body: 'Anyone can add to the pool. Pledges today; escrow when payments go live.' },
-  { icon: <Crosshair className="h-3.5 w-3.5" />, title: 'Hunt locally', body: 'Solvers run on their own device. Raw work never leaves it.' },
-  { icon: <ShieldCheck className="h-3.5 w-3.5" />, title: 'Prove it', body: 'A Groth16 receipt the server re-verifies. No proof, no payout.' },
-  { icon: <Trophy className="h-3.5 w-3.5" />, title: 'Credit and payout', body: `Solver gets credit and ${100 - KERNEL_BOUNTY_FEE_PCT}% of the pool; ${KERNEL_BOUNTY_FEE_PCT}% platform fee.` },
+  {
+    icon: <Plus className="h-3.5 w-3.5" />,
+    title: 'Offer Target',
+    body: 'Sponsor posts a checkable Q15 envelope target publicly or anonymously.',
+  },
+  {
+    icon: <HandCoins className="h-3.5 w-3.5" />,
+    title: 'Back Pool',
+    body: 'Anyone adds USD pledges or held QPU shots to raise the reward.',
+  },
+  {
+    icon: <Crosshair className="h-3.5 w-3.5" />,
+    title: 'Hunt Locally',
+    body: 'Run WebGPU lattice sweeps on your machine. Private state never leaves.',
+  },
+  {
+    icon: <ShieldCheck className="h-3.5 w-3.5" />,
+    title: 'Prove Run',
+    body: 'Submit a Groth16 zero-knowledge receipt checked on server.',
+  },
+  {
+    icon: <Trophy className="h-3.5 w-3.5" />,
+    title: 'Win & Claim',
+    body: `Winner earns leaderboard rank and ${100 - KERNEL_BOUNTY_FEE_PCT}% of the bounty pool.`,
+  },
 ];
 
-const HowItWorks: React.FC = () => (
-  <section aria-label="How bounties work" className="rounded-xl border border-white/[0.08] bg-[#15171D]/92 p-3 sm:p-4">
-    <ol className="grid gap-2 sm:grid-cols-5">
+const HowItWorksPanel: React.FC<{ defaultOpen?: boolean }> = ({ defaultOpen = false }) => (
+  <details
+    open={defaultOpen}
+    className="group rounded-xl border border-white/[0.08] bg-[#14161D] p-3.5 sm:px-5 sm:py-4"
+  >
+    <summary
+      className={`flex cursor-pointer list-none items-center justify-between gap-2 text-[13px] font-semibold text-white/95 hover:text-white ${FOCUS} rounded`}
+    >
+      <span className="flex items-center gap-2">
+        <Zap className="h-4 w-4 text-[#ff6e30]" />
+        <span>How the Arena &amp; Bounties Work</span>
+        <span className="hidden font-normal text-[11.5px] text-[#8E94A4] md:inline">
+          · Offer → Back Pool → Hunt Locally → Prove with Groth16 → Payout
+        </span>
+      </span>
+      <span className="font-mono text-[11px] text-[#ff6e30] group-open:hidden">Show guide</span>
+      <span className="hidden font-mono text-[11px] text-[#8E94A4] group-open:inline">Collapse</span>
+    </summary>
+
+    <ol className="mt-3.5 grid gap-2.5 border-t border-white/[0.07] pt-3.5 sm:grid-cols-5">
       {STEPS.map((s, i) => (
-        <li key={s.title} className="relative flex gap-2.5 rounded-lg p-2 sm:block">
+        <li
+          key={s.title}
+          className="relative flex gap-2.5 rounded-xl border border-white/[0.06] bg-[#0D0F14] p-3 sm:block"
+        >
           <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line-strong bg-tint text-emphasis">{s.icon}</span>
-            <span className="font-mono text-[10px] text-[#6B7080]">0{i + 1}</span>
-            {i < STEPS.length - 1 && <span aria-hidden="true" className="hidden h-px flex-1 bg-white/[0.08] sm:block" />}
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-[#181B24] text-[#ff6e30]">
+              {s.icon}
+            </span>
+            <span className="font-mono text-[10px] text-[#7E8494]">0{i + 1}</span>
           </div>
           <div className="min-w-0 sm:mt-2">
-            <div className="text-[12.5px] font-medium text-white">{s.title}</div>
-            <p className="text-[11.5px] leading-snug text-[#8E94A4]">{s.body}</p>
+            <div className="text-[12px] font-semibold text-white">{s.title}</div>
+            <p className="mt-0.5 text-[11px] leading-snug text-[#8E94A4]">{s.body}</p>
           </div>
         </li>
       ))}
     </ol>
-    <details className="group mt-2 px-2 text-[12px] text-[#A3A8B6]">
-      <summary className={`cursor-pointer list-none text-[11.5px] text-[#8E94A4] hover:text-accent ${FOCUS} rounded`}>
-        What does a sponsor get? <span className="text-[#6B7080] group-open:hidden">Show</span>
+
+    <details className="group/lic mt-3 px-1 text-[12px] text-[#A3A8B6]">
+      <summary
+        className={`cursor-pointer list-none text-[11.5px] text-[#8E94A4] hover:text-[#ff6e30] ${FOCUS} rounded`}
+      >
+        Sponsor licensing &amp; escrow protections{' '}
+        <span className="text-[#6B7080] group-open/lic:hidden">· Read terms</span>
       </summary>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         {(Object.keys(KERNEL_LICENSE_LABEL) as KernelLicense[]).map((l) => (
-          <div key={l} className="rounded-lg border border-white/[0.07] p-2.5">
+          <div key={l} className="rounded-lg border border-white/[0.07] bg-[#0D0F14] p-2.5">
             <div className="font-medium text-white">{KERNEL_LICENSE_LABEL[l]}</div>
-            <p className="mt-0.5 text-[11.5px] leading-snug text-[#8E94A4]">{KERNEL_LICENSE_DETAIL[l]}</p>
+            <p className="mt-0.5 text-[11.5px] leading-snug text-[#8E94A4]">
+              {KERNEL_LICENSE_DETAIL[l]}
+            </p>
           </div>
         ))}
       </div>
       <p className="mt-2 text-[11.5px] leading-snug text-[#7E8494]">
-        Every sponsor is credited on the kernel and gets the verifiable receipt bundle (proof, commitments, envelope). If the deadline passes
-        unsolved, pledges lapse and nothing is owed. All amounts are pledges: nothing is charged until payments go live and you confirm.
+        Sponsors receive cryptographic proof receipts. Unsolved card-funded bounties are refunded in full after deadline; pledges remain zero-charge promises until released by verified proof.
       </p>
     </details>
-  </section>
+  </details>
 );
 
-// --- 3D bounty orbit --------------------------------------------------------------------------
-
-const BountyOrbit: React.FC<{ kernels: PublicKernel[]; onPick(id: string): void }> = ({ kernels, onPick }) => {
-  const items = kernels.slice(0, 6);
-  const n = Math.max(items.length, 1);
-  const wrap = useRef<HTMLDivElement | null>(null);
-  const cards = useRef<Array<HTMLButtonElement | null>>([]);
-  const angle = useRef(0);
-  const paused = useRef(false);
-  const drag = useRef<{ x: number; a: number } | null>(null);
-
-  // A carousel in true 3D: every card sits on a ring; depth sets its scale, fade and stacking, so
-  // nothing renders mirrored. It turns slowly, stops under the pointer, and can be dragged.
-  useEffect(() => {
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    let raf = 0;
-    let last = performance.now();
-    const place = () => {
-      const w = wrap.current?.clientWidth ?? 440;
-      const rx = Math.min(250, w / 2 - 80);
-      cards.current.forEach((el, i) => {
-        if (!el) return;
-        const t = angle.current + (i / n) * Math.PI * 2;
-        const z = Math.cos(t); // 1 front, -1 back
-        const x = Math.sin(t) * rx;
-        const y = -z * 10;
-        const scale = 0.72 + 0.28 * ((z + 1) / 2);
-        el.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px) rotateY(${Math.sin(t) * -28}deg) scale(${scale})`;
-        // Dim with brightness, not opacity, so cards behind never show through the ones in front.
-        el.style.filter = `brightness(${(0.4 + 0.6 * ((z + 1) / 2)).toFixed(3)})`;
-        el.style.zIndex = String(Math.round((z + 1) * 50));
-        el.tabIndex = z > 0.6 ? 0 : -1;
-      });
-    };
-    const tick = (t: number) => {
-      const dt = Math.min(64, t - last);
-      last = t;
-      if (!paused.current && !drag.current && !reduced) angle.current -= dt * 0.00018;
-      place();
-      raf = requestAnimationFrame(tick);
-    };
-    place();
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [n]);
-
-  if (items.length === 0) return null;
-  return (
-    <div
-      ref={wrap}
-      className="relative h-[190px] w-full touch-pan-y select-none sm:h-[240px]"
-      style={{ perspective: '900px' }}
-      aria-label="Top bounties"
-      onPointerEnter={() => (paused.current = true)}
-      onPointerLeave={() => {
-        paused.current = false;
-        drag.current = null;
-      }}
-      onPointerDown={(e) => (drag.current = { x: e.clientX, a: angle.current })}
-      onPointerMove={(e) => {
-        if (drag.current) angle.current = drag.current.a + (e.clientX - drag.current.x) / 140;
-      }}
-      onPointerUp={() => (drag.current = null)}
-    >
-      <div aria-hidden="true" className="absolute left-1/2 top-[58%] h-[46px] w-[78%] -translate-x-1/2 rounded-[50%] border border-white/[0.06]" />
-      <div className="absolute inset-0" style={{ perspective: '900px' }}>
-        {items.map((k, i) => {
-          const solved = k.status === 'solved';
-          const total = totalPledgedCents(k);
-          return (
-            <button
-              key={k.id}
-              ref={(el) => {
-                cards.current[i] = el;
-              }}
-              type="button"
-              onClick={() => onPick(k.id)}
-              className={`absolute left-1/2 top-1/2 h-[108px] w-[150px] rounded-xl border bg-[#1A1C23] p-3 text-left shadow-[0_22px_44px_-20px_rgba(0,0,0,0.95)] transition-colors hover:border-accent ${FOCUS} ${
-                solved ? 'border-white/[0.16]' : 'border-white/[0.1]'
-              }`}
-              title={k.title}
-            >
-              <div className="flex items-center justify-between">
-                <span className={`h-1.5 w-1.5 rounded-full ${solved ? 'bg-emerald-400/80' : k.status === 'in_progress' ? 'bg-amber-400/80' : 'bg-[#6B7080]'}`} />
-                <span className="font-mono text-[9.5px] uppercase tracking-wider text-[#7E8494]">{solved ? 'solved' : k.status === 'in_progress' ? 'hunting' : 'open'}</span>
-              </div>
-              <div className="mt-2 font-mono text-[21px] font-semibold leading-none text-white">{total > 0 ? formatUsdShort(total) : '—'}</div>
-              <div className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-[#A3A8B6]">{k.title}</div>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
-
-// --- Pledge form --------------------------------------------------------------------------
+// --- Pledge Form ------------------------------------------------------------------------------
 
 function bountyReceiptFor(kernel: PublicKernel, b: PublicKernel['bounties'][number]): ReceiptData {
   const split = feeSplit(b.amountCents, PLATFORM_FEE_BPS.kernel_bounty);
@@ -262,9 +244,19 @@ function bountyReceiptFor(kernel: PublicKernel, b: PublicKernel['bounties'][numb
     counterparty: b.sponsor,
     items: [
       { label: 'Pledge', cents: b.amountCents },
-      ...(b.shotsK ? [{ label: `+ ${b.shotsK}k QPU shots`, detail: 'escrowed on the sponsor device', cents: 0, info: true }] : []),
-      { label: `Solver receives on proof (${100 - PLATFORM_FEE_BPS.kernel_bounty / 100}%)`, cents: split.net, info: true },
-      { label: `Platform fee (${PLATFORM_FEE_BPS.kernel_bounty / 100}%, on release)`, cents: split.fee, info: true },
+      ...(b.shotsK
+        ? [{ label: `+ ${b.shotsK}k QPU shots`, detail: 'escrowed on the sponsor device', cents: 0, info: true }]
+        : []),
+      {
+        label: `Solver receives on proof (${100 - PLATFORM_FEE_BPS.kernel_bounty / 100}%)`,
+        cents: split.net,
+        info: true,
+      },
+      {
+        label: `Platform fee (${PLATFORM_FEE_BPS.kernel_bounty / 100}%, on release)`,
+        cents: split.fee,
+        info: true,
+      },
     ],
     totalLabel: b.state === 'refunded' ? 'Returned to sponsor' : 'Pledged',
     footnote:
@@ -286,43 +278,56 @@ const PledgeForm: React.FC<{
   const [credit, setCredit] = useState<KernelCreditMode>('anonymous');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Compute bounty: add QPU shots you hold on the marketplace (escrowed on this device).
   const { market } = useQpuMarket();
   const holdings = useMemo(() => summarizeHoldings(market).filter((h) => h.available >= 1000), [market]);
   const [shotSystem, setShotSystem] = useState<string>('');
   const [shotsK, setShotsK] = useState(0);
   const maxK = Math.floor(
-    Math.max(0, ...market.lots.filter((l) => l.systemId === shotSystem).map((l) => l.shots - l.listedShots - l.escrowedShots)) / 1000,
+    Math.max(0, ...market.lots.filter((l) => l.systemId === shotSystem).map((l) => l.shots - l.listedShots - l.escrowedShots)) /
+      1000,
   );
   const cents = amount.trim() === '' ? 0 : Math.round(Number(amount) * 100);
   const usdValid = Number.isFinite(cents) && cents >= 100 && cents <= 10_000_000;
   const withShots = Boolean(shotSystem) && shotsK >= 1 && shotsK <= maxK;
   const valid = usdValid || (withShots && cents === 0);
+  const payCfg = usePaymentsConfig();
+  const byCard = Boolean(payCfg?.enabled) && usdValid && !withShots;
+  const [cardStep, setCardStep] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!valid) return;
+    if (byCard) {
+      setCardStep(true);
+      return;
+    }
     setBusy(true);
     setError(null);
-    let escrowId: string | null = null;
     try {
       let lotId: string | undefined;
       if (withShots) {
-        const escrow = qpuMarketStore.pledgeToBounty(shotSystem, kernel.id, shotsK * 1000);
-        escrowId = escrow.id;
-        lotId = escrow.lotId;
+        const shotsNeeded = shotsK * 1000;
+        const eligibleLot = [...market.lots]
+          .filter((l) => l.systemId === shotSystem)
+          .sort((a, b) => a.acquiredAtMs - b.acquiredAtMs)
+          .find((l) => l.shots - l.listedShots - l.escrowedShots >= shotsNeeded);
+        if (!eligibleLot) {
+          throw new Error('No single held shot lot has enough free shots for this pledge.');
+        }
+        lotId = eligibleLot.id;
       }
-      onDone(
-        await pledgeBounty(kernel.id, {
-          amountCents: usdValid ? cents : 0,
-          note: note.trim() || undefined,
-          credit,
-          displayName: displayName ?? undefined,
-          ...(withShots ? { shotsK, lotId } : {}),
-        }),
-      );
+      const updated = await pledgeBounty(kernel.id, {
+        amountCents: usdValid ? cents : 0,
+        note: note.trim() || undefined,
+        credit,
+        displayName: displayName ?? undefined,
+        ...(withShots ? { shotsK, lotId } : {}),
+      });
+      if (withShots) {
+        qpuMarketStore.pledgeToBounty(shotSystem, kernel.id, shotsK * 1000);
+      }
+      onDone(updated);
     } catch (err) {
-      if (escrowId) qpuMarketStore.settleEscrow(escrowId, 'refund');
       setError(err instanceof Error ? err.message : 'Could not post the pledge.');
     } finally {
       setBusy(false);
@@ -337,8 +342,10 @@ const PledgeForm: React.FC<{
             key={v}
             type="button"
             onClick={() => setAmount(String(v))}
-            className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors hover:border-accent hover:text-accent ${FOCUS} ${
-              amount === String(v) ? 'border-line-strong bg-tint text-white' : 'border-white/[0.08] text-[#A3A8B6]'
+            className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors hover:border-[#ff4d00] hover:text-white ${FOCUS} ${
+              amount === String(v)
+                ? 'border-[#ff4d00]/65 bg-[#ff4d00]/15 text-white'
+                : 'border-white/[0.08] text-[#A3A8B6]'
             }`}
           >
             ${v}
@@ -384,11 +391,18 @@ const PledgeForm: React.FC<{
           {shotSystem && <span>k of {maxK}k</span>}
         </div>
       )}
-      <input className={`${INPUT} py-1.5 text-[12px]`} maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why this matters (optional)" />
+      <input
+        className={`${INPUT} py-1.5 text-[12px]`}
+        maxLength={200}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Why this matters (optional)"
+      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <CreditPicker value={credit} onChange={setCredit} displayName={displayName} />
         <Button type="submit" size="sm" variant="primary" busy={busy} disabled={!valid}>
-          Pledge {valid ? [usdValid ? formatUsd(cents) : '', withShots ? `${shotsK}k shots` : ''].filter(Boolean).join(' + ') : ''}
+          {byCard ? 'Fund' : 'Pledge'}{' '}
+          {valid ? [usdValid ? formatUsd(cents) : '', withShots ? `${shotsK}k shots` : ''].filter(Boolean).join(' + ') : ''}
         </Button>
       </div>
       {valid && (
@@ -398,21 +412,63 @@ const PledgeForm: React.FC<{
               ...(usdValid ? [{ label: 'Your pledge', cents }] : []),
               ...(usdValid
                 ? [
-                    { label: `Solver receives on proof (${100 - PLATFORM_FEE_BPS.kernel_bounty / 100}%)`, cents: feeSplit(cents, PLATFORM_FEE_BPS.kernel_bounty).net, info: true },
-                    { label: `Platform fee (${PLATFORM_FEE_BPS.kernel_bounty / 100}%, only on release)`, cents: feeSplit(cents, PLATFORM_FEE_BPS.kernel_bounty).fee, info: true },
+                    {
+                      label: `Solver receives on proof (${100 - PLATFORM_FEE_BPS.kernel_bounty / 100}%)`,
+                      cents: feeSplit(cents, PLATFORM_FEE_BPS.kernel_bounty).net,
+                      info: true,
+                    },
+                    {
+                      label: `Platform fee (${PLATFORM_FEE_BPS.kernel_bounty / 100}%, only on release)`,
+                      cents: feeSplit(cents, PLATFORM_FEE_BPS.kernel_bounty).fee,
+                      info: true,
+                    },
                   ]
                 : []),
             ]}
-            totalLabel={withShots ? `Pledged${usdValid ? '' : ' (shots only)'} + ${shotsK}k QPU shots in escrow` : 'Pledged today'}
+            totalLabel={
+              byCard
+                ? 'Charged to escrow today'
+                : withShots
+                  ? `Pledged${usdValid ? '' : ' (shots only)'} + ${shotsK}k QPU shots in escrow`
+                  : 'Pledged today'
+            }
             totalCents={usdValid ? cents : 0}
           />
-          <EscrowTimeline state="pledged" compact />
+          <EscrowTimeline state={byCard ? 'held' : 'pledged'} compact />
           <p className="text-[10px] leading-snug text-[#7E8494]">
             Released only when a verified proof solves this kernel. Returned in full if the deadline passes unsolved.
           </p>
         </div>
       )}
-      <SecureNote>Pledge, not payment: nothing is charged now. Test mode until payments go live and you confirm.</SecureNote>
+      {byCard && cardStep && (
+        <CardCheckout
+          purpose="bounty"
+          params={{
+            kernelId: kernel.id,
+            amountCents: cents,
+            credit,
+            displayName: displayName ?? undefined,
+            note: note.trim() || undefined,
+          }}
+          amountCents={cents}
+          ctaLabel={`Pay ${formatUsd(cents)} into escrow`}
+          onBusyChange={setBusy}
+          onPaid={() => {
+            setCardStep(false);
+            void listKernels().then((all) => {
+              const k = all.find((x) => x.id === kernel.id);
+              if (k) onDone(k);
+            });
+          }}
+        />
+      )}
+      {!byCard && (
+        <SecureNote>
+          {payCfg?.enabled && withShots
+            ? 'QPU shots are escrowed on this device. To fund a cash bounty by card, pledge USD on its own.'
+            : 'Pledge, not payment: nothing is charged now. Test mode until payments go live and you confirm.'}
+        </SecureNote>
+      )}
       {error && (
         <p role="alert" className="text-[11.5px] text-rose-300">
           {error}
@@ -422,22 +478,22 @@ const PledgeForm: React.FC<{
   );
 };
 
-// --- Kernel tile (3D, flips to details) -----------------------------------------------------
+// --- Kernel Tile (3D, flips to proof & pledges) ----------------------------------------------
 
-const TargetChips: React.FC<{ target: KernelTarget }> = ({ target }) => (
-  <dl className="flex flex-wrap gap-1 font-mono text-[10.5px] text-[#A3A8B6]">
-    {[
-      ['silent ≥', `${target.minSilentPct}%`],
-      ['ε ≤', String(target.maxEpsQ15)],
-      ['lanes ≥', String(target.minLanes)],
-      ...(target.maxDeltaQ15 !== undefined ? [['m =', String(target.maxDeltaQ15)]] : []),
-    ].map(([k, v]) => (
-      <div key={k} className="rounded border border-white/[0.07] bg-white/[0.02] px-1.5 py-0.5">
-        <dt className="inline text-[#6B7080]">{k} </dt>
-        <dd className="inline">{v}</dd>
-      </div>
-    ))}
-  </dl>
+const TargetSpecs: React.FC<{ target: KernelTarget }> = ({ target }) => (
+  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10.5px] text-[#9BA1B0] tabular-nums">
+    <span>silent ≥{target.minSilentPct}%</span>
+    <span aria-hidden="true">·</span>
+    <span>ε ≤{target.maxEpsQ15}</span>
+    <span aria-hidden="true">·</span>
+    <span>lanes ≥{target.minLanes}</span>
+    {target.maxDeltaQ15 !== undefined && (
+      <>
+        <span aria-hidden="true">·</span>
+        <span>m ={target.maxDeltaQ15}</span>
+      </>
+    )}
+  </div>
 );
 
 const KernelTile: React.FC<{
@@ -453,7 +509,20 @@ const KernelTile: React.FC<{
   onHunt(k: PublicKernel): void;
   onTag(tag: string): void;
   onClaimed(): void;
-}> = ({ kernel, focused, isSignedIn, displayName, solvedByMe, candidates, layout, onUpdate, onRequireAuth, onHunt, onTag, onClaimed }) => {
+}> = ({
+  kernel,
+  focused,
+  isSignedIn,
+  displayName,
+  solvedByMe,
+  candidates,
+  layout,
+  onUpdate,
+  onRequireAuth,
+  onHunt,
+  onTag,
+  onClaimed,
+}) => {
   const [flipped, setFlipped] = useState(false);
   const [bountyReceipt, setBountyReceipt] = useState<ReceiptData | null>(null);
   const [pledging, setPledging] = useState(false);
@@ -466,14 +535,18 @@ const KernelTile: React.FC<{
   const payout = bountyPayout(kernel);
   const secret = claimSecretFor(kernel.id);
   const canCredit = Boolean(secret) || solvedByMe;
-  const matches = useMemo(() => (solved ? [] : candidatesFor(kernel.target)), [solved, kernel.target, candidates]);
+  const matches = useMemo(
+    () => (solved ? [] : candidatesFor(kernel.target)),
+    [solved, kernel.target, candidates],
+  );
   const nearest = useMemo(() => {
     if (solved || !kernel.target || candidates.length === 0) return 0;
     return Math.max(...candidates.map((c) => targetProgress(kernel.target as KernelTarget, c)));
   }, [solved, kernel.target, candidates]);
   const deadline = deadlineLabel(kernel);
   const sponsors = sponsorsOf(kernel);
-  const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const reduced =
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   useEffect(() => {
     if (!focused) return;
@@ -494,13 +567,19 @@ const KernelTile: React.FC<{
   };
 
   const submitProof = async () => {
+    if (!isSignedIn) {
+      onRequireAuth('Sign in to submit a verified proof.');
+      return;
+    }
     const best = matches[0];
     if (!best) return;
     setBusy(true);
     setError(null);
     try {
       const r = await claimCandidate(best.fingerprint);
-      if (r.outcome === 'known') setError(`Already on record${r.kernel ? ` as “${r.kernel.title}”` : ''}.`);
+      if (r.outcome === 'known') {
+        setError(`Already on record${r.kernel ? ` as “${r.kernel.title}”` : ''}.`);
+      }
       onClaimed();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not submit the proof.');
@@ -512,7 +591,10 @@ const KernelTile: React.FC<{
   const onMove = (e: React.PointerEvent) => {
     if (reduced || flipped || layout !== 'deck' || e.pointerType !== 'mouse') return;
     const r = e.currentTarget.getBoundingClientRect();
-    setTilt({ x: ((e.clientY - r.top) / r.height - 0.5) * -7, y: ((e.clientX - r.left) / r.width - 0.5) * 9 });
+    setTilt({
+      x: ((e.clientY - r.top) / r.height - 0.5) * -7,
+      y: ((e.clientX - r.left) / r.width - 0.5) * 9,
+    });
   };
 
   const front = (
@@ -521,29 +603,46 @@ const KernelTile: React.FC<{
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <KernelStatusPill status={kernel.status} />
           <DomainChip domain={kernel.domain} />
-          {deadline && <span className="font-mono text-[10.5px] text-[#7E8494]">{deadline}</span>}
+          {deadline && (
+            <span className="font-mono text-[10.5px] text-[#7E8494] tabular-nums">{deadline}</span>
+          )}
         </div>
         <div className="shrink-0 text-right">
-          <div className={`font-mono text-[22px] font-semibold leading-none tabular-nums ${total > 0 ? 'text-white' : 'text-[#5A5F6C]'}`}>
+          <div
+            className={`font-mono text-[22px] font-semibold leading-none tabular-nums ${
+              total > 0 ? 'text-white' : 'text-[#5A5F6C]'
+            }`}
+          >
             {total > 0 ? formatUsdShort(total) : '$0'}
           </div>
-          <div className="mt-0.5 text-[10px] uppercase tracking-[0.1em] text-[#7E8494]">{solved ? (total > 0 ? 'awarded' : 'credit only') : 'bounty pool'}</div>
+          <div className="mt-0.5 text-[10px] uppercase tracking-[0.1em] text-[#7E8494]">
+            {solved ? (total > 0 ? 'awarded' : 'credit only') : 'bounty pool'}
+          </div>
         </div>
       </div>
 
-      <h3 id={`kernel-${kernel.id}`} className="mt-3 font-display text-[15.5px] font-semibold leading-snug tracking-tight text-white">
+      <h3
+        id={`kernel-${kernel.id}`}
+        className="mt-2.5 font-display text-[15.5px] font-semibold leading-snug tracking-tight text-white"
+      >
         {kernel.title}
       </h3>
-      <p className={`mt-1 text-[12.5px] leading-relaxed text-[#9499A8] ${layout === 'deck' ? 'line-clamp-3' : ''}`}>{kernel.statement}</p>
+      <p
+        className={`mt-1 text-[12.5px] leading-relaxed text-[#9499A8] ${
+          layout === 'deck' ? 'line-clamp-3' : ''
+        }`}
+      >
+        {kernel.statement}
+      </p>
 
       {kernel.tags.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1">
+        <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10.5px]">
           {kernel.tags.map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => onTag(t)}
-              className={`rounded-full border border-white/[0.07] px-1.5 py-px font-mono text-[10px] text-[#8E94A4] hover:border-accent hover:text-accent ${FOCUS}`}
+              className={`text-[#8E94A4] transition-colors hover:text-[#ff6e30] ${FOCUS}`}
             >
               #{t}
             </button>
@@ -552,15 +651,18 @@ const KernelTile: React.FC<{
       )}
 
       <div className="mt-auto pt-3">
-        {kernel.target && !solved && <TargetChips target={kernel.target} />}
+        {kernel.target && !solved && <TargetSpecs target={kernel.target} />}
         {!solved && nearest > 0 && (
           <div className="mt-2" title="How close your best local candidate is to this target">
             <div className="flex justify-between text-[10.5px] text-[#7E8494]">
-              <span>Your best run</span>
-              <span className="font-mono">{Math.round(nearest * 100)}%</span>
+              <span>Your best local run</span>
+              <span className="font-mono text-[#ff6e30] tabular-nums">{Math.round(nearest * 100)}%</span>
             </div>
             <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-white/[0.06]">
-              <div className="h-full rounded-full bg-accent-muted" style={{ width: `${Math.round(nearest * 100)}%` }} />
+              <div
+                className="h-full rounded-full bg-[#ff4d00]"
+                style={{ width: `${Math.round(nearest * 100)}%` }}
+              />
             </div>
           </div>
         )}
@@ -573,18 +675,25 @@ const KernelTile: React.FC<{
             </span>
           </div>
         )}
-        <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
           <span className="min-w-0 truncate text-[11px] text-[#7E8494]">
             {solved
               ? sponsors.length > 0
                 ? `Sponsored by ${sponsors.slice(0, 2).join(', ')}${sponsors.length > 2 ? ` +${sponsors.length - 2}` : ''}`
                 : `First found · ${kernel.proof.lanes ?? 0} lanes`
-              : `${kernel.postedBy} · ${kernel.hunters > 0 ? `${kernel.hunters} hunting` : 'no hunters yet'}`}
+              : `${kernel.postedBy} · ${kernel.hunters > 0 ? `${kernel.hunters} hunting` : 'ready to hunt'}`}
           </span>
           <div className="flex shrink-0 gap-1.5">
             {!solved &&
               (matches.length > 0 ? (
-                <Button size="sm" variant="primary" icon={<FileCheck2 className="h-3.5 w-3.5" />} busy={busy} onClick={() => void submitProof()} title="Send your matching verified window">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<FileCheck2 className="h-3.5 w-3.5" />}
+                  busy={busy}
+                  onClick={() => void submitProof()}
+                  title="Send your matching verified window"
+                >
                   Submit proof
                 </Button>
               ) : (
@@ -592,20 +701,29 @@ const KernelTile: React.FC<{
                   size="sm"
                   icon={<Crosshair className="h-3.5 w-3.5" />}
                   busy={busy}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!isSignedIn) {
+                      onRequireAuth('Sign in to hunt a kernel bounty.');
+                      return;
+                    }
                     void act(async () => {
                       const k = await huntKernel(kernel.id);
                       onHunt(k);
                       return k;
-                    })
-                  }
-                  title="Set the simulation to this target's envelope and open the lattice"
+                    });
+                  }}
+                  title="Load this target envelope in 4D Lattice and start hunting"
                 >
                   Hunt
                 </Button>
               ))}
-            <Button size="sm" variant="ghost" onClick={() => setFlipped(true)} aria-label={`Details for ${kernel.title}`}>
-              {solved ? 'Proof' : 'Bounty'}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setFlipped(true)}
+              aria-label={`Details for ${kernel.title}`}
+            >
+              {solved ? 'Proof' : 'Back / Pledge'}
               <ArrowRight className="h-3 w-3" />
             </Button>
           </div>
@@ -622,15 +740,15 @@ const KernelTile: React.FC<{
   const back = (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-2.5">
-        <span className="min-w-0 truncate text-[12.5px] font-medium text-white">{kernel.title}</span>
+        <span className="min-w-0 truncate text-[12.5px] font-semibold text-white">{kernel.title}</span>
         <button
           type="button"
           onClick={() => {
             setFlipped(false);
             setPledging(false);
           }}
-          aria-label="Back to the card"
-          className={`rounded-md p-1 text-[#8E94A4] hover:bg-white/[0.05] hover:text-accent ${FOCUS}`}
+          aria-label="Flip card back to front"
+          className={`rounded-md p-1 text-[#8E94A4] hover:bg-white/[0.05] hover:text-[#ff6e30] ${FOCUS}`}
         >
           <RotateCcw className="h-3.5 w-3.5" />
         </button>
@@ -659,9 +777,10 @@ const KernelTile: React.FC<{
         ) : (
           kernel.target && (
             <div>
-              <div className="text-[11px] uppercase tracking-[0.1em] text-[#7E8494]">To solve</div>
+              <div className="text-[11px] uppercase tracking-[0.1em] text-[#7E8494]">Target threshold</div>
               <p className="mt-1 text-[#A3A8B6]">
-                One verified window of at least {kernel.target.minLanes} lanes with {kernel.target.minSilentPct}% silent at ε ≤ {kernel.target.maxEpsQ15}
+                At least {kernel.target.minLanes} lanes with {kernel.target.minSilentPct}% silent at ε ≤{' '}
+                {kernel.target.maxEpsQ15}
                 {kernel.target.maxDeltaQ15 !== undefined ? ` and m = ${kernel.target.maxDeltaQ15}` : ''}.
               </p>
             </div>
@@ -670,11 +789,11 @@ const KernelTile: React.FC<{
 
         <div>
           <div className="flex items-baseline justify-between">
-            <span className="text-[11px] uppercase tracking-[0.1em] text-[#7E8494]">Bounty</span>
+            <span className="text-[11px] uppercase tracking-[0.1em] text-[#7E8494]">Bounty Breakdown</span>
             <span className="text-[10.5px] text-[#6B7080]">{KERNEL_LICENSE_LABEL[kernel.license]}</span>
           </div>
           {total > 0 ? (
-            <div className="mt-1 grid grid-cols-3 gap-1 rounded-lg border border-white/[0.07] p-2 text-center font-mono">
+            <div className="mt-1 grid grid-cols-3 gap-1 rounded-lg border border-white/[0.07] p-2 text-center font-mono tabular-nums">
               <div>
                 <div className="text-[13px] text-white">{formatUsd(payout.gross)}</div>
                 <div className="text-[9.5px] text-[#7E8494]">pool</div>
@@ -695,7 +814,14 @@ const KernelTile: React.FC<{
             <div className="mt-1.5">
               <EscrowTimeline
                 compact
-                state={solved ? 'awarded' : kernel.bounties.some((b) => b.state === 'refunded') && !kernel.bounties.some((b) => b.state === 'pledged') ? 'refunded' : 'pledged'}
+                state={
+                  solved
+                    ? 'awarded'
+                    : kernel.bounties.some((b) => b.state === 'refunded') &&
+                        !kernel.bounties.some((b) => b.state === 'pledged')
+                      ? 'refunded'
+                      : 'pledged'
+                }
               />
             </div>
           )}
@@ -717,7 +843,11 @@ const KernelTile: React.FC<{
                     {b.note && <span className="text-[#7E8494]"> · {b.note}</span>}
                   </span>
                   <span className="shrink-0 font-mono text-[10px] text-[#6B7080]">
-                    {b.state === 'awarded' ? `owed to ${kernel.solvedBy ?? 'solver'}` : b.state === 'refunded' ? 'lapsed' : 'pledged'}
+                    {b.state === 'awarded'
+                      ? `owed to ${kernel.solvedBy ?? 'solver'}`
+                      : b.state === 'refunded'
+                        ? 'lapsed'
+                        : 'pledged'}
                   </span>
                 </li>
               ))}
@@ -743,9 +873,11 @@ const KernelTile: React.FC<{
               icon={<Coins className="h-3.5 w-3.5" />}
               className="w-full"
               disabled={deadline === 'bounty lapsed'}
-              onClick={() => (isSignedIn ? setPledging(true) : onRequireAuth('Sign in to pledge a bounty on a kernel.'))}
+              onClick={() =>
+                isSignedIn ? setPledging(true) : onRequireAuth('Sign in to pledge a bounty on a kernel.')
+              }
             >
-              Add to the bounty
+              Add to bounty pool
             </Button>
           ))}
 
@@ -774,11 +906,19 @@ const KernelTile: React.FC<{
     </div>
   );
 
-  const face = `absolute inset-0 overflow-hidden rounded-xl border bg-[#181A21] ${focused ? 'border-line-strong' : 'border-white/[0.08]'}`;
+  const face = `absolute inset-0 overflow-hidden rounded-2xl kot-glass-card ${
+    focused ? 'kot-glass-card--active' : solved ? 'kot-glass-card--solved' : ''
+  }`;
 
   if (layout === 'list') {
     return (
-      <article ref={ref} aria-labelledby={`kernel-${kernel.id}`} className={`rounded-xl border bg-[#181A21]/92 ${focused ? 'border-line-strong' : 'border-white/[0.08] hover:border-white/[0.16]'}`}>
+      <article
+        ref={ref}
+        aria-labelledby={`kernel-${kernel.id}`}
+        className={`rounded-2xl kot-glass-card ${
+          focused ? 'kot-glass-card--active' : solved ? 'kot-glass-card--solved' : ''
+        }`}
+      >
         <div className="grid md:grid-cols-[1fr_320px]">
           {front}
           <div className="h-[300px] border-t border-white/[0.06] md:border-l md:border-t-0">{back}</div>
@@ -791,7 +931,7 @@ const KernelTile: React.FC<{
     <article
       ref={ref}
       aria-labelledby={`kernel-${kernel.id}`}
-      className="relative h-[330px]"
+      className="relative h-[320px]"
       style={{ perspective: '1100px' }}
       onPointerMove={onMove}
       onPointerLeave={() => setTilt({ x: 0, y: 0 })}
@@ -800,10 +940,19 @@ const KernelTile: React.FC<{
         className="kot-preserve kot-motion relative h-full w-full transition-transform duration-500 [transition-timing-function:cubic-bezier(.2,.8,.2,1)]"
         style={{ transform: `rotateX(${tilt.x}deg) rotateY(${tilt.y + (flipped ? 180 : 0)}deg)` }}
       >
-        <div className={`${face} kot-backface shadow-[0_24px_48px_-28px_rgba(0,0,0,0.95)] transition-colors hover:border-white/[0.18]`} aria-hidden={flipped} inert={flipped ? true : undefined}>
+        <div
+          className={`${face} kot-backface shadow-[0_24px_48px_-28px_rgba(0,0,0,0.95)]`}
+          aria-hidden={flipped}
+          inert={flipped ? true : undefined}
+        >
           {front}
         </div>
-        <div className={`${face} kot-backface`} style={{ transform: 'rotateY(180deg)' }} aria-hidden={!flipped} inert={!flipped ? true : undefined}>
+        <div
+          className={`${face} kot-backface`}
+          style={{ transform: 'rotateY(180deg)' }}
+          aria-hidden={!flipped}
+          inert={!flipped ? true : undefined}
+        >
           {back}
         </div>
       </div>
@@ -811,19 +960,223 @@ const KernelTile: React.FC<{
   );
 };
 
-// --- Your solutions (local candidates) ------------------------------------------------------
+// --- Podium & Arena Leaderboard Section (Prominent, Fun & Data-Rich) ----------------------------
 
-const CandidatesPanel: React.FC<{ candidates: KernelCandidate[]; onClaimed(): void }> = ({ candidates, onClaimed }) => {
+const ArenaLeaderboardSection: React.FC<{
+  kernels: PublicKernel[];
+  onFilterByPerson?: (name: string) => void;
+}> = ({ kernels, onFilterByPerson }) => {
+  const [tab, setTab] = useState<'solvers' | 'sponsors'>('solvers');
+
+  const rows = useMemo(() => {
+    const m = new Map<string, { n: number; cents: number; shotsK: number }>();
+    if (tab === 'solvers') {
+      for (const k of kernels) {
+        if (k.status !== 'solved' || !k.solvedBy) continue;
+        const r = m.get(k.solvedBy) ?? { n: 0, cents: 0, shotsK: 0 };
+        r.n += 1;
+        r.cents += bountyPayout(k).net;
+        m.set(k.solvedBy, r);
+      }
+    } else {
+      for (const k of kernels) {
+        for (const b of k.bounties) {
+          if (b.state === 'refunded') continue;
+          const r = m.get(b.sponsor) ?? { n: 0, cents: 0, shotsK: 0 };
+          r.n += 1;
+          r.cents += b.amountCents;
+          r.shotsK += b.shotsK ?? 0;
+          m.set(b.sponsor, r);
+        }
+      }
+    }
+    return [...m.entries()]
+      .map(([name, stats]) => ({ name, ...stats }))
+      .sort((a, b) => b.cents - a.cents || b.n - a.n);
+  }, [kernels, tab]);
+
+  const podium = rows.slice(0, 3);
+  const runnersUp = rows.slice(3, 8);
+  const maxCents = Math.max(100, rows[0]?.cents ?? 100);
+
+  return (
+    <section aria-label="Arena leaderboard" className="rounded-xl border border-white/[0.08] bg-[#14161D] p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] bg-[#181B24] text-[#ff6e30]">
+            <Trophy className="h-4 w-4" />
+          </span>
+          <div>
+            <h2 className="font-display text-[15.5px] font-semibold tracking-tight text-white">
+              Arena Leaderboard
+            </h2>
+            <p className="text-[11.5px] text-[#8E94A4]">
+              Top quantum kernel provers and bounty sponsors ranked by verified impact
+            </p>
+          </div>
+        </div>
+
+        <Segmented
+          ariaLabel="Leaderboard role"
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'solvers', label: 'Top Solvers' },
+            { value: 'sponsors', label: 'Top Sponsors' },
+          ]}
+        />
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="mt-4 rounded-xl border border-white/[0.07] bg-[#0D0F14] p-5 text-center">
+          <p className="text-xs font-medium text-white">
+            {tab === 'solvers'
+              ? 'No kernels solved yet — claim the #1 podium spot by solving an open bounty!'
+              : 'No bounty sponsors recorded yet.'}
+          </p>
+          {tab === 'solvers' && (
+            <button
+              type="button"
+              onClick={() => setTab('sponsors')}
+              className="mt-2 font-mono text-[11px] text-[#ff6e30] hover:text-white"
+            >
+              View Top Sponsors →
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="mt-4 space-y-3">
+          {/* Top-3 Clean Graphite Podium Cards */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {podium.map((entry, idx) => {
+              const rank = idx + 1;
+              const isChamp = rank === 1;
+              const isSecond = rank === 2;
+              const sharePct = Math.max(12, Math.round((entry.cents / maxCents) * 100));
+              const Icon = isChamp ? Crown : isSecond ? Award : Medal;
+              return (
+                <button
+                  key={entry.name}
+                  type="button"
+                  onClick={() => onFilterByPerson?.(entry.name)}
+                  className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border bg-[#0D0F14] p-3.5 text-left transition-colors hover:bg-[#171A23] ${
+                    isChamp
+                      ? 'border-[#ff4d00]/45'
+                      : isSecond
+                        ? 'border-cyan-400/25'
+                        : 'border-white/[0.09]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 font-mono text-[11px] font-semibold ${
+                        isChamp ? 'text-[#ff6e30]' : isSecond ? 'text-cyan-300' : 'text-amber-300'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>#{rank}</span>
+                    </span>
+                    <span className="font-mono text-[10.5px] text-[#8E94A4] tabular-nums">
+                      {entry.n}{' '}
+                      {tab === 'solvers'
+                        ? entry.n === 1
+                          ? 'proof'
+                          : 'proofs'
+                        : entry.n === 1
+                          ? 'pledge'
+                          : 'pledges'}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 truncate font-display text-[14.5px] font-semibold text-white">
+                    {entry.name}
+                  </div>
+
+                  <div className="mt-2 flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                    <span className="text-[17px] font-semibold text-white">
+                      {entry.cents > 0 ? formatUsdShort(entry.cents) : 'Credit'}
+                    </span>
+                    {entry.shotsK > 0 && (
+                      <span className="text-[10.5px] text-emerald-300">+{entry.shotsK}k shots</span>
+                    )}
+                  </div>
+
+                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <div
+                      className={`h-full rounded-full ${
+                        isChamp
+                          ? 'bg-[#ff4d00]'
+                          : isSecond
+                            ? 'bg-cyan-400'
+                            : 'bg-amber-400'
+                      }`}
+                      style={{ width: `${sharePct}%` }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Runners-Up Compact Table */}
+          {runnersUp.length > 0 && (
+            <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-[#0D0F14] px-3">
+              {runnersUp.map((entry, idx) => (
+                <button
+                  key={entry.name}
+                  type="button"
+                  onClick={() => onFilterByPerson?.(entry.name)}
+                  className="flex w-full items-center gap-3 py-2 text-left transition-colors hover:bg-white/[0.02]"
+                >
+                  <span className="w-5 font-mono text-[11px] text-[#7E8494] tabular-nums">
+                    #{idx + 4}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[#E4E6EE]">
+                    {entry.name}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#8E94A4] tabular-nums">
+                    {entry.n} {tab === 'solvers' ? 'win' : 'back'}
+                    {entry.n === 1 ? '' : 's'}
+                  </span>
+                  <span className="w-16 text-right font-mono text-[12px] font-semibold text-white tabular-nums">
+                    {entry.cents > 0 ? formatUsdShort(entry.cents) : '—'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
+
+// --- Local Candidates & Claim Keys -------------------------------------------------------------
+
+const CandidatesPanel: React.FC<{
+  candidates: KernelCandidate[];
+  isSignedIn: boolean;
+  onRequireAuth(reason: string): void;
+  onClaimed(): void;
+}> = ({ candidates, isSignedIn, onRequireAuth, onClaimed }) => {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   const claim = async (fp: string) => {
+    if (!isSignedIn) {
+      onRequireAuth('Sign in to submit a verified run to Kernels of Truth.');
+      return;
+    }
     setBusy(fp);
     setNote(null);
     try {
       const r = await claimCandidate(fp);
-      if (r.outcome === 'known') setNote(`Already recorded${r.kernel ? ` as “${r.kernel.title}”` : ''}. Nothing new was added.`);
-      else if (r.outcome === 'not_a_kernel') setNote('That window no longer counts as a kernel.');
+      if (r.outcome === 'known') {
+        setNote(`Already recorded${r.kernel ? ` as “${r.kernel.title}”` : ''}. Nothing new was added.`);
+      } else if (r.outcome === 'not_a_kernel') {
+        setNote('That window no longer counts as a kernel.');
+      }
       onClaimed();
     } catch (e) {
       setNote(e instanceof Error ? e.message : 'Could not claim it.');
@@ -835,29 +1188,41 @@ const CandidatesPanel: React.FC<{ candidates: KernelCandidate[]; onClaimed(): vo
   return (
     <Panel>
       <PanelHeader
-        icon={<Sparkles className="h-4 w-4" />}
-        title={`Your solutions (${candidates.length})`}
-        description="Verified windows from your runs. They stay on this device until you submit one."
+        icon={<Sparkles className="h-4 w-4 text-[#ff6e30]" />}
+        title={`Your local runs (${candidates.length})`}
+        description="Verified Q15 windows sitting on this device until you submit them."
       />
       {candidates.length === 0 ? (
-        <p className="mt-2 text-[12px] text-[#7E8494]">None yet. Hunt a kernel, or run the simulation from any tab.</p>
+        <p className="mt-2 text-[12px] text-[#7E8494]">
+          None yet. Click Hunt on any bounty to run sweeps in 4D Lattice.
+        </p>
       ) : (
         <ul className="mt-2 divide-y divide-white/[0.06]">
           {candidates.map((c) => (
             <li key={c.fingerprint} className="flex items-center justify-between gap-2 py-2">
               <div className="min-w-0">
-                <div className="text-[12.5px] text-white">
+                <div className="text-[12.5px] font-medium text-white tabular-nums">
                   {c.silentPct}% silent · ε{c.envelope.epsQ15}
                 </div>
-                <div className="truncate font-mono text-[10.5px] text-[#7E8494]">
+                <div className="truncate font-mono text-[10.5px] text-[#7E8494] tabular-nums">
                   m{c.envelope.maxDeltaQ15} · {c.lanes} lanes · {timeAgo(c.foundAtMs)}
                 </div>
               </div>
               <div className="flex shrink-0 gap-1">
-                <Button size="sm" variant="primary" busy={busy === c.fingerprint} onClick={() => void claim(c.fingerprint)}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  busy={busy === c.fingerprint}
+                  onClick={() => void claim(c.fingerprint)}
+                >
                   Submit
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => dismissCandidate(c.fingerprint)} aria-label="Dismiss candidate">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => dismissCandidate(c.fingerprint)}
+                  aria-label="Dismiss candidate"
+                >
                   <X className="h-3.5 w-3.5" />
                 </Button>
               </div>
@@ -866,72 +1231,6 @@ const CandidatesPanel: React.FC<{ candidates: KernelCandidate[]; onClaimed(): vo
         </ul>
       )}
       {note && <p className="mt-2 text-[11.5px] text-[#A3A8B6]">{note}</p>}
-    </Panel>
-  );
-};
-
-// --- Hall of credit -------------------------------------------------------------------------
-
-const HallOfCredit: React.FC<{ kernels: PublicKernel[] }> = ({ kernels }) => {
-  const [tab, setTab] = useState<'solvers' | 'sponsors'>('solvers');
-  const rows = useMemo(() => {
-    const m = new Map<string, { n: number; cents: number }>();
-    if (tab === 'solvers') {
-      for (const k of kernels) {
-        if (k.status !== 'solved' || !k.solvedBy) continue;
-        const r = m.get(k.solvedBy) ?? { n: 0, cents: 0 };
-        r.n += 1;
-        r.cents += bountyPayout(k).net;
-        m.set(k.solvedBy, r);
-      }
-    } else {
-      for (const k of kernels)
-        for (const b of k.bounties) {
-          if (b.state === 'refunded') continue;
-          const r = m.get(b.sponsor) ?? { n: 0, cents: 0 };
-          r.n += 1;
-          r.cents += b.amountCents;
-          m.set(b.sponsor, r);
-        }
-    }
-    return [...m.entries()].sort((a, b) => b[1].cents - a[1].cents || b[1].n - a[1].n).slice(0, 6);
-  }, [kernels, tab]);
-
-  return (
-    <Panel>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[13px] font-medium text-white">
-          <Trophy className="h-4 w-4 text-emphasis" /> Hall of credit
-        </div>
-        <Segmented
-          ariaLabel="Leaderboard"
-          size="sm"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: 'solvers', label: 'Solvers' },
-            { value: 'sponsors', label: 'Sponsors' },
-          ]}
-        />
-      </div>
-      {rows.length === 0 ? (
-        <p className="mt-3 text-[12px] text-[#7E8494]">{tab === 'solvers' ? 'No one has solved a kernel yet. Be first.' : 'No sponsors yet.'}</p>
-      ) : (
-        <ol className="mt-3 space-y-1.5">
-          {rows.map(([name, r], i) => (
-            <li key={name} className="flex items-center gap-2.5">
-              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] ${i === 0 ? 'bg-control text-white' : 'text-[#7E8494]'}`}>
-                {i + 1}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-[12.5px] text-[#D6DAE4]">{name}</span>
-              <span className="font-mono text-[11px] text-[#8E94A4]">
-                {r.n} {tab === 'solvers' ? (r.n === 1 ? 'kernel' : 'kernels') : r.n === 1 ? 'pledge' : 'pledges'}
-              </span>
-              <span className="w-14 text-right font-mono text-[11.5px] text-white">{r.cents > 0 ? formatUsdShort(r.cents) : '—'}</span>
-            </li>
-          ))}
-        </ol>
-      )}
     </Panel>
   );
 };
@@ -950,7 +1249,9 @@ const ClaimKeysTools: React.FC = () => {
   };
   return (
     <div className="space-y-2 text-[11.5px] text-[#8E94A4]">
-      <p>Claim keys let this browser change your credit. Signed-in solvers can do it from any device.</p>
+      <p>
+        Claim keys let this device update your attribution on solved bounties. Export or import anytime.
+      </p>
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" icon={<Download className="h-3.5 w-3.5" />} onClick={download}>
           Export keys
@@ -981,7 +1282,7 @@ const ClaimKeysTools: React.FC = () => {
   );
 };
 
-// --- Offer a problem ------------------------------------------------------------------------
+// --- Offer Problem Modal ----------------------------------------------------------------------
 
 const PRESETS: Array<{ label: string; t: { eps: string; silent: string; lanes: string; m: string } }> = [
   { label: 'Warm-up', t: { eps: '64', silent: '85', lanes: '32', m: '' } },
@@ -989,11 +1290,18 @@ const PRESETS: Array<{ label: string; t: { eps: string; silent: string; lanes: s
   { label: 'Brutal', t: { eps: '4', silent: '85', lanes: '64', m: '256' } },
 ];
 
-const OfferProblemDialog: React.FC<{ displayName: string | null; onClose(): void; onPosted(k: PublicKernel): void }> = ({ displayName, onClose, onPosted }) => {
-  const [title, setTitle] = useState('');
-  const [statement, setStatement] = useState('');
-  const [tags, setTags] = useState('');
-  const [t, setT] = useState(PRESETS[0].t);
+const OfferProblemDialog: React.FC<{
+  displayName: string | null;
+  initialDraft?: MasteryBountyDraft | null;
+  onClose(): void;
+  onPosted(k: PublicKernel): void;
+}> = ({ displayName, initialDraft, onClose, onPosted }) => {
+  const [title, setTitle] = useState(initialDraft?.title ?? '');
+  const [statement, setStatement] = useState(initialDraft?.statement ?? '');
+  const [tags, setTags] = useState(initialDraft?.tags ?? '');
+  const [t, setT] = useState(
+    initialDraft ? { eps: initialDraft.eps, silent: '90', lanes: '64', m: initialDraft.m } : PRESETS[0].t,
+  );
   const [amount, setAmount] = useState('100');
   const [license, setLicense] = useState<KernelLicense>('open');
   const [deadline, setDeadline] = useState<'none' | '30' | '90' | '180'>('90');
@@ -1001,16 +1309,21 @@ const OfferProblemDialog: React.FC<{ displayName: string | null; onClose(): void
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const cents = amount.trim() ? Math.round(Number(amount) * 100) : 0;
-  const centsOk = cents === 0 || (Number.isFinite(cents) && cents >= 100 && cents <= 10_000_000);
-  const split = feeSplit(cents, PLATFORM_FEE_BPS.kernel_bounty);
-  const ready = title.trim().length >= 4 && statement.trim().length >= 10 && centsOk;
+  const cents = amount.trim() === '' ? 0 : Math.round(Number(amount) * 100);
+  const centsOk = Number.isFinite(cents) && cents >= 0 && cents <= 10_000_000 && (cents === 0 || cents >= 100);
+  const targetOk = Number(t.eps) > 0 && Number(t.silent) >= 1 && Number(t.silent) <= 100 && Number(t.lanes) >= 1;
+  const ready = title.trim().length >= 3 && statement.trim().length >= 10 && targetOk && centsOk;
+  const split = feeSplit(centsOk ? cents : 0, PLATFORM_FEE_BPS.kernel_bounty);
 
   useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      prev?.focus?.();
+    };
   }, [onClose]);
 
   const submit = async (e: React.FormEvent) => {
@@ -1022,124 +1335,177 @@ const OfferProblemDialog: React.FC<{ displayName: string | null; onClose(): void
       const k = await postKernel({
         title: title.trim(),
         statement: statement.trim(),
+        tags: tags
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
         target: {
           maxEpsQ15: Number(t.eps),
           minSilentPct: Number(t.silent),
           minLanes: Number(t.lanes),
           ...(t.m.trim() ? { maxDeltaQ15: Number(t.m) } : {}),
         },
+        bountyCents: cents,
+        license,
+        deadlineDays: deadline === 'none' ? undefined : Number(deadline),
         credit,
         displayName: displayName ?? undefined,
-        tags: tags.split(/[,\s]+/).filter(Boolean),
-        license,
-        ...(deadline !== 'none' ? { deadlineDays: Number(deadline) } : {}),
-        ...(cents > 0 ? { bountyCents: cents } : {}),
       });
       onPosted(k);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not post the problem.');
+      setError(err instanceof Error ? err.message : 'Could not post this problem.');
     } finally {
       setBusy(false);
     }
   };
 
-  const num = (label: string, key: keyof typeof t, hint: string) => (
-    <label className="min-w-0">
-      <span className="text-[11px] text-[#8E94A4]" title={hint}>
-        {label}
-      </span>
-      <input className={`${INPUT} mt-1 py-1.5 font-mono`} inputMode="numeric" value={t[key]} onChange={(e) => setT({ ...t, [key]: e.target.value.replace(/\D/g, '') })} />
-    </label>
-  );
-
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="offer-title"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
       <div
         ref={dialogRef}
         tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="offer-problem-title"
-        onClick={(e) => e.stopPropagation()}
-        className="max-h-[94dvh] w-full max-w-[720px] overflow-y-auto rounded-t-2xl border border-white/[0.1] bg-[#121318] p-5 outline-none motion-safe:animate-[wb-sheet-in_240ms_cubic-bezier(.2,.8,.2,1)] sm:rounded-2xl"
+        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#14161D] p-5 shadow-2xl focus:outline-none"
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
-            <h2 id="offer-problem-title" className="font-display text-lg font-semibold text-white">
-              Offer a problem
+            <h2 id="offer-title" className="font-display text-[17px] font-semibold text-white">
+              Offer a Frontier Problem
             </h2>
-            <p className="text-[12px] text-[#8E94A4]">Post a target anyone can prove locally. Add a bounty to pull hunters in.</p>
+            <p className="text-[12px] text-[#8E94A4]">
+              Anyone can pledge toward your bounty; the first verified Groth16 window wins.
+            </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className={`rounded-md p-1.5 text-[#8E94A4] hover:bg-white/[0.05] hover:text-white ${FOCUS}`}>
+          <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close">
             <X className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
-        <form onSubmit={submit} className="mt-4 grid gap-5 md:grid-cols-[1fr_220px]">
-          <div className="space-y-4">
-            <fieldset className="space-y-2">
-              <legend className="text-[11px] uppercase tracking-[0.12em] text-[#7E8494]">1 · The problem</legend>
-              <input className={INPUT} maxLength={90} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title, e.g. 95% silent at ε ≤ 32" aria-label="Title" />
+
+        <form onSubmit={submit} className="mt-4 grid gap-4 md:grid-cols-[1fr_220px]">
+          <div className="space-y-3">
+            <label className="block space-y-1">
+              <span className="text-[11.5px] font-medium text-[#A3A8B6]">Title</span>
+              <input
+                className={INPUT}
+                maxLength={120}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Hold drift under ε ≤ 8 across 64 lanes"
+                required
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11.5px] font-medium text-[#A3A8B6]">What a solution shows</span>
               <textarea
-                className={`${INPUT} min-h-[64px]`}
-                maxLength={600}
+                className={`${INPUT} min-h-[70px] resize-y`}
+                maxLength={800}
                 value={statement}
                 onChange={(e) => setStatement(e.target.value)}
-                placeholder="What it would show, and why it matters."
-                aria-label="Statement"
+                placeholder="Plain words on the problem, and why this envelope proves it."
+                required
               />
-              <input className={INPUT} value={tags} onChange={(e) => setTags(e.target.value)} placeholder="Tags: compression, world-model" aria-label="Tags" />
-            </fieldset>
-            <fieldset className="space-y-2">
-              <legend className="flex w-full items-center justify-between text-[11px] uppercase tracking-[0.12em] text-[#7E8494]">
-                <span>2 · What proves it</span>
-              </legend>
-              <div className="flex flex-wrap gap-1">
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => setT(p.t)}
-                    className={`rounded-md border px-2 py-0.5 text-[11.5px] transition-colors hover:border-accent hover:text-accent ${FOCUS} ${
-                      JSON.stringify(t) === JSON.stringify(p.t) ? 'border-line-strong bg-tint text-white' : 'border-white/[0.08] text-[#A3A8B6]'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+            </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-medium text-[#A3A8B6]">Threshold to prove</span>
+                <div className="flex gap-1">
+                  {PRESETS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => setT(p.t)}
+                      className={`rounded border border-white/[0.08] px-2 py-0.5 text-[10.5px] text-[#8E94A4] hover:border-[#ff4d00] hover:text-white ${FOCUS}`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="grid grid-cols-4 gap-2">
-                {num('ε at most', 'eps', 'The run’s eps (Q15) must be at most this')}
-                {num('Silent %', 'silent', '50 to 100')}
-                {num('Lanes', 'lanes', '16 to 64')}
-                {num('m (opt.)', 'm', 'Fix the clamp, or leave empty')}
+                {(
+                  [
+                    ['ε ≤', 'eps', '4'],
+                    ['silent ≥ %', 'silent', '85'],
+                    ['lanes ≥', 'lanes', '64'],
+                    ['m (opt)', 'm', '256'],
+                  ] as const
+                ).map(([label, key, ph]) => (
+                  <label key={key} className="space-y-0.5">
+                    <span className="text-[10.5px] text-[#7E8494]">{label}</span>
+                    <input
+                      className={`${INPUT} py-1.5 font-mono text-[12px]`}
+                      inputMode="numeric"
+                      value={t[key]}
+                      placeholder={ph}
+                      onChange={(e) => setT({ ...t, [key]: e.target.value.replace(/\D/g, '') })}
+                    />
+                  </label>
+                ))}
               </div>
-            </fieldset>
-            <fieldset className="space-y-2">
-              <legend className="text-[11px] uppercase tracking-[0.12em] text-[#7E8494]">3 · Bounty and rights</legend>
-              <div className="flex flex-wrap items-end gap-2">
-                <label className="w-28">
-                  <span className="text-[11px] text-[#8E94A4]">Bounty (USD)</span>
-                  <input className={`${INPUT} mt-1 py-1.5 font-mono`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} aria-invalid={!centsOk} />
-                </label>
-                <label>
-                  <span className="text-[11px] text-[#8E94A4]">Deadline</span>
-                  <select className={`${INPUT} mt-1 py-1.5`} value={deadline} onChange={(e) => setDeadline(e.target.value as typeof deadline)}>
-                    <option value="30">30 days</option>
-                    <option value="90">90 days</option>
-                    <option value="180">180 days</option>
-                    <option value="none">No deadline</option>
-                  </select>
-                </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="space-y-1">
+                <span className="text-[11.5px] font-medium text-[#A3A8B6]">Bounty pledge (USD)</span>
+                <input
+                  className={`${INPUT} font-mono`}
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
+                  placeholder="0 for credit only"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11.5px] font-medium text-[#A3A8B6]">Deadline</span>
+                <select
+                  className={INPUT}
+                  value={deadline}
+                  onChange={(e) => setDeadline(e.target.value as 'none' | '30' | '90' | '180')}
+                >
+                  <option value="30">30 days</option>
+                  <option value="90">90 days</option>
+                  <option value="180">180 days</option>
+                  <option value="none">No deadline</option>
+                </select>
+              </label>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="text-[11.5px] font-medium text-[#A3A8B6]">Tags</span>
+                <input
+                  className={INPUT}
+                  value={tags}
+                  onChange={(e) => setTags(e.target.value)}
+                  placeholder="chemistry, error-budget"
+                />
+              </label>
+              <div className="space-y-1">
+                <span className="block text-[11.5px] font-medium text-[#A3A8B6]">Posted by</span>
                 <CreditPicker value={credit} onChange={setCredit} displayName={displayName} />
               </div>
+            </div>
+            <fieldset className="space-y-1.5">
+              <legend className="text-[11.5px] font-medium text-[#A3A8B6]">Rights on proof</legend>
               <div className="grid gap-2 sm:grid-cols-2">
-                {(Object.keys(KERNEL_LICENSE_LABEL) as KernelLicense[]).map((l) => (
+                {(['open', 'private_delivery'] as KernelLicense[]).map((l) => (
                   <label
                     key={l}
-                    className={`cursor-pointer rounded-lg border p-2.5 transition-colors hover:border-accent/60 ${license === l ? 'border-line-strong bg-tint' : 'border-white/[0.08]'}`}
+                    className={`cursor-pointer rounded-lg border p-2.5 transition-colors hover:border-white/25 ${
+                      license === l ? 'border-[#ff4d00]/55 bg-[#1C1F2A]' : 'border-white/[0.08] bg-[#0D0F14]'
+                    }`}
                   >
-                    <input type="radio" name="license" className="sr-only" checked={license === l} onChange={() => setLicense(l)} />
+                    <input
+                      type="radio"
+                      name="license"
+                      className="sr-only"
+                      checked={license === l}
+                      onChange={() => setLicense(l)}
+                    />
                     <span className="block text-[12.5px] font-medium text-white">{KERNEL_LICENSE_LABEL[l]}</span>
                     <span className="block text-[11px] leading-snug text-[#8E94A4]">{KERNEL_LICENSE_DETAIL[l]}</span>
                   </label>
@@ -1149,20 +1515,31 @@ const OfferProblemDialog: React.FC<{ displayName: string | null; onClose(): void
           </div>
 
           <aside className="space-y-3">
-            <div className="rounded-xl border border-white/[0.09] bg-[#181A21] p-3">
+            <div className="rounded-xl border border-white/[0.09] bg-[#0D0F14] p-3">
               <div className="flex items-center justify-between">
                 <KernelStatusPill status="open" />
-                <span className="font-mono text-[18px] font-semibold text-white">{cents > 0 && centsOk ? formatUsdShort(cents) : '$0'}</span>
+                <span className="font-mono text-[18px] font-semibold text-white tabular-nums">
+                  {cents > 0 && centsOk ? formatUsdShort(cents) : '$0'}
+                </span>
               </div>
-              <div className="mt-2 line-clamp-2 text-[13px] font-semibold text-white">{title || 'Your problem'}</div>
-              <div className="mt-1 line-clamp-3 text-[11.5px] text-[#8E94A4]">{statement || 'What it would show.'}</div>
+              <div className="mt-2 line-clamp-2 text-[13px] font-semibold text-white">
+                {title || 'Your problem'}
+              </div>
+              <div className="mt-1 line-clamp-3 text-[11.5px] text-[#8E94A4]">
+                {statement || 'What the verified window would prove.'}
+              </div>
               <div className="mt-2">
-                <TargetChips
-                  target={{ maxEpsQ15: Number(t.eps) || 0, minSilentPct: Number(t.silent) || 0, minLanes: Number(t.lanes) || 0, ...(t.m ? { maxDeltaQ15: Number(t.m) } : {}) }}
+                <TargetSpecs
+                  target={{
+                    maxEpsQ15: Number(t.eps) || 0,
+                    minSilentPct: Number(t.silent) || 0,
+                    minLanes: Number(t.lanes) || 0,
+                    ...(t.m ? { maxDeltaQ15: Number(t.m) } : {}),
+                  }}
                 />
               </div>
             </div>
-            <dl className="space-y-1 rounded-xl border border-white/[0.07] p-3 font-mono text-[11.5px]">
+            <dl className="space-y-1 rounded-xl border border-white/[0.07] bg-[#0D0F14]/70 p-3 font-mono text-[11.5px] tabular-nums">
               <div className="flex justify-between">
                 <dt className="text-[#8E94A4]">You pledge</dt>
                 <dd className="text-white">{formatUsd(split.gross)}</dd>
@@ -1177,7 +1554,7 @@ const OfferProblemDialog: React.FC<{ displayName: string | null; onClose(): void
               </div>
             </dl>
             <p className="text-[10.5px] leading-snug text-[#7E8494]">
-              Pledge only: nothing is charged. When payments go live you will be asked to confirm and fund escrow; unsolved pledges lapse at the deadline.
+              Pledges are not charged now. Card-funded bounties are held in escrow and refunded at deadline if unsolved.
             </p>
             {error && (
               <p role="alert" className="text-[12px] text-rose-300">
@@ -1194,21 +1571,25 @@ const OfferProblemDialog: React.FC<{ displayName: string | null; onClose(): void
   );
 };
 
-// --- Inline celebration (hub claims stay on the hub) ----------------------------------------
+// --- Celebration Banner -----------------------------------------------------------------------
 
-const HubSolvedBanner: React.FC<{ discovery: KernelDiscovery; displayName: string | null; isSignedIn: boolean; onClose(): void; onView(): void }> = ({
-  discovery,
-  displayName,
-  isSignedIn,
-  onClose,
-  onView,
-}) => {
+const HubSolvedBanner: React.FC<{
+  discovery: KernelDiscovery;
+  displayName: string | null;
+  isSignedIn: boolean;
+  onClose(): void;
+  onView(): void;
+}> = ({ discovery, displayName, isSignedIn, onClose, onView }) => {
   const [mode, setMode] = useState<KernelCreditMode>('anonymous');
   const [error, setError] = useState<string | null>(null);
   const payout = bountyPayout(discovery.kernel);
   const allowed = discovery.canUseUsername && Boolean(displayName);
   return (
-    <div role="status" className="kot-motion flex flex-wrap items-center gap-3 rounded-xl border border-line-strong bg-[#1A1C23] p-3" style={{ animation: 'kot-rise 320ms ease-out both' }}>
+    <div
+      role="status"
+      className="kot-motion flex flex-wrap items-center gap-3 rounded-2xl border border-[#ff4d00]/55 bg-[#18151B] p-3.5 shadow-[0_12px_32px_-16px_rgba(255,77,0,0.55)]"
+      style={{ animation: 'kot-rise 320ms ease-out both' }}
+    >
       <KernelMark size={40} burst />
       <div className="min-w-0 flex-1">
         <div className="text-[13.5px] font-semibold text-white">
@@ -1216,7 +1597,10 @@ const HubSolvedBanner: React.FC<{ discovery: KernelDiscovery; displayName: strin
           {discovery.kernel.title}
         </div>
         <div className="text-[11.5px] text-[#8E94A4]">
-          Groth16 verified{payout.gross > 0 ? ` · ${formatUsd(payout.net)} pledged to you after the ${KERNEL_BOUNTY_FEE_PCT}% fee` : ''}
+          Groth16 verified
+          {payout.gross > 0
+            ? ` · ${formatUsd(payout.net)} pledged to you after the ${KERNEL_BOUNTY_FEE_PCT}% fee`
+            : ''}
         </div>
         {error && <div className="text-[11.5px] text-rose-300">{error}</div>}
       </div>
@@ -1235,7 +1619,11 @@ const HubSolvedBanner: React.FC<{ discovery: KernelDiscovery; displayName: strin
         }}
         options={[
           { value: 'anonymous', label: 'Anonymous' },
-          { value: 'username', label: allowed ? (displayName as string) : isSignedIn ? 'Add a name' : 'Sign in', disabled: !allowed },
+          {
+            value: 'username',
+            label: allowed ? (displayName as string) : isSignedIn ? 'Add a name' : 'Sign in',
+            disabled: !allowed,
+          },
         ]}
       />
       <Button size="sm" onClick={onView}>
@@ -1248,20 +1636,40 @@ const HubSolvedBanner: React.FC<{ discovery: KernelDiscovery; displayName: strin
   );
 };
 
-// --- The hub --------------------------------------------------------------------------------
+// --- Main Studio-Layout Kernels of Truth Hub --------------------------------------------------
 
-export const KernelsOfTruthView: React.FC<Props> = ({ isSignedIn, displayName, onRequireAuth, onOpenAudit, onHunt, focusKernelId }) => {
+export const KernelsOfTruthView: React.FC<Props> = ({
+  isSignedIn,
+  displayName,
+  onRequireAuth,
+  onOpenAudit,
+  onHunt,
+  onLaunchMasteryCapability,
+  focusKernelId,
+}) => {
   const [kernels, setKernels] = useState<PublicKernel[] | null>(null);
   const [mine, setMine] = useState<Set<string>>(new Set());
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Knowledge Studio shell state (right dock collapsed by default so main stage stays wide)
+  const [stage, setStage] = useState<ArenaStage>('all');
+  const [indexMode, setIndexMode] = useState<IndexMode>('bounties');
+  const [mobileIndexOpen, setMobileIndexOpen] = useState(false);
+  const [rightDockOpen, setRightDockOpen] = useState(false);
+  const [mobileDockOpen, setMobileDockOpen] = useState(false);
+
+  // Filter / sort / view state
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort>('bounty');
   const [layout, setLayout] = useState<'deck' | 'list'>('deck');
+
   const [offering, setOffering] = useState(false);
+  const [offerDraft, setOfferDraft] = useState<MasteryBountyDraft | null>(null);
   const [focus, setFocus] = useState<string | null>(focusKernelId ?? null);
   const [solvedHere, setSolvedHere] = useState<KernelDiscovery | null>(null);
+
   const candidates = useCandidates();
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -1272,13 +1680,14 @@ export const KernelsOfTruthView: React.FC<Props> = ({ isSignedIn, displayName, o
       const list = await listKernels();
       setKernels(list);
       setLoadError(null);
-      // Settle compute-bounty escrows on this device: solved kernels award the shots, lapsed ones refund them.
       const byId = new Map(list.map((k) => [k.id, k]));
       for (const esc of qpuMarketStore.getSnapshot().market.escrows) {
         const k = byId.get(esc.bountyId);
         if (!k) continue;
         if (k.status === 'solved') qpuMarketStore.settleEscrow(esc.id, 'award');
-        else if (typeof k.deadlineMs === 'number' && Date.now() > k.deadlineMs) qpuMarketStore.settleEscrow(esc.id, 'refund');
+        else if (typeof k.deadlineMs === 'number' && Date.now() > k.deadlineMs) {
+          qpuMarketStore.settleEscrow(esc.id, 'refund');
+        }
       }
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : 'Could not load kernels.');
@@ -1298,7 +1707,6 @@ export const KernelsOfTruthView: React.FC<Props> = ({ isSignedIn, displayName, o
     const t = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refresh();
     }, 15_000);
-    // Claims made on this page celebrate here, inline; the full moment is the Chat page's.
     const off = onKernelDiscovered((d) => {
       setSolvedHere(d);
       void refresh();
@@ -1309,13 +1717,20 @@ export const KernelsOfTruthView: React.FC<Props> = ({ isSignedIn, displayName, o
     };
   }, [refresh]);
 
-  // "/" jumps to search.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable))) {
+      if (
+        e.key === '/' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable))
+      ) {
         e.preventDefault();
         searchRef.current?.focus();
+      } else if (e.key === 'Escape') {
+        setMobileIndexOpen(false);
+        setMobileDockOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1323,7 +1738,9 @@ export const KernelsOfTruthView: React.FC<Props> = ({ isSignedIn, displayName, o
   }, []);
 
   const upsert = (k: PublicKernel) =>
-    setKernels((prev) => (prev ? (prev.some((x) => x.id === k.id) ? prev.map((x) => (x.id === k.id ? k : x)) : [k, ...prev]) : [k]));
+    setKernels((prev) =>
+      prev ? (prev.some((x) => x.id === k.id) ? prev.map((x) => (x.id === k.id ? k : x)) : [k, ...prev]) : [k],
+    );
 
   const ks = kernels ?? [];
   const counts = useMemo(
@@ -1333,14 +1750,15 @@ export const KernelsOfTruthView: React.FC<Props> = ({ isSignedIn, displayName, o
       solved: ks.filter((k) => k.status === 'solved').length,
       pool: ks.filter((k) => k.status !== 'solved').reduce((s, k) => s + totalPledgedCents(k), 0),
       awarded: ks.filter((k) => k.status === 'solved').reduce((s, k) => s + totalPledgedCents(k), 0),
-      solvers: new Set(ks.filter((k) => k.status === 'solved').map((k) => k.solvedBy)).size,
+      solvers: new Set(ks.filter((k) => k.status === 'solved' && k.solvedBy).map((k) => k.solvedBy)).size,
     }),
     [ks],
   );
+
   const allTags = useMemo(() => {
     const m = new Map<string, number>();
     for (const k of ks) for (const t of k.tags) m.set(t, (m.get(t) ?? 0) + 1);
-    return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t).slice(0, 10);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([t, count]) => ({ t, count }));
   }, [ks]);
 
   const visible = useMemo(() => {
@@ -1363,9 +1781,18 @@ export const KernelsOfTruthView: React.FC<Props> = ({ isSignedIn, displayName, o
     return [...list].sort(by[sort]);
   }, [ks, filter, tag, query, sort]);
 
-  const orbit = useMemo(() => [...ks].sort((a, b) => totalPledgedCents(b) - totalPledgedCents(a) || (a.status === 'solved' ? 1 : -1)), [ks]);
+  const orbit = useMemo(
+    () => [...ks].sort((a, b) => totalPledgedCents(b) - totalPledgedCents(a) || (a.status === 'solved' ? 1 : -1)),
+    [ks],
+  );
+
+  const focusedKernel = useMemo(
+    () => ks.find((k) => k.id === focus) ?? orbit[0] ?? null,
+    [ks, focus, orbit],
+  );
 
   const pick = (id: string) => {
+    setStage((prev) => (prev === 'mastery' || prev === 'runs' ? 'all' : prev));
     setFilter('all');
     setTag(null);
     setQuery('');
@@ -1373,183 +1800,728 @@ export const KernelsOfTruthView: React.FC<Props> = ({ isSignedIn, displayName, o
     window.setTimeout(() => setFocus(id), 0);
   };
 
-  const offer = () => (isSignedIn ? setOffering(true) : onRequireAuth('Sign in to offer a problem.'));
+  const offer = (draft?: MasteryBountyDraft) => {
+    if (!isSignedIn) {
+      onRequireAuth('Sign in to offer a problem or sponsor a Mastery 100 bounty.');
+      return;
+    }
+    setOfferDraft(draft ?? null);
+    setOffering(true);
+  };
 
-  return (
-    <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 sm:px-6">
-      <header className="grid items-center gap-4 lg:grid-cols-[1fr_minmax(0,460px)]">
+  const huntAndOpen = useCallback(
+    (candidate: PublicKernel) => {
+      if (!isSignedIn) {
+        onRequireAuth('Sign in to hunt a kernel bounty.');
+        return;
+      }
+      void (async () => {
+        try {
+          const updated = await huntKernel(candidate.id);
+          upsert(updated);
+          onHunt(updated);
+        } catch (err) {
+          setLoadError(err instanceof Error ? err.message : 'Sign in to hunt this kernel.');
+        }
+      })();
+    },
+    [isSignedIn, onRequireAuth, onHunt],
+  );
+
+  const handleSurpriseHunt = () => {
+    const openPool = ks.filter((k) => k.status !== 'solved');
+    if (openPool.length === 0) return;
+    const candidate =
+      openPool.find((k) => k.id !== focus) ??
+      openPool[Math.floor(Math.random() * openPool.length)];
+    huntAndOpen(candidate);
+  };
+
+  // --- Shared Left Studio Index Rail (mirrors KnowledgeStudioView) ----------------------------
+
+  const renderIndexRail = (isMobileDrawer: boolean) => (
+    <div className="flex h-full min-h-0 flex-col bg-[#12141B]">
+      {/* Rail Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-emphasis">
-            <KernelMark size={18} />
-            <span className="font-mono text-[11px] uppercase tracking-[0.14em]">Discovery market</span>
+          <div className="text-[13px] font-semibold text-white">Kernels Hub</div>
+          <div className="font-mono text-[10.5px] text-[#8C919F] tabular-nums">
+            {ks.length} bounties · {counts.solved} solved
           </div>
-          <h1 className="mt-2 font-display text-[30px] font-semibold leading-tight tracking-tight text-white">Kernels of Truth</h1>
-          <p className="mt-1.5 max-w-xl text-[13.5px] leading-relaxed text-[#9499A8]">
-            Post a problem, put money behind it, and let anyone prove the answer on their own machine. Only the proof is shared, and the
-            credit goes to whoever earned it.
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="primary" size="lg" icon={<Plus className="h-4 w-4" />} onClick={offer}>
-              Offer a problem
-            </Button>
-            <Button size="lg" icon={<Crosshair className="h-4 w-4" />} onClick={() => setFilter('open')}>
-              Find one to solve
-            </Button>
-            <Button size="lg" variant="ghost" icon={<ShieldCheck className="h-4 w-4" />} onClick={onOpenAudit}>
-              Receipts
-            </Button>
-          </div>
-          <dl className="mt-5 grid max-w-xl grid-cols-4 gap-3">
-            {[
-              ['Bounty pool', formatUsdShort(counts.pool)],
-              ['Open', String(counts.open + counts.in_progress)],
-              ['Solved', String(counts.solved)],
-              ['Awarded', formatUsdShort(counts.awarded)],
-            ].map(([k, v]) => (
-              <div key={k} className="min-w-0">
-                <dd className="font-mono text-[20px] font-semibold tabular-nums text-white">{v}</dd>
-                <dt className="text-[10.5px] uppercase tracking-[0.1em] text-[#7E8494]">{k}</dt>
+        </div>
+        {isMobileDrawer && (
+          <button
+            type="button"
+            onClick={() => setMobileIndexOpen(false)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] text-[#9A9AA6] hover:text-white"
+            aria-label="Close index drawer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Instant Search + 2-tab Index Switch */}
+      <div className="space-y-2 border-b border-white/[0.08] px-3 py-2.5">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7D8291]" />
+          <input
+            ref={isMobileDrawer ? undefined : searchRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search bounties, solvers, tags…"
+            aria-label="Search Kernels of Truth"
+            className="w-full rounded-lg border border-white/[0.09] bg-[#0D0F14] py-1.5 pl-8 pr-7 text-[12px] text-white placeholder-[#6B7080] focus:border-[#ff4d00]/60 focus:outline-none"
+          />
+          {query ? (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[#7D8291] hover:text-white"
+              aria-label="Clear search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] text-[#666B7A]">
+              /
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-0.5 rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5 text-[11px] font-medium">
+          {(
+            [
+              { id: 'bounties', label: 'Bounties' },
+              { id: 'tags', label: 'Topics' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setIndexMode(t.id)}
+              className={`rounded-md py-1 whitespace-nowrap transition-colors ${
+                indexMode === t.id ? 'bg-[#1F232E] text-white' : 'text-[#8C919F] hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Rail Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5 space-y-1.5">
+        {indexMode === 'bounties' && (
+          <>
+            {visible.length === 0 ? (
+              <p className="px-2 py-4 text-xs text-[#7E8494]">No bounties match your filter.</p>
+            ) : (
+              visible.map((k) => {
+                const isActive = focus === k.id;
+                const pool = totalPledgedCents(k);
+                return (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => {
+                      pick(k.id);
+                      if (isMobileDrawer) setMobileIndexOpen(false);
+                    }}
+                    className={`w-full rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                      isActive
+                        ? 'border-[#ff4d00]/50 bg-[#1B1E28]'
+                        : 'border-white/[0.06] bg-[#14161D] hover:border-white/[0.14] hover:bg-[#171A23]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums">
+                      <span
+                        className={
+                          k.status === 'solved'
+                            ? 'text-emerald-300'
+                            : k.status === 'in_progress'
+                              ? 'text-amber-300'
+                              : 'text-[#ff6e30]'
+                        }
+                      >
+                        {k.status === 'solved' ? 'Solved' : k.status === 'in_progress' ? 'Hunting' : 'Open'}
+                      </span>
+                      <span className="font-semibold text-white">
+                        {pool > 0 ? formatUsdShort(pool) : 'Credit'}
+                      </span>
+                    </div>
+                    <div className="mt-1 line-clamp-2 text-[12px] font-medium leading-snug text-[#E8EAF2]">
+                      {k.title}
+                    </div>
+                    <div className="mt-1 truncate font-mono text-[10px] text-[#7E8494]">
+                      {k.postedBy}
+                      {k.hunters > 0 ? ` · ${k.hunters} hunting` : ''}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </>
+        )}
+
+        {indexMode === 'tags' && (
+          <div className="space-y-3 px-1">
+            <div className="space-y-1">
+              <div className="font-mono text-[10px] uppercase tracking-wider text-[#7D8291]">Status</div>
+              {(
+                [
+                  { id: 'all', label: `All (${ks.length})` },
+                  { id: 'open', label: `Open (${counts.open})` },
+                  { id: 'in_progress', label: `Hunting (${counts.in_progress})` },
+                  { id: 'solved', label: `Solved (${counts.solved})` },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setFilter(s.id);
+                    setStage((prev) => (prev === 'mastery' || prev === 'runs' ? 'all' : prev));
+                    if (isMobileDrawer) setMobileIndexOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    filter === s.id
+                      ? 'bg-[#1F232E] text-white border border-white/[0.12]'
+                      : 'text-[#9BA1B0] hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  <span>{s.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {allTags.length > 0 && (
+              <div className="space-y-1">
+                <div className="font-mono text-[10px] uppercase tracking-wider text-[#7D8291]">Topics</div>
+                {allTags.map(({ t, count }) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setTag(tag === t ? null : t);
+                      setStage((prev) => (prev === 'mastery' || prev === 'runs' ? 'all' : prev));
+                      if (isMobileDrawer) setMobileIndexOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-mono transition-colors ${
+                      tag === t
+                        ? 'bg-[#1F232E] text-white border border-[#ff4d00]/45'
+                        : 'text-[#9BA1B0] hover:bg-white/[0.04] hover:text-white'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      <Tag className="h-3 w-3 shrink-0 text-[#8C919F]" />
+                      <span>#{t}</span>
+                    </span>
+                    <span className="text-[10.5px] text-[#7D8291]">{count}</span>
+                  </button>
+                ))}
               </div>
-            ))}
-          </dl>
-        </div>
-        <BountyOrbit kernels={orbit} onPick={pick} />
-      </header>
-
-      <HowItWorks />
-
-      {solvedHere && (
-        <HubSolvedBanner
-          discovery={solvedHere}
-          displayName={displayName}
-          isSignedIn={isSignedIn}
-          onClose={() => setSolvedHere(null)}
-          onView={() => {
-            pick(solvedHere.kernel.id);
-            setSolvedHere(null);
-          }}
-        />
-      )}
-
-      <div className="sticky top-0 z-10 -mx-1 space-y-2 rounded-xl bg-[#0f1014]/85 px-1 py-2 backdrop-blur">
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="relative min-w-[200px] flex-1">
-            <span className="sr-only">Search kernels</span>
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7E8494]" />
-            <input
-              ref={searchRef}
-              className={`${INPUT} pl-8 pr-8`}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search problems, solvers, sponsors, tags"
-            />
-            <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-white/[0.1] px-1 font-mono text-[10px] text-[#6B7080]">/</kbd>
-          </label>
-          <Segmented
-            ariaLabel="Filter kernels"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: 'all', label: `All ${ks.length}` },
-              { value: 'open', label: `Open ${counts.open}` },
-              { value: 'in_progress', label: `Hunting ${counts.in_progress}` },
-              { value: 'solved', label: `Solved ${counts.solved}` },
-            ]}
-          />
-          <label className="flex items-center gap-1.5 text-[11.5px] text-[#8E94A4]">
-            <span className="sr-only sm:not-sr-only">Sort</span>
-            <select className={`${INPUT} w-auto py-1.5 text-[12px]`} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-              <option value="bounty">Biggest bounty</option>
-              <option value="newest">Newest</option>
-              <option value="hunted">Most hunted</option>
-              <option value="closing">Closing soon</option>
-            </select>
-          </label>
-          <Segmented
-            ariaLabel="Layout"
-            size="sm"
-            value={layout}
-            onChange={setLayout}
-            options={[
-              { value: 'deck', label: <LayoutGrid className="h-3.5 w-3.5" />, title: 'Cards' },
-              { value: 'list', label: <List className="h-3.5 w-3.5" />, title: 'Detailed list' },
-            ]}
-          />
-        </div>
-        {allTags.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {allTags.map((t) => (
-              <button
-                key={t}
-                type="button"
-                aria-pressed={tag === t}
-                onClick={() => setTag(tag === t ? null : t)}
-                className={`rounded-full border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-accent hover:text-accent ${FOCUS} ${
-                  tag === t ? 'border-line-strong bg-tint text-white' : 'border-white/[0.08] text-[#8E94A4]'
-                }`}
-              >
-                #{t}
-              </button>
-            ))}
+            )}
           </div>
         )}
       </div>
 
-      {loadError && <InlineNotice tone="danger">{loadError}</InlineNotice>}
+      {/* Quiet Footer */}
+      <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] px-3.5 py-2.5 font-mono text-[10.5px] text-[#8C919F]">
+        <span>Groth16 zero-knowledge</span>
+        <button
+          type="button"
+          onClick={onOpenAudit}
+          className="font-sans text-[11px] font-medium text-[#D6DAE6] hover:text-white"
+        >
+          Receipts →
+        </button>
+      </div>
+    </div>
+  );
 
-      <div className="grid gap-5 lg:grid-cols-[1fr_290px]">
-        <div className="min-w-0">
-          {kernels === null && !loadError ? (
-            <div className="grid gap-4 sm:grid-cols-2" aria-busy="true">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="h-[330px] animate-pulse rounded-xl border border-white/[0.06] bg-white/[0.02]" />
-              ))}
-            </div>
-          ) : visible.length === 0 ? (
-            <EmptyState
-              icon={<KernelMark size={28} solved={false} />}
-              title={filter === 'solved' ? 'No kernels solved yet' : 'Nothing matches'}
-              body={filter === 'solved' ? 'Run the simulation: the first verified window that meets a target solves it.' : 'Try another filter, tag or search.'}
-            />
-          ) : (
-            <div className={layout === 'deck' ? 'grid gap-4 sm:grid-cols-2' : 'space-y-3'}>
-              {visible.map((k) => (
-                <KernelTile
-                  key={k.id}
-                  kernel={k}
-                  focused={k.id === focus}
-                  isSignedIn={isSignedIn}
-                  displayName={displayName}
-                  solvedByMe={mine.has(k.id)}
-                  candidates={candidates}
-                  layout={layout}
-                  onUpdate={upsert}
-                  onRequireAuth={onRequireAuth}
-                  onHunt={onHunt}
-                  onTag={setTag}
-                  onClaimed={() => void refresh()}
-                />
-              ))}
-            </div>
-          )}
+  // --- Shared Right Studio Dock (Your Runs & Claim Keys) ---------------------------------------
+
+  const renderRightDock = (isMobileDrawer: boolean) => (
+    <div className="flex h-full min-h-0 flex-col bg-[#12141B]">
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
+        <div className="flex items-center gap-2 text-[12.5px] font-semibold text-white">
+          <Crosshair className="h-3.5 w-3.5 text-[#ff6e30]" />
+          <span>Run Bench ({candidates.length})</span>
         </div>
-        <aside className="space-y-4">
-          <CandidatesPanel candidates={candidates} onClaimed={() => void refresh()} />
-          <HallOfCredit kernels={ks} />
-          <Panel>
-            <div className="mb-2 flex items-center gap-2 text-[13px] font-medium text-white">
-              <Lock className="h-4 w-4 text-emphasis" /> Privacy and claim keys
-            </div>
-            <p className="mb-2 text-[11.5px] leading-snug text-[#8E94A4]">
-              A claim sends the proof, the 3-bit packets and the predicted states a receiver already holds. True states, the salt and your run
-              never leave the device.
-            </p>
-            <ClaimKeysTools />
-          </Panel>
-        </aside>
+
+        <button
+          type="button"
+          onClick={() => (isMobileDrawer ? setMobileDockOpen(false) : setRightDockOpen(false))}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] text-[#8C919F] hover:text-white"
+          title="Collapse Run Bench Dock"
+          aria-label="Collapse Run Bench Dock"
+        >
+          {isMobileDrawer ? <X className="h-4 w-4" /> : <PanelRightClose className="h-4 w-4" />}
+        </button>
       </div>
 
-      {offering && <OfferProblemDialog displayName={displayName} onClose={() => setOffering(false)} onPosted={(k) => (upsert(k), pick(k.id))} />}
+      <div className="flex-1 space-y-4 overflow-y-auto px-3.5 py-3.5">
+        {focusedKernel && (
+          <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#161922] p-3">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10.5px]">
+              <span className="text-[#8C919F]">Spotlight Target</span>
+              <span className="font-semibold text-[#ff6e30] tabular-nums">
+                {totalPledgedCents(focusedKernel) > 0
+                  ? formatUsdShort(totalPledgedCents(focusedKernel))
+                  : 'Credit'}
+              </span>
+            </div>
+            <div className="text-[12.5px] font-semibold leading-snug text-white">
+              {focusedKernel.title}
+            </div>
+            {focusedKernel.target && <TargetSpecs target={focusedKernel.target} />}
+            <div className="flex items-center gap-1.5 pt-1">
+              {focusedKernel.status !== 'solved' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    huntAndOpen(focusedKernel);
+                    if (isMobileDrawer) setMobileDockOpen(false);
+                  }}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#ff4d00] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#ff621f]"
+                >
+                  <Crosshair className="h-3.5 w-3.5" />
+                  <span>Hunt in 4D Lattice</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  pick(focusedKernel.id);
+                  if (isMobileDrawer) setMobileDockOpen(false);
+                }}
+                className="rounded-lg border border-white/[0.1] bg-[#0D0F14] px-2.5 py-1.5 text-xs font-medium text-[#D6DAE6] hover:text-white"
+              >
+                Focus
+              </button>
+            </div>
+          </div>
+        )}
+
+        <CandidatesPanel
+          candidates={candidates}
+          isSignedIn={isSignedIn}
+          onRequireAuth={onRequireAuth}
+          onClaimed={() => void refresh()}
+        />
+
+        <div className="rounded-xl border border-white/[0.08] bg-[#161922] p-3.5">
+          <div className="mb-1.5 flex items-center gap-2 text-[12.5px] font-semibold text-white">
+            <KeyRound className="h-3.5 w-3.5 text-[#8C919F]" />
+            <span>Privacy &amp; Claim Keys</span>
+          </div>
+          <ClaimKeysTools />
+        </div>
+      </div>
+    </div>
+  );
+
+  // --- Full Knowledge Studio Responsive Workspace -----------------------------------------------
+
+  return (
+    <div className="flex h-full min-h-0 md:h-[calc(100vh-58px)] w-full min-w-0 flex-col overflow-hidden text-[#F4F5F7]">
+      {/* Unified Top Studio Header */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#12141B] px-2.5 py-1.5 sm:px-4 sm:py-2">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileIndexOpen(true)}
+            className="flex min-h-[38px] sm:h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181B24] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap shrink-0 hover:text-white xl:hidden"
+            aria-label="Open Kernels index"
+          >
+            <PanelLeftOpen className="h-3.5 w-3.5 text-[#ff6e30]" />
+            <span className="hidden xs:inline sm:inline">Index</span>
+          </button>
+
+          {/* Single-row Arena Stage Switcher */}
+          <div
+            role="tablist"
+            aria-label="Kernels of Truth sections"
+            className="no-scrollbar flex items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5"
+          >
+            {(
+              [
+                { id: 'all', label: 'Arena Home', short: 'Arena', icon: Sparkles },
+                { id: 'bounties', label: `Bounties (${ks.length})`, short: 'Bounties', icon: Trophy },
+                { id: 'mastery', label: 'Mastery 100', short: 'Mastery', icon: Compass },
+                { id: 'runs', label: `Run Bench (${candidates.length})`, short: 'Runs', icon: Crosshair },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = stage === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStage(item.id)}
+                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-[#1F232E] text-white'
+                      : 'text-[#8E94A4] hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#ff6e30]' : ''}`} />
+                  <span className="hidden sm:inline">{item.label}</span>
+                  <span className="sm:hidden">{item.short}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="hidden lg:flex items-center gap-2 font-mono text-[11px] text-[#8C919F] tabular-nums whitespace-nowrap">
+            <span className="text-[#ff6e30]">{formatUsdShort(counts.pool)} live</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-emerald-300">{counts.solved} solved</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => offer()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#ff4d00] px-3 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#ff621f]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Offer Problem</span>
+            <span className="sm:hidden">Offer</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (window.innerWidth < 1280) {
+                setMobileDockOpen(true);
+              } else {
+                setRightDockOpen((v) => !v);
+              }
+            }}
+            className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              rightDockOpen
+                ? 'border-[#ff4d00]/45 bg-[#1F232E] text-white'
+                : 'border-white/[0.09] bg-[#181B24] text-[#D4D6DF] hover:text-white'
+            }`}
+            title="Toggle Run Bench Dock"
+          >
+            {rightDockOpen ? (
+              <PanelRightClose className="h-3.5 w-3.5" />
+            ) : (
+              <PanelRightOpen className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">Run Bench</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Responsive Workspace Shell */}
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {/* Desktop Left Studio Index Rail */}
+        <aside className="hidden xl:flex w-[248px] shrink-0 flex-col border-r border-white/[0.08]">
+          {renderIndexRail(false)}
+        </aside>
+
+        {/* Mobile Left Index Sheet */}
+        <MobileBottomSheet
+          open={mobileIndexOpen}
+          onClose={() => setMobileIndexOpen(false)}
+          title="Kernels Hub Index"
+          subtitle={`${ks.length} bounties · ${counts.solved} solved`}
+          maxHeightClass="max-h-[85dvh]"
+        >
+          <div className="-mx-4 -my-3.5 flex h-[68dvh] flex-col">
+            {renderIndexRail(true)}
+          </div>
+        </MobileBottomSheet>
+
+        {/* Center Main Stage Canvas */}
+        <div className="min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 lg:px-6">
+          <div className="mx-auto w-full max-w-5xl space-y-4 sm:space-y-5">
+            {/* Compact Knowledge-Studio Overview Header Strip */}
+            <header className="rounded-xl border border-white/[0.08] bg-[#14161D] p-4 sm:p-5">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div className="min-w-0 max-w-xl">
+                  <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.1em] text-[#8E94A4]">
+                    <KernelMark size={15} />
+                    <span>Zero-Knowledge Discovery Arena</span>
+                  </div>
+                  <h1 className="mt-1 font-display text-[22px] font-semibold leading-tight tracking-tight text-white sm:text-[26px]">
+                    Kernels of Truth
+                  </h1>
+                  <p className="mt-1 text-[12.5px] leading-relaxed text-[#9499A8]">
+                    Back open quantum targets, hunt local GPU proofs without exposing your circuit runs, and climb the live bounty leaderboard.
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Button
+                    size="md"
+                    icon={<Crosshair className="h-3.5 w-3.5 text-[#ff6e30]" />}
+                    onClick={handleSurpriseHunt}
+                    disabled={counts.open + counts.in_progress === 0}
+                  >
+                    Hunt Top Bounty
+                  </Button>
+                </div>
+              </div>
+
+              <dl className="mt-4 grid grid-cols-2 gap-2 border-t border-white/[0.07] pt-3.5 sm:grid-cols-4">
+                {[
+                  ['Live Pool', formatUsdShort(counts.pool), 'text-[#ff6e30]'],
+                  ['Open', String(counts.open + counts.in_progress), 'text-white'],
+                  ['Solved', String(counts.solved), 'text-emerald-300'],
+                  ['Awarded', formatUsdShort(counts.awarded), 'text-cyan-300'],
+                ].map(([label, val, cls]) => (
+                  <div
+                    key={label}
+                    className="rounded-lg border border-white/[0.07] bg-[#0D0F14] px-3 py-2"
+                  >
+                    <dd className={`font-mono text-[16px] font-semibold tabular-nums ${cls}`}>{val}</dd>
+                    <dt className="text-[10.5px] text-[#8E94A4]">{label}</dt>
+                  </div>
+                ))}
+              </dl>
+            </header>
+
+            {solvedHere && (
+              <HubSolvedBanner
+                discovery={solvedHere}
+                displayName={displayName}
+                isSignedIn={isSignedIn}
+                onClose={() => setSolvedHere(null)}
+                onView={() => {
+                  pick(solvedHere.kernel.id);
+                  setSolvedHere(null);
+                }}
+              />
+            )}
+
+            {/* 1. LEADERBOARD PODIUM SECTION (ABOVE BOUNTIES & MASTERY 100) */}
+            {(stage === 'all' || stage === 'bounties') && (
+              <ArenaLeaderboardSection
+                kernels={ks}
+                onFilterByPerson={(personName) => {
+                  setQuery(personName);
+                  setFilter('all');
+                  setStage('bounties');
+                }}
+              />
+            )}
+
+            {/* 2. ALL LIVE BOUNTIES & VERIFIED KERNELS (ABOVE MASTERY 100) */}
+            {(stage === 'all' || stage === 'bounties') && (
+              <section aria-label="All live bounties and verified proofs" className="space-y-3.5">
+                <div className="rounded-xl border border-white/[0.08] bg-[#14161D] p-3 sm:p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Flame className="h-4 w-4 text-[#ff6e30]" />
+                      <h2 className="font-display text-[15.5px] font-semibold text-white">
+                        All Bounties &amp; Proofs
+                      </h2>
+                      <span className="font-mono text-[11px] text-[#8E94A4] tabular-nums">
+                        {visible.length} shown
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Segmented
+                        ariaLabel="Filter kernels"
+                        size="sm"
+                        value={filter}
+                        onChange={setFilter}
+                        options={[
+                          { value: 'all', label: `All ${ks.length}` },
+                          { value: 'open', label: `Open ${counts.open}` },
+                          { value: 'in_progress', label: `Hunting ${counts.in_progress}` },
+                          { value: 'solved', label: `Solved ${counts.solved}` },
+                        ]}
+                      />
+
+                      <div className="relative shrink-0">
+                        <ArrowUpDown className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8B91A2]" />
+                        <select
+                          aria-label="Sort bounties"
+                          className="h-8 appearance-none rounded-lg border border-white/[0.1] bg-[#0D0F14] pl-8 pr-7 text-xs font-medium text-[#E4E6EE] focus:border-[#ff4d00]/60 focus:outline-none"
+                          value={sort}
+                          onChange={(e) => setSort(e.target.value as Sort)}
+                        >
+                          <option value="bounty">Biggest Bounty</option>
+                          <option value="newest">Newest</option>
+                          <option value="hunted">Most Hunted</option>
+                          <option value="closing">Closing Soon</option>
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#787F92]" />
+                      </div>
+
+                      <Segmented
+                        ariaLabel="Layout"
+                        size="sm"
+                        value={layout}
+                        onChange={setLayout}
+                        options={[
+                          { value: 'deck', label: <LayoutGrid className="h-3.5 w-3.5" />, title: 'Cards' },
+                          { value: 'list', label: <List className="h-3.5 w-3.5" />, title: 'Detailed list' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+
+                  {allTags.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
+                      <span className="font-mono text-[10.5px] text-[#7E8494] mr-1">Topics:</span>
+                      {allTags.slice(0, 10).map(({ t }) => (
+                        <button
+                          key={t}
+                          type="button"
+                          aria-pressed={tag === t}
+                          onClick={() => setTag(tag === t ? null : t)}
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-white/25 hover:text-white ${FOCUS} ${
+                            tag === t
+                              ? 'border-[#ff4d00]/55 bg-[#1F232E] text-white'
+                              : 'border-white/[0.08] bg-[#0D0F14] text-[#8E94A4]'
+                          }`}
+                        >
+                          #{t}
+                        </button>
+                      ))}
+                      {(tag || query || filter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTag(null);
+                            setQuery('');
+                            setFilter('all');
+                          }}
+                          className="ml-auto font-mono text-[10.5px] text-[#ff6e30] hover:text-white"
+                        >
+                          Clear filters
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {loadError && <InlineNotice tone="danger">{loadError}</InlineNotice>}
+
+                {kernels === null && !loadError ? (
+                  <div className="py-8 text-center font-mono text-xs text-[#8E94A4]" aria-busy="true">
+                    Loading live bounties…
+                  </div>
+                ) : visible.length === 0 ? (
+                  <EmptyState
+                    icon={<KernelMark size={28} solved={false} />}
+                    title={filter === 'solved' ? 'No kernels solved yet' : 'No matching bounties'}
+                    body={
+                      filter === 'solved'
+                        ? 'Run the simulation in 4D Lattice: the first verified window meeting a target solves it.'
+                        : 'Try clearing your search, status filter, or topic selection.'
+                    }
+                  />
+                ) : (
+                  <div className={layout === 'deck' ? 'grid gap-3.5 md:grid-cols-2' : 'space-y-3'}>
+                    {visible.map((k) => (
+                      <KernelTile
+                        key={k.id}
+                        kernel={k}
+                        focused={k.id === focus}
+                        isSignedIn={isSignedIn}
+                        displayName={displayName}
+                        solvedByMe={mine.has(k.id)}
+                        candidates={candidates}
+                        layout={layout}
+                        onUpdate={upsert}
+                        onRequireAuth={onRequireAuth}
+                        onHunt={onHunt}
+                        onTag={setTag}
+                        onClaimed={() => void refresh()}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 3. MASTERY 100 FRONTIER GRID (BELOW LEADERBOARDS & LIVE BOUNTIES) */}
+            {(stage === 'all' || stage === 'mastery') && (
+              <Mastery100KernelsGrid
+                kernels={ks}
+                onOfferBounty={(draft) => offer(draft)}
+                onHuntKernel={huntAndOpen}
+                onPickKernel={pick}
+                onLaunchCapability={onLaunchMasteryCapability}
+              />
+            )}
+
+            {/* 4. OTHER CARDS: LOCAL BENCH, CLAIM KEYS & ARENA GUIDE */}
+            {(stage === 'all' || stage === 'runs') && (
+              <section aria-label="Local candidates, claim keys, and arena guide" className="space-y-3.5">
+                <HowItWorksPanel defaultOpen={stage === 'runs'} />
+
+                <div className="grid gap-3.5 md:grid-cols-2">
+                  <CandidatesPanel
+                    candidates={candidates}
+                    isSignedIn={isSignedIn}
+                    onRequireAuth={onRequireAuth}
+                    onClaimed={() => void refresh()}
+                  />
+                  <div className="rounded-xl border border-white/[0.08] bg-[#14161D] p-4">
+                    <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-white">
+                      <Lock className="h-4 w-4 text-[#ff6e30]" />
+                      <span>Privacy &amp; Claim Keys</span>
+                    </div>
+                    <p className="mb-2.5 text-[11.5px] leading-snug text-[#8E94A4]">
+                      Claiming sends only your Groth16 proof and committed residual digests. Raw runs and local seeds never leave your machine.
+                    </p>
+                    <ClaimKeysTools />
+                  </div>
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
+
+        {/* Desktop Right Dock (Collapsed by default; Run Bench & Claim Keys on demand) */}
+        {rightDockOpen && (
+          <aside className="hidden lg:flex w-[300px] shrink-0 flex-col border-l border-white/[0.08]">
+            {renderRightDock(false)}
+          </aside>
+        )}
+
+        {/* Mobile/Tablet Right Dock Bottom Sheet */}
+        <MobileBottomSheet
+          open={mobileDockOpen}
+          onClose={() => setMobileDockOpen(false)}
+          title="Run Bench & Claim Keys"
+          subtitle={`${candidates.length} local runs · ${counts.solved} solved`}
+          maxHeightClass="max-h-[85dvh]"
+        >
+          <div className="-mx-4 -my-3.5 flex h-[68dvh] flex-col">
+            {renderRightDock(true)}
+          </div>
+        </MobileBottomSheet>
+      </div>
+
+      {offering && (
+        <OfferProblemDialog
+          displayName={displayName}
+          initialDraft={offerDraft}
+          onClose={() => {
+            setOffering(false);
+            setOfferDraft(null);
+          }}
+          onPosted={(k) => {
+            upsert(k);
+            pick(k.id);
+          }}
+        />
+      )}
     </div>
   );
 };

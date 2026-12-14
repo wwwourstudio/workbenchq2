@@ -1821,7 +1821,7 @@ export function compileOpenQasmToLlvmIr(
 
   const lines: string[] = [
     `; ModuleID = '${sanitizeBaseName(presetId)}'`,
-    `; WorkBench Low-Latency OpenQASM 3.0 -> LLVM QIR 1.0 Base Profile`,
+    `; WorkBenchQ Low-Latency OpenQASM 3.0 -> LLVM QIR 1.0 Base Profile`,
     unrollInlineHeaderLine,
     `; Opt Passes: GateCancel + RotFuse (${gatesEliminated} eliminated, ${opt.rotationsFused} fused) · Virtual-Z (${opt.virtualZCount}) · ASAP Layers (${opt.scheduledLayers}) · Est ${opt.estimatedLatencyNs} ns (-${latencyReductionPct}%)`,
     mitigationHeaderLine,
@@ -2097,7 +2097,7 @@ export function compileOpenQasmToQirArtifacts(
   w.enterSubblock(1, 3);
   w.emitStringRecord(
     1,
-    mitigation.enabled ? 'LLVM17.0-WorkBench-QIR-1.0-MIT-UNROLL' : 'LLVM17.0-WorkBench-QIR-1.0-LL',
+    mitigation.enabled ? 'LLVM17.0-WorkBenchQ-QIR-1.0-MIT-UNROLL' : 'LLVM17.0-WorkBenchQ-QIR-1.0-LL',
   );
   w.emitRecord(2, [1]);
   w.exitBlock();
