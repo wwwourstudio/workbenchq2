@@ -32,6 +32,7 @@ service cloud.firestore {
       return isVerified() && (
         request.auth.token.email == 'wwwourstudio@gmail.com'
         || request.auth.token.email == 'nathan@ourstudio.co'
+        || request.auth.token.email == 'uncletedtalks@gmail.com'
       );
     }
 
@@ -424,7 +425,7 @@ service cloud.firestore {
       && data.latestReleaseId is string && data.latestReleaseId.size() <= 128 && data.latestReleaseId.matches('^[a-zA-Z0-9_\\-]*$')
       && data.totalGenerations is int && data.totalGenerations >= 0 && data.totalGenerations <= 10000000
       && isSha256Hex(data.integritySha256)
-      && data.genomePayloadJson is string && data.genomePayloadJson.size() >= 2 && data.genomePayloadJson.size() <= 16000
+      && data.genomePayloadJson is string && data.genomePayloadJson.size() >= 2 && data.genomePayloadJson.size() <= 32000
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -442,7 +443,9 @@ service cloud.firestore {
         && item.moduleId in [
           'chat', 'research', 'qpus', 'mesh', 'neural', 'overview', 'viewport',
           'compiler', 'sweeps', 'audit', 'releases', 'kernels', 'account',
-          'api_chat', 'api_research', 'api_lean', 'api_qpu', 'api_jepa_shard'
+          'api_chat', 'api_research', 'api_lean', 'api_qpu', 'api_jepa_shard',
+          'api_zepto', 'api_math', 'api_market', 'api_payments',
+          'api_auth_integrations', 'api_lattice_compiler'
         ]
         && item.category in ['ui_ux', 'bottleneck', 'vulnerability']
         && item.parameter is string && item.parameter.size() >= 1 && item.parameter.size() <= 64
@@ -490,6 +493,83 @@ service cloud.firestore {
       && (data.changes.size() < 2 || isValidJepaReleaseChange(data.changes[1]))
       && (data.changes.size() < 3 || isValidJepaReleaseChange(data.changes[2]))
       && data.snapshotPayloadJson is string && data.snapshotPayloadJson.size() >= 2 && data.snapshotPayloadJson.size() <= 24000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidJepaActionMemory(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'schemaVersion', 'couplingMatrixQ15', 'actionPriorKeys', 'mpcExecutions',
+        'lastBestActionId', 'universeWarmStartSeed', 'integritySha256', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'schemaVersion', 'couplingMatrixQ15', 'actionPriorKeys', 'mpcExecutions',
+        'lastBestActionId', 'universeWarmStartSeed', 'integritySha256', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == userId && isValidId(data.uid)
+      && data.schemaVersion is int && data.schemaVersion == 1
+      && data.couplingMatrixQ15 is list && data.couplingMatrixQ15.size() == 64
+      && data.couplingMatrixQ15[0] is int && data.couplingMatrixQ15[0] >= -32768 && data.couplingMatrixQ15[0] <= 32767
+      && data.couplingMatrixQ15[63] is int && data.couplingMatrixQ15[63] >= -32768 && data.couplingMatrixQ15[63] <= 32767
+      && data.actionPriorKeys is list && data.actionPriorKeys.size() <= 48
+      && (data.actionPriorKeys.size() == 0 || (data.actionPriorKeys[0] is string && data.actionPriorKeys[0].size() <= 96))
+      && data.mpcExecutions is int && data.mpcExecutions >= 0 && data.mpcExecutions <= 10000000
+      && data.lastBestActionId is string && data.lastBestActionId.size() <= 64
+      && data.universeWarmStartSeed is int && data.universeWarmStartSeed >= 0 && data.universeWarmStartSeed <= 2147483647
+      && isSha256Hex(data.integritySha256)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAgentMission(data, missionId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'title', 'domain', 'status', 'theoremName', 'repairPasses',
+        'attackedAssumptions', 'jepaOodBeforeQ15', 'jepaOodAfterQ15', 'receiptSha256',
+        'summary', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'title', 'domain', 'status', 'theoremName', 'repairPasses',
+        'attackedAssumptions', 'jepaOodBeforeQ15', 'jepaOodAfterQ15', 'receiptSha256',
+        'summary', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == missionId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.domain in ['q15_core', 'quantum_control', 'dynamical_physics', 'robotics_control', 'materials_lattice']
+      && data.status in ['queued', 'running', 'verified', 'failed']
+      && data.theoremName is string && data.theoremName.size() >= 1 && data.theoremName.size() <= 120
+      && data.repairPasses is int && data.repairPasses >= 0 && data.repairPasses <= 32
+      && data.attackedAssumptions is int && data.attackedAssumptions >= 0 && data.attackedAssumptions <= 256
+      && data.jepaOodBeforeQ15 is int && data.jepaOodBeforeQ15 >= 0 && data.jepaOodBeforeQ15 <= 1000000
+      && data.jepaOodAfterQ15 is int && data.jepaOodAfterQ15 >= 0 && data.jepaOodAfterQ15 <= 1000000
+      && isSha256Hex(data.receiptSha256)
+      && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 320
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBatchTranspileJob(data, jobId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'name', 'source', 'modality', 'status', 'qirDigestHex',
+        'quilDigestHex', 'qirLatencyNs', 'quilLatencyNs', 'batchManifestSha256',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'name', 'source', 'modality', 'status', 'qirDigestHex',
+        'quilDigestHex', 'qirLatencyNs', 'quilLatencyNs', 'batchManifestSha256',
+        'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == jobId && isValidId(data.id)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.source is string && data.source.size() >= 1 && data.source.size() <= 8000
+      && data.modality in ['superconducting_50q', 'trapped_ion_32q', 'neutral_atom_64q']
+      && data.status in ['queued', 'certified', 'rejected']
+      && data.qirDigestHex is string && data.qirDigestHex.size() >= 8 && data.qirDigestHex.size() <= 128
+      && data.quilDigestHex is string && data.quilDigestHex.size() >= 8 && data.quilDigestHex.size() <= 128
+      && data.qirLatencyNs is int && data.qirLatencyNs >= 0 && data.qirLatencyNs <= 1000000000
+      && data.quilLatencyNs is int && data.quilLatencyNs >= 0 && data.quilLatencyNs <= 1000000000
+      && isSha256Hex(data.batchManifestSha256)
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -859,6 +939,88 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'status', 'updatedAt']);
 
       allow delete: if isValidId(releaseId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 11. Owner-Isolated Persistent JEPA 8x8 Q15 Action Memory & MPC Checkpoint
+    match /jepaActionMemory/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidJepaActionMemory(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidJepaActionMemory(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().schemaVersion == existing().schemaVersion
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'couplingMatrixQ15', 'actionPriorKeys', 'mpcExecutions',
+          'lastBestActionId', 'universeWarmStartSeed', 'integritySha256', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // 12. Owner-Isolated Agent Army Mission Receipts
+    match /agentMissions/{missionId} {
+      allow get: if isValidId(missionId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(missionId)
+        && isVerified()
+        && isValidAgentMission(incoming(), missionId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(missionId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && isValidAgentMission(incoming(), missionId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'repairPasses', 'attackedAssumptions', 'jepaOodBeforeQ15',
+          'jepaOodAfterQ15', 'receiptSha256', 'summary', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(missionId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 13. Owner-Isolated Batch QIR + Quil Transpilation Job Receipts
+    match /batchTranspileJobs/{jobId} {
+      allow get: if isValidId(jobId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(jobId)
+        && isVerified()
+        && isValidBatchTranspileJob(incoming(), jobId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(jobId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && isValidBatchTranspileJob(incoming(), jobId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'qirDigestHex', 'quilDigestHex', 'qirLatencyNs',
+          'quilLatencyNs', 'batchManifestSha256', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(jobId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }
   }
 }

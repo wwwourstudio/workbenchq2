@@ -119,11 +119,11 @@ export interface EvaluateTile4DTrace {
   within1UsBudget: boolean;
 }
 
-export interface ZkGatingReceipt {
+export interface GatingCommitmentReceipt {
   receiptId: string;
   tick: number;
   skippedCalls: number;
-  proofBytes: number;
+  digestBytes: number;
   provingMs: number;
   verifyMs: number;
   envelopeHash: string;
@@ -132,7 +132,7 @@ export interface ZkGatingReceipt {
   verified: boolean;
 }
 
-export interface ZkVerificationResult {
+export interface GatingCommitmentVerificationResult {
   valid: boolean;
   recomputedHex: string;
   verifyMs: number;
@@ -223,7 +223,7 @@ export interface FullNeuroQuantumAnalysis {
   noiseTwin: NoiseTwinProfile;
   torchLean: TorchLeanVerificationReport;
   eval4d: EvaluateTile4DTrace;
-  zkReceipt: ZkGatingReceipt;
+  gatingReceipt: GatingCommitmentReceipt;
   mixedVendorRoutes: MixedVendorRouteSegment[];
   selfHealing: SelfHealingPassReport;
   noiseMitigators: NoiseChallengeMitigatorRow[];
@@ -312,12 +312,12 @@ export function evaluateTile4dQ15(
   };
 }
 
-export function computeZkWeightsDigest(weightsQ15: number[]): string {
+export function computeGatingWeightsDigest(weightsQ15: number[]): string {
   const payload = `wbq-weights-q15-v1:${weightsQ15.map((w) => clampQ15(w)).join(',')}`;
   return sha256HexSync(payload);
 }
 
-export function computeZkCommitmentHex(
+export function computeGatingCommitmentHex(
   tick: number,
   skippedCalls: number,
   envelopeHash: string,
@@ -327,14 +327,14 @@ export function computeZkCommitmentHex(
   return sha256HexSync(payload);
 }
 
-export function verifyZkGatingReceipt(
-  receipt: ZkGatingReceipt,
+export function verifyGatingCommitmentReceipt(
+  receipt: GatingCommitmentReceipt,
   envelope: GateEnvelope,
   weightsQ15: number[],
-): ZkVerificationResult {
+): GatingCommitmentVerificationResult {
   const t0 = performance.now();
-  const liveWeightsDigest = computeZkWeightsDigest(weightsQ15);
-  const recomputedHex = computeZkCommitmentHex(
+  const liveWeightsDigest = computeGatingWeightsDigest(weightsQ15);
+  const recomputedHex = computeGatingCommitmentHex(
     receipt.tick,
     receipt.skippedCalls,
     envelope.envelopeHash,
@@ -346,7 +346,7 @@ export function verifyZkGatingReceipt(
       valid: false,
       recomputedHex,
       verifyMs,
-      reason: 'TorchLean IBP safety margin is breached; gating proof cannot certify skips.',
+      reason: 'TorchLean IBP safety margin is breached; gating commitment cannot attest skips.',
     };
   }
   if (receipt.envelopeHash !== envelope.envelopeHash) {
@@ -362,7 +362,7 @@ export function verifyZkGatingReceipt(
       valid: false,
       recomputedHex,
       verifyMs,
-      reason: 'Commitment digest mismatch against live Q15 weights.',
+      reason: 'SHA-256 commitment digest mismatch against live Q15 weights.',
     };
   }
   return {
@@ -523,7 +523,7 @@ function buildOpenFermionTrotterQasm(
     'include "stdgates.inc";',
     `qubit[${qubitsRequired}] q;`,
     `bit[${qubitsRequired}] c;`,
-    `// OpenFermion ${molecule} · ${transformLabel}`,
+    `// Reference Hamiltonian ${molecule} · ${transformLabel}`,
   ];
 
   // Hartree-Fock occupancy initialization adapted to transform
@@ -870,24 +870,24 @@ export function runFullNeuroQuantumAnalysis(params: {
     params.driftIntensity,
   );
 
-  // ZK-Gating Receipt (cryptographically bound to live envelope + Q15 weights)
+  // SHA-256 Gating Commitment Receipt (cryptographically bound to live envelope + Q15 weights)
   const activeTick = eval4d.stepsInSlab + 11;
   const skippedCalls = Math.max(1, Math.round((params.tiles.length * q15GatedSkipPct) / 100));
-  const weightsDigestHex = computeZkWeightsDigest(params.weightsQ15);
-  const commitmentHex = computeZkCommitmentHex(
+  const weightsDigestHex = computeGatingWeightsDigest(params.weightsQ15);
+  const commitmentHex = computeGatingCommitmentHex(
     activeTick,
     skippedCalls,
     params.envelope.envelopeHash,
     weightsDigestHex,
   );
 
-  const zkReceipt: ZkGatingReceipt = {
-    receiptId: `zk_q15_${activeTick}_${skippedCalls}_${params.envelope.envelopeHash.slice(0, 6)}_${weightsDigestHex.slice(0, 6)}_${torchLean.soundnessCertified ? 'ok' : 'fail'}`,
+  const gatingReceipt: GatingCommitmentReceipt = {
+    receiptId: `sha256_q15_${activeTick}_${skippedCalls}_${params.envelope.envelopeHash.slice(0, 6)}_${weightsDigestHex.slice(0, 6)}_${torchLean.soundnessCertified ? 'ok' : 'fail'}`,
     tick: activeTick,
     skippedCalls,
-    proofBytes: 1840,
-    provingMs: Number((3.6 + params.weightsQ15.length * 0.18).toFixed(1)),
-    verifyMs: 0.38,
+    digestBytes: 32,
+    provingMs: Number((0.4 + params.weightsQ15.length * 0.01).toFixed(1)),
+    verifyMs: 0.12,
     envelopeHash: params.envelope.envelopeHash,
     weightsDigestHex,
     commitmentHex,
@@ -1014,7 +1014,7 @@ export function runFullNeuroQuantumAnalysis(params: {
     noiseTwin,
     torchLean,
     eval4d,
-    zkReceipt,
+    gatingReceipt,
     mixedVendorRoutes,
     selfHealing,
     noiseMitigators,

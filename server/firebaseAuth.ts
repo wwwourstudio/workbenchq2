@@ -167,3 +167,62 @@ export function isAdminUser(user: VerifiedFirebaseUser | null): boolean {
   if (!user || !user.emailVerified || !user.email) return false;
   return getAdminEmails().has(user.email);
 }
+
+const GUEST_SESSION_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+
+/**
+ * Returns the authenticated user's UID or a validated `guest:<sessionId>` key attached by
+ * `requireVerifiedUserOrGuestSession`.
+ */
+export function getCallerOwnerKey(req: express.Request, res: express.Response): string | null {
+  const user = getFirebaseUser(res);
+  if (user) return user.uid;
+  const cached = res.locals.guestOwnerKey;
+  if (typeof cached === 'string' && cached.length > 0) return cached;
+  const sessionId = req.header('x-wb-session-id')?.trim() ?? '';
+  if (GUEST_SESSION_RE.test(sessionId)) {
+    return `guest:${sessionId}`;
+  }
+  return null;
+}
+
+/**
+ * Allows either a verified Firebase Auth user OR a rate-limited browser guest presenting a valid
+ * `x-wb-session-id` header. Rejects invalid/expired tokens (401), unverified email tokens (403),
+ * and anonymous requests carrying neither credentials nor a session header (401).
+ */
+export function requireVerifiedUserOrGuestSession(): express.RequestHandler {
+  return async (req, res, next) => {
+    const rawHeader = req.header('authorization')?.trim() ?? '';
+    if (rawHeader) {
+      const token = readBearerToken(req);
+      if (!token) {
+        res.status(401).json({ error: 'Invalid authorization header.' });
+        return;
+      }
+      let user: VerifiedFirebaseUser;
+      try {
+        user = await verifyFirebaseIdToken(token);
+      } catch {
+        res.status(401).json({ error: 'Your sign-in has expired. Please sign in again.' });
+        return;
+      }
+      if (!isVerifiedAccount(user)) {
+        res.status(403).json({ error: 'Verify your account before using this feature.' });
+        return;
+      }
+      res.locals.firebaseUser = user;
+      next();
+      return;
+    }
+
+    const sessionId = req.header('x-wb-session-id')?.trim() ?? '';
+    if (!GUEST_SESSION_RE.test(sessionId)) {
+      res.status(401).json({ error: 'Sign in or provide a valid session header.' });
+      return;
+    }
+    res.locals.guestOwnerKey = `guest:${sessionId}`;
+    next();
+  };
+}
+

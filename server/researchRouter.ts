@@ -9,7 +9,10 @@ import {
 import { compileAndAutoRepairLean, detectLakeBinary } from './leanCompilerRepair.ts';
 import { searchLocalKnowledgeBm25 } from './localKnowledgeIndex.ts';
 import { searchOpenSources, type OpenSourceHit } from './webSources.ts';
-import { getFirebaseUser, requireFirebaseUser } from './firebaseAuth.ts';
+import {
+  getFirebaseUser,
+  requireFirebaseUser,
+} from './firebaseAuth.ts';
 import { hasConfiguredSigningSecret, signSandboxPayload } from './security.ts';
 import {
   createServerEntitlements,
@@ -46,6 +49,8 @@ export function createResearchRouter(
   const router = express.Router();
 
   router.post('/research', researchRateLimiter, verifiedAuth, async (req, res) => {
+    const ownerKey = getFirebaseUser(res)!.uid;
+
     const body = req.body as {
       prompt?: unknown;
       agent?: unknown;
@@ -79,10 +84,9 @@ export function createResearchRouter(
         ? body.toolScope
         : 'all';
 
-    const uid = getFirebaseUser(res)!.uid;
     if (previousInteractionId) {
       const candidatePrior = getJepaResearchSession(previousInteractionId);
-      if (!candidatePrior || candidatePrior.sessionOwnerKey !== uid) {
+      if (!candidatePrior || candidatePrior.sessionOwnerKey !== ownerKey) {
         res.status(404).json({ error: 'Prior JEPA research session not found.' });
         return;
       }
@@ -100,7 +104,7 @@ export function createResearchRouter(
       collaborativePlanning,
       previousInteractionId,
       toolScope,
-      sessionOwnerKey: uid,
+      sessionOwnerKey: ownerKey,
       rootDir,
       openSources,
     });
@@ -121,6 +125,8 @@ export function createResearchRouter(
   });
 
   router.get('/research/:id', researchRateLimiter, verifiedAuth, (req, res) => {
+    const ownerKey = getFirebaseUser(res)!.uid;
+
     const interactionId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     if (!/^[a-zA-Z0-9_.\-]{4,200}$/.test(interactionId)) {
       res.status(400).json({ error: 'Invalid research interaction ID.' });
@@ -128,9 +134,8 @@ export function createResearchRouter(
     }
 
     const session = getJepaResearchSession(interactionId);
-    const uid = getFirebaseUser(res)!.uid;
     const sessionOwner = (session as { sessionOwnerKey?: string } | null)?.sessionOwnerKey;
-    if (!session || !sessionOwner || sessionOwner !== uid) {
+    if (!session || !sessionOwner || sessionOwner !== ownerKey) {
       res.status(404).json({ error: 'JEPA research session not found.' });
       return;
     }
@@ -151,6 +156,8 @@ export function createResearchRouter(
   });
 
   router.post('/research/followup', researchRateLimiter, verifiedAuth, (req, res) => {
+    const ownerKey = getFirebaseUser(res)!.uid;
+
     const body = req.body as {
       question?: unknown;
       previousInteractionId?: unknown;
@@ -173,11 +180,10 @@ export function createResearchRouter(
       return;
     }
 
-    const uid = getFirebaseUser(res)!.uid;
     const reply = answerJepaResearchFollowup({
       previousInteractionId,
       question,
-      sessionOwnerKey: uid,
+      sessionOwnerKey: ownerKey,
       rootDir,
     });
     if (!reply) {

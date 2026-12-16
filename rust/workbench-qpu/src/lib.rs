@@ -6,6 +6,12 @@
 
 #![cfg_attr(all(not(test), target_arch = "wasm32"), no_std)]
 
+#[cfg(all(not(test), target_arch = "wasm32"))]
+#[panic_handler]
+fn panic_handler(_info: &core::panic::PanicInfo) -> ! {
+    loop {}
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jepa_shard_handler;
 #[cfg(not(target_arch = "wasm32"))]

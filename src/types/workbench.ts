@@ -281,6 +281,14 @@ export interface MonteCarloAuditResult {
   counterexampleCount: number;
   rmseGated: number;
   rmseBaseline: number;
+  heavyTailDistribution?: string;
+  heavyTailCount?: number;
+  i32OverflowCount?: number;
+  ibpSoundnessViolations?: number;
+  p99ResidualQ15?: number;
+  p999ResidualQ15?: number;
+  maxAbsDotQ15?: number;
+  auditDigestHex?: string;
 }
 
 export interface AbBenchmarkComparison {
@@ -930,6 +938,7 @@ export interface WikiChatMessage {
 export type StudioModuleId =
   | 'chat'
   | 'research'
+  | 'qpus'
   | 'mesh'
   | 'neural'
   | 'overview'
@@ -938,6 +947,7 @@ export type StudioModuleId =
   | 'sweeps'
   | 'audit'
   | 'releases'
+  | 'kernels'
   | 'account';
 
 export type BackendApiDomainId =
@@ -945,7 +955,13 @@ export type BackendApiDomainId =
   | 'api_research'
   | 'api_lean'
   | 'api_qpu'
-  | 'api_jepa_shard';
+  | 'api_jepa_shard'
+  | 'api_zepto'
+  | 'api_math'
+  | 'api_market'
+  | 'api_payments'
+  | 'api_auth_integrations'
+  | 'api_lattice_compiler';
 
 export type JepaAnyModuleId = StudioModuleId | BackendApiDomainId;
 

@@ -135,7 +135,7 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
           className={`min-h-[30px] shrink-0 whitespace-nowrap rounded-md border px-2.5 font-mono text-[10.5px] transition-colors ${
             overlayOn
               ? 'border-[#ff4d00]/60 bg-[#ff4d00]/18 font-medium text-white'
-              : 'border-white/[0.1] bg-[#090D1A] text-[#C8CCD8] hover:border-[#ff4d00]/50'
+              : 'border-white/[0.1] bg-[#111319] text-[#C8CCD8] hover:border-[#ff4d00]/50'
           }`}
         >
           {overlayOn ? 'Heatmap ON' : 'Heatmap OFF'}
@@ -193,7 +193,7 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
             aria-label="Rhythm predictor"
             onClick={() => onToggleDynamics(!dynamicsPredictor.enabled)}
             className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
-              dynamicsPredictor.enabled ? 'border-[#ff4d00] bg-[#ff4d00]' : 'border-white/[0.12] bg-[#090D1A]'
+              dynamicsPredictor.enabled ? 'border-[#ff4d00] bg-[#ff4d00]' : 'border-white/[0.12] bg-[#111319]'
             }`}
           >
             <span
@@ -227,7 +227,7 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
                 className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
                   dynamicsPredictor.prior.inUse
                     ? 'border-[#ff4d00] bg-[#ff4d00]'
-                    : 'border-white/[0.12] bg-[#090D1A]'
+                    : 'border-white/[0.12] bg-[#111319]'
                 }`}
               >
                 <span

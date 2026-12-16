@@ -201,6 +201,13 @@ export const KernelDiscoveryModal: React.FC<Props> = ({ discovery, displayName, 
           onClick={(e) => e.stopPropagation()}
           className="kot-motion wb-lightbox-surface relative max-h-[96dvh] w-full max-w-[380px] overflow-hidden overflow-y-auto rounded-2xl border px-5 pb-5 pt-7 outline-none motion-safe:animate-[wb-sheet-in_260ms_cubic-bezier(.2,.8,.2,1)]"
         >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+          >
+            <div className="wb-modal-blur-a" />
+            <div className="wb-modal-blur-b" />
+          </div>
           {/* One light sweep across the card as it lands. */}
           <span
             aria-hidden="true"
@@ -211,7 +218,7 @@ export const KernelDiscoveryModal: React.FC<Props> = ({ discovery, displayName, 
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className={`absolute right-3 top-3 rounded-md p-1.5 text-[#8E94A4] hover:bg-white/[0.05] hover:text-white ${FOCUS}`}
+            className={`absolute right-3 top-3 z-10 rounded-md p-1.5 text-[#8E94A4] hover:bg-white/[0.05] hover:text-white ${FOCUS}`}
           >
             <X className="h-4 w-4" />
           </button>

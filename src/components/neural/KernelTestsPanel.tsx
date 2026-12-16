@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Gem, Minus, RefreshCw, Sparkles } from 'lucide-react';
-import { Button, Panel, PanelHeader, StatusPill } from './NeuralUi';
+import { Check, Gem, Minus, RefreshCw, Sparkles, Wrench } from 'lucide-react';
+import { Button, InlineNotice, Panel, PanelHeader, StatusPill } from './NeuralUi';
 import { refreshKernelHub, useKernelHub } from '../../services/useKernelHub.ts';
 import { recordReleaseKernelScore, runKernelTests, type KernelTestReport } from '../../engine/kernelTests.ts';
 import { simulationStore, useSimSelector } from '../../store/simulationStore';
 import { useJepaEvolutionSnapshot } from '../JepaModuleShell';
+import { liveSseClient, type LiveServerAgentMission } from '../../engine/liveSseClient';
 
 const TRAIN_KERNELS = 3;
 const TICKS_PER_KERNEL = 16;
@@ -19,6 +20,8 @@ export const KernelTestsPanel: React.FC<{ onOpenHub?: () => void }> = ({ onOpenH
   const activeReleaseId = useJepaEvolutionSnapshot().activeReleaseId;
   const report = useMemo(() => runKernelTests(hub.kernels, tiles), [hub.kernels, tiles]);
   const [training, setTraining] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [repairMission, setRepairMission] = useState<LiveServerAgentMission | null>(null);
   const [lastTrain, setLastTrain] = useState<{ before: KernelTestReport; after: KernelTestReport } | null>(null);
 
   React.useEffect(() => {
@@ -26,6 +29,24 @@ export const KernelTestsPanel: React.FC<{ onOpenHub?: () => void }> = ({ onOpenH
   }, [activeReleaseId, report]);
 
   const failing = report.results.filter((r) => !r.passed);
+
+  const dispatchJepaDiagnostic = async () => {
+    if (diagnosing || failing.length === 0) return;
+    setDiagnosing(true);
+    try {
+      const target = failing[0];
+      const mission = await liveSseClient.createServerAgentMission({
+        title: `Diagnose failing kernel: ${target.title}`,
+        domain: 'q15_core',
+        theoremName: target.kernelId,
+        prompt: `Kernel test regression on ${failing.length} solved kernel(s) (e.g., ${target.title}: model ${target.modelPct}% vs target ${target.targetPct}% at epsQ15=${target.epsQ15}). Synthesize gate envelope & Q15 distillation repair.`,
+        autoRun: true,
+      });
+      if (mission) setRepairMission(mission);
+    } finally {
+      setDiagnosing(false);
+    }
+  };
 
   const trainOnFailing = async () => {
     if (training || failing.length === 0) return;
@@ -70,6 +91,17 @@ export const KernelTestsPanel: React.FC<{ onOpenHub?: () => void }> = ({ onOpenH
             <Button variant="ghost" onClick={() => void refreshKernelHub()} title="Reload solved kernels from the hub">
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </Button>
+            {failing.length > 0 && (
+              <Button
+                variant="secondary"
+                busy={diagnosing}
+                onClick={() => void dispatchJepaDiagnostic()}
+                title="Dispatch an Agent Army JEPA repair mission for failing solved kernels"
+              >
+                <Wrench className="h-3.5 w-3.5 text-[#ff6e30]" />
+                JEPA Diagnose
+              </Button>
+            )}
             <Button
               onClick={() => void trainOnFailing()}
               disabled={training || failing.length === 0}
@@ -81,6 +113,14 @@ export const KernelTestsPanel: React.FC<{ onOpenHub?: () => void }> = ({ onOpenH
           </div>
         }
       />
+
+      {repairMission && (
+        <div className="mt-3">
+          <InlineNotice tone={repairMission.status === 'failed' ? 'danger' : 'positive'} icon={<Wrench className="h-3.5 w-3.5" />}>
+            Agent Army repair #{repairMission.id.slice(0, 8)} ({repairMission.status}): {repairMission.summary}
+          </InlineNotice>
+        </div>
+      )}
 
       {lastTrain && (
         <p className="mt-3 rounded-lg border border-white/[0.07] bg-[#111319] px-3 py-2 font-mono text-[11.5px] text-[#A5AAB8]">

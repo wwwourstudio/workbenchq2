@@ -25,6 +25,8 @@ export interface QpuMarketRouterOptions {
   maxTotalListings?: number;
   /** Listings older than this drop off the book (the seller's device re-posts live ones). */
   listingTtlMs?: number;
+  /** Live SSE broadcast hook fired on every orderbook mutation. */
+  onBroadcast?: (evt: { kind: 'listed' | 'canceled' | 'filled'; systemId: string; listingId: string; shots?: number }) => void;
 }
 
 interface StoredListing extends MarketListing {
@@ -140,6 +142,7 @@ export function createQpuMarketRouter(opts: QpuMarketRouterOptions): express.Rou
       ownerUid: user.uid,
     };
     listings.set(id, stored);
+    opts.onBroadcast?.({ kind: 'listed', systemId: sys.id, listingId: id, shots });
     res.json({ ok: true, listing: publicView(stored, user.uid) });
   });
 
@@ -155,6 +158,9 @@ export function createQpuMarketRouter(opts: QpuMarketRouterOptions): express.Rou
       return;
     }
     listings.delete(req.params.id);
+    if (l) {
+      opts.onBroadcast?.({ kind: 'canceled', systemId: l.systemId, listingId: l.id });
+    }
     res.json({ ok: true });
   });
 
@@ -192,6 +198,7 @@ export function createQpuMarketRouter(opts: QpuMarketRouterOptions): express.Rou
     const queue = sales.get(l.ownerUid) ?? [];
     queue.push({ listingId: l.id, shots, buyerTag: anonTag(user.uid), atMs: now() });
     sales.set(l.ownerUid, queue.slice(-200));
+    opts.onBroadcast?.({ kind: 'filled', systemId: l.systemId, listingId: l.id, shots });
     res.json({ ok: true, listing: snapshot, shots });
   });
 

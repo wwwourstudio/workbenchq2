@@ -290,9 +290,12 @@ export const StudioQirTelemetryModal: React.FC<StudioQirTelemetryModalProps> = (
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="wb-lightbox-surface flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border">
+      <div className="wb-lightbox-surface relative flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border">
+        <div aria-hidden="true" className="wb-modal-blur-a" />
+        <div aria-hidden="true" className="wb-modal-blur-b" />
+
         {/* Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#161922]/90 px-5 py-4">
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0D1018]/50 px-5 py-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[#8C92A4]">
               <span className="inline-flex items-center gap-1.5 text-cyan-300">
@@ -500,9 +503,10 @@ export const StudioQirTelemetryModal: React.FC<StudioQirTelemetryModalProps> = (
                 <div className="flex items-center gap-1 rounded-md bg-white/[0.04] p-0.5">
                   {(
                     [
-                      { id: 'dd_zne', label: 'DD+ZNE' },
+                      { id: 'dd_zne', label: 'DD+ZNE (1,3,5)' },
                       { id: 'dd_only', label: 'DD XY4' },
-                      { id: 'zne_only', label: 'ZNE' },
+                      { id: 'zne_only', label: 'ZNE Fold' },
+                      { id: 'display_sharpening', label: 'Display Only' },
                     ] as Array<{ id: QirMitigationMode; label: string }>
                   ).map((m) => (
                     <button

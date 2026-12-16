@@ -21,36 +21,36 @@ const ACCENT_STYLES: Record<
       background: 'radial-gradient(circle, rgba(255, 77, 0, 0.2) 0%, rgba(255, 110, 48, 0.06) 45%, transparent 72%)',
     },
     secondaryStyle: {
-      background: 'radial-gradient(circle, rgba(56, 189, 248, 0.14) 0%, transparent 70%)',
+      background: 'radial-gradient(circle, rgba(148, 158, 180, 0.11) 0%, transparent 70%)',
     },
     edgeGradient: 'from-transparent via-[#ff4d00]/55 to-transparent',
   },
   cyan: {
     primaryStyle: {
-      background: 'radial-gradient(circle, rgba(56, 189, 248, 0.2) 0%, rgba(56, 189, 248, 0.05) 45%, transparent 72%)',
+      background: 'radial-gradient(circle, rgba(164, 174, 196, 0.16) 0%, rgba(120, 130, 152, 0.04) 45%, transparent 72%)',
     },
     secondaryStyle: {
       background: 'radial-gradient(circle, rgba(255, 77, 0, 0.15) 0%, transparent 70%)',
     },
-    edgeGradient: 'from-transparent via-cyan-400/50 to-transparent',
+    edgeGradient: 'from-transparent via-white/30 to-transparent',
   },
   emerald: {
     primaryStyle: {
-      background: 'radial-gradient(circle, rgba(52, 211, 153, 0.18) 0%, transparent 70%)',
+      background: 'radial-gradient(circle, rgba(52, 211, 153, 0.16) 0%, transparent 70%)',
     },
     secondaryStyle: {
-      background: 'radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, transparent 70%)',
+      background: 'radial-gradient(circle, rgba(148, 158, 180, 0.1) 0%, transparent 70%)',
     },
     edgeGradient: 'from-transparent via-emerald-400/45 to-transparent',
   },
   slate: {
     primaryStyle: {
-      background: 'radial-gradient(circle, rgba(148, 163, 184, 0.16) 0%, transparent 70%)',
+      background: 'radial-gradient(circle, rgba(148, 158, 180, 0.14) 0%, transparent 70%)',
     },
     secondaryStyle: {
       background: 'radial-gradient(circle, rgba(255, 77, 0, 0.12) 0%, transparent 70%)',
     },
-    edgeGradient: 'from-transparent via-white/30 to-transparent',
+    edgeGradient: 'from-transparent via-white/25 to-transparent',
   },
 };
 

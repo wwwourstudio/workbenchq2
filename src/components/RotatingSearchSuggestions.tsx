@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -54,6 +54,8 @@ const ICON_MAP: Record<SuggestionIconKey, React.ComponentType<{ className?: stri
 
 const CARD_COUNT = 4;
 const STAGGER_MS = 50;
+const TITLE_MAX_CHARS = 38;
+const EXCERPT_MAX_CHARS = 48;
 
 /** Clean raw snake_case Lean/wiki identifiers into crisp human-readable card titles. */
 function formatSuggestionTitle(raw: string): string {
@@ -81,65 +83,20 @@ function formatSuggestionExcerpt(label: string, relationTag?: string): string {
   return `${cleanLabel} · ${cleanTag}`;
 }
 
-/**
- * Single-line excerpt that stays cleanly edge-faded at rest (no abrupt mid-character cuts)
- * and glides smoothly right-to-left on GPU transform while its parent `.wb-idea-card`
- * is hovered or focused.
- */
-const HoverMarqueeLine: React.FC<{ text: string; className?: string }> = ({ text, className = '' }) => {
-  const viewportRef = useRef<HTMLSpanElement>(null);
-  const trackRef = useRef<HTMLSpanElement>(null);
-  const [overflowPx, setOverflowPx] = useState(0);
-
-  const measure = useCallback(() => {
-    const vp = viewportRef.current;
-    const tr = trackRef.current;
-    if (!vp || !tr) return;
-    const diff = Math.ceil(tr.scrollWidth - vp.clientWidth);
-    setOverflowPx(diff > 4 ? diff + 18 : 0);
-  }, []);
-
-  useLayoutEffect(() => {
-    measure();
-    const vp = viewportRef.current;
-    if (!vp || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(vp);
-    return () => ro.disconnect();
-  }, [measure, text]);
-
-  const hasOverflow = overflowPx > 0;
-  const durationSec = hasOverflow ? Math.max(4.2, Math.min(13, overflowPx / 38 + 2.2)) : 0;
-
-  return (
-    <span
-      ref={viewportRef}
-      className={`wb-marquee-viewport ${
-        hasOverflow ? 'wb-marquee-viewport--overflow' : ''
-      } ${className}`}
-    >
-      <span
-        ref={trackRef}
-        className={`wb-marquee-track ${hasOverflow ? 'wb-marquee-track--overflow pr-4' : ''}`}
-        style={
-          hasOverflow
-            ? ({
-                '--wb-marquee-dist': `-${overflowPx}px`,
-                '--wb-marquee-dur': `${durationSec.toFixed(2)}s`,
-              } as React.CSSProperties)
-            : undefined
-        }
-      >
-        {text}
-      </span>
-    </span>
-  );
-};
+/** Truncate cleanly to a fixed character budget and append "..." without hover scrolling. */
+function truncateWithEllipsis(text: string, maxChars: number): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+  const slice = normalized.slice(0, maxChars).trimEnd();
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxChars * 0.6) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[.,;:·\-–—]+$/, '').trimEnd()}...`;
+}
 
 /**
- * Compact starter cards under the empty chat.
- * Titles and 1-line excerpts stay strictly contained with clean edge fades; hovering a card
- * smoothly glides long 1-line text without clipping borders, arrows, or adjacent cards.
+ * Compact glassmorphic starter cards under the empty chat composer.
+ * Titles and excerpts stay statically truncated to a crisp character budget with "..."
+ * and zero hover marquee scrolling.
  */
 export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps> = memo(
   ({
@@ -211,9 +168,9 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
     if (visible.length === 0) return null;
 
     return (
-      <section className="mt-5" aria-label="Suggested prompts">
-        <div className="mb-2.5 flex items-center justify-between px-0.5">
-          <h2 className="flex items-center gap-1.5 text-[12px] font-medium text-[#9298AA]">
+      <section className="mt-4 sm:mt-5" aria-label="Suggested prompts">
+        <div className="mb-2 flex items-center justify-between px-0.5">
+          <h2 className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#8C92A4]">
             {userProfile && isPersonalized ? (
               <>
                 <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
@@ -228,7 +185,7 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
               type="button"
               onClick={shuffle}
               disabled={streaming}
-              className="group inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-[#9298AA] whitespace-nowrap transition-colors hover:bg-white/[0.05] hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-40"
+              className="group inline-flex min-h-[28px] items-center gap-1.5 rounded-lg px-2 text-[11.5px] font-medium text-[#8C92A4] whitespace-nowrap transition-colors hover:bg-white/[0.05] hover:text-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-40"
             >
               <Shuffle
                 key={round}
@@ -241,14 +198,16 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
         </div>
 
         <ul
-          className={`grid grid-cols-1 gap-2.5 py-0.5 sm:grid-cols-2 transition-opacity duration-200 ${
+          className={`grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-2.5 py-0.5 transition-opacity duration-200 ${
             composerHasText ? 'opacity-65 hover:opacity-100' : 'opacity-100'
           }`}
         >
           {visible.map((item, idx) => {
             const Icon = ICON_MAP[item.icon] ?? Compass;
-            const displayTitle = formatSuggestionTitle(item.title);
-            const excerpt = formatSuggestionExcerpt(item.label, item.relationTag);
+            const fullTitle = formatSuggestionTitle(item.title);
+            const fullExcerpt = formatSuggestionExcerpt(item.label, item.relationTag);
+            const shortTitle = truncateWithEllipsis(fullTitle, TITLE_MAX_CHARS);
+            const shortExcerpt = truncateWithEllipsis(fullExcerpt, EXCERPT_MAX_CHARS);
             return (
               <li
                 key={`${round}-${item.id}`}
@@ -259,26 +218,25 @@ export const RotatingSearchSuggestions: React.FC<RotatingSearchSuggestionsProps>
                   type="button"
                   disabled={streaming}
                   onClick={() => onSelectPrompt(item.prompt)}
-                  aria-label={`${displayTitle}: ${excerpt}`}
-                  className="wb-idea-card group flex min-h-[60px] w-full min-w-0 items-center gap-3 rounded-xl border border-white/[0.09] bg-[#111625]/92 px-3.5 py-3 text-left hover:border-accent/55 hover:bg-[#161D31] focus-visible:border-accent focus-visible:bg-[#161D31] focus-visible:outline-none disabled:opacity-50"
+                  title={`${fullTitle} — ${fullExcerpt}`}
+                  aria-label={`${fullTitle}: ${fullExcerpt}`}
+                  className="wb-idea-card group flex min-h-[56px] sm:min-h-[60px] w-full min-w-0 items-center gap-3 rounded-xl border border-white/[0.08] px-3 py-2.5 sm:px-3.5 sm:py-3 text-left focus-visible:outline-none disabled:opacity-50"
                 >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.09] bg-[#192035] text-[#A2AABF] transition-colors duration-150 group-hover:border-accent/45 group-hover:bg-accent/15 group-hover:text-accent group-focus-visible:border-accent/45 group-focus-visible:bg-accent/15 group-focus-visible:text-accent">
+                  <span className="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#1A1D26]/90 text-[#9EA4B8] transition-colors duration-150 group-hover:border-[#ff4d00]/45 group-hover:bg-[#ff4d00]/14 group-hover:text-[#ff7a3d] group-focus-visible:border-[#ff4d00]/45 group-focus-visible:bg-[#ff4d00]/14 group-focus-visible:text-[#ff7a3d]">
                     <Icon className="h-4 w-4" />
                   </span>
 
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden">
-                    <HoverMarqueeLine
-                      text={displayTitle}
-                      className="text-[13px] font-medium leading-snug text-[#F3F5FA]"
-                    />
-                    <HoverMarqueeLine
-                      text={excerpt}
-                      className="text-[11.5px] leading-snug text-[#8D95A9] transition-colors group-hover:text-[#BCC3D4]"
-                    />
+                  <span className="relative z-10 flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden">
+                    <span className="truncate text-[13px] font-medium leading-snug text-[#F3F5FA]">
+                      {shortTitle}
+                    </span>
+                    <span className="truncate text-[11.5px] leading-snug text-[#888E9F] transition-colors group-hover:text-[#B9C0D2]">
+                      {shortExcerpt}
+                    </span>
                   </span>
 
                   <ArrowUpRight
-                    className="wb-idea-arrow h-4 w-4 shrink-0 text-accent opacity-0"
+                    className="wb-idea-arrow relative z-10 h-4 w-4 shrink-0 text-[#ff6e30] opacity-0"
                     aria-hidden="true"
                   />
                 </button>

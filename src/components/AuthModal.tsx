@@ -447,11 +447,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         aria-label={tab === "signup" ? "Create your WorkBenchQ account" : "Sign in to WorkBenchQ"}
       >
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-40 rounded-t-3xl bg-[radial-gradient(60%_100%_at_50%_0%,rgba(255,77,0,0.12),transparent)]"
-          aria-hidden
-        />
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+        >
+          <div className="wb-modal-blur-a" />
+          <div className="wb-modal-blur-b" />
+        </div>
 
-        <header className="relative flex items-center justify-between">
+        <header className="relative z-10 flex items-center justify-between">
           <WorkBenchWordmark size={22} textSizeClass="text-[16px]" />
           <button
             type="button"

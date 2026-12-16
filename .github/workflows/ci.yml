@@ -22,7 +22,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: bun install --frozen-lockfile
+      - run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            bun install
+          fi
       - run: npx tsc --noEmit
       - run: npx tsx --test server/*.test.ts
       - run: npx vite build
@@ -55,16 +60,69 @@ jobs:
           git diff --exit-code -- artifacts manifest.lock.json lean
 
   rust:
-    name: Rust build and tests
+    name: Rust build, Wasm32 kernel, and tests
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust/workbench-qpu
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --bins
-      - run: cargo test
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build native Rust binaries and run crate tests
+        working-directory: rust/workbench-qpu
+        run: |
+          cargo build --release --bins
+          cargo test
+      - name: Compile zero-import wasm32-unknown-unknown kernel & verify conformance
+        working-directory: rust/workbench-qpu
+        run: |
+          cargo build --target wasm32-unknown-unknown --release --lib
+          mkdir -p ../../public/wasm
+          cp target/wasm32-unknown-unknown/release/workbench_qpu.wasm ../../public/wasm/workbench_qpu.wasm
+          node ../../scripts/verify_wasm_conformance.mjs ../../public/wasm/workbench_qpu.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workbench-qpu-wasm
+          path: public/wasm/workbench_qpu.wasm
+
+  wgsl-webgpu:
+    name: WGSL compute shaders on SwiftShader WebGPU
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright Chromium for WebGPU SwiftShader
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Replay closed-loop conformance vectors through WGSL compute shaders
+        run: node scripts/wgsl_conformance.mjs
+
+  random-seed-conformance:
+    name: Live random-seed Q15 diff (Python + Rust + TypeScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            bun install
+          fi
+      - name: Generate fresh random seed and diff Python, Rust, and TypeScript live
+        run: python3 scripts/check_random_seed_conformance.py
 
   lean:
     name: Lean proofs and Q15 conformance
@@ -81,12 +139,21 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Build every proof and kernel conformance check
         run: lake build --wfail 2>&1 | tee build.log
-      - name: No theorem may depend on sorry
+      - name: No theorem may depend on sorry and emit real #print axioms tiers
         run: |
           if grep -n "sorryAx" build.log; then
             echo "A theorem depends on sorryAx" >&2
             exit 1
           fi
+          python3 ../python/export_lean_graph.py --build-log build.log --out /tmp/lean_graph_ci.json
+          python3 -c '
+          import json, sys
+          g = json.load(open("/tmp/lean_graph_ci.json"))
+          assert g["axiom_audit_mode"] == "lean_print_axioms", g["axiom_audit_mode"]
+          assert g["unverified_count"] == 0, f"unverified={g[\"unverified_count\"]}"
+          assert g["unaudited_static_count"] == 0, f"unaudited={g[\"unaudited_static_count\"]}"
+          print("Lean #print axioms audit OK:", g["tier1_constructive_count"], "constructive,", g["tier1_classical_count"], "classical")
+          '
 
   secrets:
     name: Secret scan

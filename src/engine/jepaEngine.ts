@@ -1,6 +1,14 @@
 import { CouplingRegime, GateEnvelope, QuantumSolverResult, TileFrame4D } from '../types/workbench';
-import { clampQ15 } from './hybridEngine';
+import { clampQ15 } from './q15';
 import { surpriseTargetIds } from './surpriseSpacetime';
+import {
+  INITIAL_COUPLING_MATRIX_Q15,
+  planOptimalJepaMpc,
+  sanitizeCouplingMatrixQ15,
+  stepCoupledLatentQ15,
+  updateCouplingMatrixFromResidual,
+  type JepaMpcPlanResult,
+} from './jepaMpcPlanner';
 
 export const JEPA_LATENT_DIM = 8;
 
@@ -66,6 +74,10 @@ export interface JepaWorldModelState {
   rolloutSteps: JepaRolloutStep[];
   energyHistory: JepaHistoryPoint[];
   perturbationTicksRemaining: number;
+  /** 8x8 row-major Q15 cross-channel latent coupling matrix (64 bounded int16 entries) */
+  couplingMatrixQ15: number[];
+  /** Latest deterministic multi-candidate MPC horizon rollout plan */
+  lastMpcPlan: JepaMpcPlanResult | null;
 }
 
 export const DEFAULT_JEPA_CONFIG: JepaConfig = {
@@ -148,6 +160,8 @@ export function createInitialJepaState(config: JepaConfig = DEFAULT_JEPA_CONFIG)
     rolloutSteps: [],
     energyHistory: [],
     perturbationTicksRemaining: 0,
+    couplingMatrixQ15: [...INITIAL_COUPLING_MATRIX_Q15],
+    lastMpcPlan: null,
   };
 }
 
@@ -396,6 +410,34 @@ export function stepJepaWorldModel(
     },
   ];
 
+  // Evolve the 8x8 Q15 coupled latent transition matrix and compute MPC candidate rollouts
+  const nextCouplingMatrixQ15 = updateCouplingMatrixFromResidual(
+    prev.couplingMatrixQ15,
+    ctxRes.latent,
+    tgtRes.latent,
+    predictedLatent,
+    envelope.maxDeltaQ15,
+  );
+  const residualVecQ15 = predictedLatent.map((p, idx) =>
+    clampQ15((tgtRes.latent[idx] ?? 0) - p, -32767, 32767),
+  );
+  const coupledNext = stepCoupledLatentQ15(residualVecQ15, nextCouplingMatrixQ15, actionZ, envelope.maxDeltaQ15);
+  const lastMpcPlan =
+    tick % 3 === 0 || !prev.lastMpcPlan
+      ? planOptimalJepaMpc({
+          latentQ15: coupledNext,
+          couplingMatrixQ15: nextCouplingMatrixQ15,
+          epsQ15: envelope.epsQ15,
+          maxDeltaQ15: envelope.maxDeltaQ15,
+          horizon,
+          telemetrySignals: {
+            meshDriftPct: Math.min(100, Math.round(params.driftIntensity * 65)),
+            crosstalkPct: params.crosstalkActive ? 42 : 6,
+            hilbertFidelityPct: latentCosinePct,
+          },
+        })
+      : prev.lastMpcPlan;
+
   return {
     tick,
     onlineEncoderWeightsQ15: nextOnlineW,
@@ -417,5 +459,18 @@ export function stepJepaWorldModel(
     rolloutSteps,
     energyHistory: nextHistory,
     perturbationTicksRemaining: Math.max(0, prev.perturbationTicksRemaining - 1),
+    couplingMatrixQ15: nextCouplingMatrixQ15,
+    lastMpcPlan,
+  };
+}
+
+export function applyCouplingWarmStartToJepaState(
+  prev: JepaWorldModelState,
+  nextCouplingMatrixQ15: number[],
+): JepaWorldModelState {
+  const sanitized = sanitizeCouplingMatrixQ15(nextCouplingMatrixQ15);
+  return {
+    ...prev,
+    couplingMatrixQ15: sanitized,
   };
 }

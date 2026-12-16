@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowUpRight,
   Bookmark,
+  BookOpen,
   CheckCircle2,
   Compass,
   Cpu,
   Download,
+  FlaskConical,
   Loader2,
   MessageSquare,
   RotateCcw,
@@ -36,8 +39,10 @@ import {
 } from '../engine/chipDesignEngine';
 import type { AgentJepaFabricState } from '../engine/agentJepaFabric';
 import type { JepaWorldModelState } from '../engine/jepaEngine';
-import type { GateEnvelope, WikiDomainId } from '../types/workbench';
+import type { GateEnvelope, WikiDomainId, WikiPaperDoc } from '../types/workbench';
 import { Button, Disclosure, Panel, PanelHeader, Segmented, SliderField, Stat, StatRow } from './neural/NeuralUi';
+import { QuantumHeroHeader } from './QuantumHeroHeader';
+import { StudioExpandableGuide } from './StudioExpandableGuide';
 
 export interface ChipDesignHandoff {
   name: string;
@@ -46,10 +51,97 @@ export interface ChipDesignHandoff {
   seq: number;
 }
 
+interface ChipResearchPlaybook {
+  id: string;
+  title: string;
+  focus: string;
+  targetGain: string;
+  presetIndex: number;
+  patch: Partial<ChipDesignSpec>;
+  researchPrompt: string;
+}
+
+const CHIP_RESEARCH_PLAYBOOKS: ChipResearchPlaybook[] = [
+  {
+    id: 'heavy_hex_freq_alloc',
+    title: 'Heavy-Hex Frequency-Collision Allocation',
+    focus: 'Superconducting fluxonium / transmon',
+    targetGain: '0 collisions · -38% ZZ crosstalk',
+    presetIndex: 0,
+    patch: {
+      name: 'Heavy-Hex 5-Color Frequency Lattice',
+      codeDistance: 5,
+      routingMode: 'tunable_coupler',
+      couplerSpacingMhz: 260,
+    },
+    researchPrompt:
+      'Design an optimal 5-color harmonic frequency-allocation schedule for a distance-5 superconducting Heavy-Hex quantum processor that eliminates first- and second-order spectator ZZ collisions while keeping tunable coupler flux noise under 0.18% two-qubit gate error. Include concrete Q15 calibration envelope bounds and defect-tolerant ancilla remapping rules.',
+  },
+  {
+    id: 'qldpc_long_range_couplers',
+    title: 'qLDPC Bivariate Bicycle Long-Range Routing',
+    focus: 'High-rate non-local QEC interconnects',
+    targetGain: '4× logical density · low bridge loss',
+    presetIndex: 1,
+    patch: {
+      name: 'Bivariate-Bicycle 3D Bump-Bond Die',
+      codeDistance: 6,
+      routingMode: 'shuttle_all_to_all',
+      couplerSpacingMhz: 280,
+    },
+    researchPrompt:
+      'Analyze multi-tier superconducting TSV / flip-chip bridge topologies for bivariate bicycle qLDPC quantum chips ([[144,12,12]] family). Compare planar crossover loss vs 3D bump-bond resonators, quantify residual long-range coupler crosstalk, and propose a JEPA-guided defect bypass routing strategy that preserves logical distance.',
+  },
+  {
+    id: 'cryo_cmos_thermal_ceiling',
+    title: '4K Cryo-CMOS Multiplexing Thermal Ceiling',
+    focus: 'Cryogenic control & readout scaling',
+    targetGain: '+45% cooling headroom · <1.2 mW/ch',
+    presetIndex: 2,
+    patch: {
+      name: 'Cryo-CMOS FD-SOI 8:1 Mux Controller',
+      routingMode: 'tunable_coupler',
+      targetTempMk: 4000,
+    },
+    researchPrompt:
+      'Architect a 4K cryo-CMOS frequency-multiplexed control and syndrome-readout ASIC for 1,000+ physical qubits under a strict dilution-refrigerator cooling power envelope. Detail sub-milliwatt DAC/ADC architectures, coaxial thermal-load reduction, and Q15 fixed-point pulse-shaping trade-offs.',
+  },
+  {
+    id: 'q15_cryo_decoder_asic',
+    title: 'Q15 Systolic Cryo-Decoder & JEPA Accelerator',
+    focus: 'Sub-microsecond QEC real-time decoding',
+    targetGain: '<450 ns cycle · zero backlog',
+    presetIndex: 4,
+    patch: {
+      name: 'Q15 Systolic JEPA-MWPM Decoder ASIC',
+      routingMode: 'tunable_coupler',
+      gateDurationNs: 28,
+    },
+    researchPrompt:
+      'Design a deterministic Q15 fixed-point systolic-array cryo-decoder ASIC that fuses a lightweight JEPA latent drift predictor with Union-Find / MWPM syndrome decoding inside a 500 ns surface-code cycle budget. Specify MAC bit-width, on-die SRAM bandwidth, rollback safety invariants, and Lean 4 provable stability bounds.',
+  },
+  {
+    id: 'defect_aware_yield_recovery',
+    title: 'Defect-Aware Surface-Code Yield Recovery',
+    focus: 'Fab yield & TLS hotspot resilience',
+    targetGain: '+18% die yield · live TLS bypass',
+    presetIndex: 0,
+    patch: {
+      name: 'Defect-Tolerant Super-Stabilizer Die',
+      defectRatePct: 4.5,
+      routingMode: 'tunable_coupler',
+      codeDistance: 5,
+    },
+    researchPrompt:
+      'Develop a fab-defect and two-level-system (TLS) hotspot mitigation architecture for cryogenic quantum processors using adaptive super-stabilizers and JEPA online drift forecasting. Quantify die yield recovery from 2% to 6% qubit dropout and derive the minimal spare-coupler overhead required to sustain logical error suppression.',
+  },
+];
+
 export interface KnowledgeChipLabViewProps {
   envelope: GateEnvelope;
   fabric: AgentJepaFabricState;
   jepaState: JepaWorldModelState;
+  papers?: WikiPaperDoc[];
   certifying?: boolean;
   incomingHandoff?: ChipDesignHandoff | null;
   onShowToast: (msg: string) => void;
@@ -59,6 +151,7 @@ export interface KnowledgeChipLabViewProps {
   onDiscussChip: (name: string, markdown: string) => void;
   onQueueArmyMission: (topic: string, domain: WikiDomainId) => void;
   onApplyRecommendedEnvelope?: (patch: Partial<GateEnvelope>) => void;
+  onOpenPaper?: (paperId: string) => void;
 }
 
 const HEATMAP_OPTIONS: Array<{ value: ChipHeatmapLayer; label: string }> = [
@@ -72,6 +165,7 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
   envelope,
   fabric,
   jepaState,
+  papers = [],
   certifying = false,
   incomingHandoff,
   onShowToast,
@@ -81,6 +175,7 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
   onDiscussChip,
   onQueueArmyMission,
   onApplyRecommendedEnvelope,
+  onOpenPaper,
 }) => {
   const [spec, setSpec] = useState<ChipDesignSpec>(() => ({ ...CHIP_PRESETS[0].spec }));
   const [heatmap, setHeatmap] = useState<ChipHeatmapLayer>('fidelity');
@@ -121,6 +216,55 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
   );
 
   const archMeta = CHIP_ARCH_META[spec.architecture];
+
+  const matchingWikiPapers = useMemo(() => {
+    if (!papers.length) return [];
+    const chipTerms = [
+      spec.architecture.replace(/_/g, ' '),
+      'chip',
+      'coupler',
+      'crosstalk',
+      'thermal',
+      'qec',
+      'q15',
+      'surface',
+      'ldpc',
+      'cryo',
+      'decoder',
+      'envelope',
+      'fidelity',
+    ];
+    return [...papers]
+      .map((p) => {
+        const hay = `${p.title} ${p.abstract} ${p.theoremName}`.toLowerCase();
+        let score = p.domain === analysis.domain ? 4 : 0;
+        for (const t of chipTerms) {
+          if (hay.includes(t)) score += 1;
+        }
+        return { paper: p, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || b.paper.createdAtMs - a.paper.createdAtMs)
+      .slice(0, 4)
+      .map((x) => x.paper);
+  }, [papers, spec.architecture, analysis.domain]);
+
+  const handleApplyPlaybook = (pb: ChipResearchPlaybook) => {
+    const basePreset = CHIP_PRESETS[pb.presetIndex] ?? CHIP_PRESETS[0];
+    const nextSpec: ChipDesignSpec = {
+      ...basePreset.spec,
+      ...pb.patch,
+      id: `chip_${pb.id}_${Date.now().toString(36)}`,
+    };
+    const tuned = optimizeChipWithJepa(nextSpec, fabric, jepaState);
+    setSpec(tuned.afterSpec);
+    setLastOpt(tuned);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    onShowToast(
+      `Loaded & JEPA-tuned "${pb.title}" · Yield ${tuned.afterAnalysis.yieldPct}% · ${tuned.afterAnalysis.frequencyCollisions} collisions`,
+    );
+  };
 
   const handleSelectArch = (arch: ChipArchitectureId) => {
     const preset = CHIP_PRESETS.find((p) => p.spec.architecture === arch);
@@ -191,23 +335,23 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
       if (s > 0.45) return { fill: '#2a2234', stroke: '#c084fc' };
       return { fill: '#142a22', stroke: '#34d399' };
     }
-    if (n.role === 'ancilla') return { fill: '#172336', stroke: '#38bdf8' };
+    if (n.role === 'ancilla') return { fill: '#1A1D27', stroke: '#a8b2c7' };
     if (n.role === 'systolic_mac') return { fill: '#172c26', stroke: '#34d399' };
-    return { fill: '#1e212d', stroke: '#94a3b8' };
+    return { fill: '#1e212d', stroke: '#6f778a' };
   };
 
   const edgeStroke = (e: ChipCouplerEdge): string => {
     if (heatmap === 'crosstalk') {
       if (e.collision) return '#ef4444';
       if (e.crosstalkRiskPct > 35) return '#f59e0b';
-      return '#22d3ee';
+      return '#94a3b8';
     }
     if (heatmap === 'jepa_surprise') {
       return e.collision ? '#ff4d00' : '#64748b';
     }
     if (e.collision) return '#ef4444';
     if (e.twoQubitErrPct < 0.22) return '#34d399';
-    if (e.twoQubitErrPct < 0.42) return '#38bdf8';
+    if (e.twoQubitErrPct < 0.42) return '#9aa4ba';
     return '#f59e0b';
   };
 
@@ -219,100 +363,171 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4">
-      {/* Top Executive Header & Architecture Selector */}
-      <Panel>
-        <PanelHeader
-          icon={<Cpu className="h-4 w-4" />}
-          title="Quantum & Q15 Chip Design Lab"
-          description="Architect coupler lattices, inspect crosstalk/thermal die maps, auto-tune yield with JEPA priors, and export verified circuits or Lean proofs."
-          actions={
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
-              <span className={worstSeverity}>
-                {spec.jepaTuned ? `JEPA Tuned · Gen #${fabric.generation}` : 'Baseline Layout'}
-              </span>
-              <Button
-                variant="primary"
-                size="sm"
-                icon={<Sparkles className="h-3.5 w-3.5" />}
-                onClick={handleRunJepaOptimize}
-                title="Optimize harmonic frequency spacing, routing, and thermal zones using live JEPA Gen weights"
-              >
-                JEPA Auto-Tune
-              </Button>
-            </div>
-          }
-        />
+      {/* Bold Editorial Glassmorphic Hero Header */}
+      <QuantumHeroHeader
+        accent="copper"
+        meta={
+          <>
+            <span className="inline-flex items-center gap-1.5 font-mono text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+              {archMeta.label}
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className="font-mono text-[#D6DAE6]">
+              {analysis.usableQubits}Q → {analysis.logicalQubits}L (d={analysis.effectiveCodeDistance})
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className={`font-mono ${worstSeverity}`}>
+              {spec.jepaTuned ? `JEPA Tuned · Gen #${fabric.generation}` : `Yield ${analysis.yieldPct}%`}
+            </span>
+          </>
+        }
+        title="Quantum & Q15 Chip Design Lab"
+        subtitle="Architect coupler lattices, inspect crosstalk and thermal die maps, auto-tune yield with JEPA priors, and export verified circuits or Lean proofs."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={handleSave}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#0D0F16]/85 px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-[#ff4d00]/45 hover:text-white"
+            >
+              <Bookmark className="h-3.5 w-3.5 text-[#ff6e30]" />
+              <span>Save Blueprint</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRunJepaOptimize}
+              title="Optimize harmonic frequency spacing, routing, and thermal zones using live JEPA Gen weights"
+              className="wb-orange-cta inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white whitespace-nowrap"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>JEPA Auto-Tune</span>
+            </button>
+          </>
+        }
+        footer={
+          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            {CHIP_PRESETS.map((preset) => {
+              const active =
+                spec.architecture === preset.spec.architecture &&
+                spec.name === preset.spec.name;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setSpec({ ...preset.spec });
+                    setLastOpt(null);
+                    setSelectedNodeId(null);
+                    setSelectedEdgeId(null);
+                  }}
+                  className={`wb-studio-card rounded-lg border px-3 py-2 text-left ${
+                    active
+                      ? 'border-[#ff4d00]/60 bg-[#ff4d00]/[0.12]'
+                      : 'border-white/[0.08] bg-[#0B0D14]/80 hover:border-[#ff4d00]/40 hover:bg-[#171a23]'
+                  }`}
+                >
+                  <div className="truncate text-[12px] font-medium text-white">{preset.label}</div>
+                  <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#8E94A4]">
+                    {preset.subtitle}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        }
+      />
 
-        {/* Presets Bar */}
-        <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
-          {CHIP_PRESETS.map((preset) => {
-            const active =
-              spec.architecture === preset.spec.architecture &&
-              spec.name === preset.spec.name;
-            return (
+      {/* Compact Glassmorphic Expandable Workflow Guide & Playbooks */}
+      <StudioExpandableGuide
+        storageKey="wb_guide_ks_chip_v1"
+        title="How to use Chip Design Lab"
+        subtitle="4-step floorplan workflow & JEPA research playbooks"
+        icon={<Cpu className="h-3.5 w-3.5" />}
+        steps={[
+          {
+            step: '01',
+            title: 'Select Topology',
+            summary: 'Pick a preset or tune lattice rows, couplers, and gate duration.',
+            accentClass: 'text-[#ff6e30]',
+          },
+          {
+            step: '02',
+            title: 'JEPA Auto-Tune',
+            summary: 'Eliminate ZZ collisions and recover cryogenic yield in one click.',
+            accentClass: 'text-amber-300',
+            onClick: handleRunJepaOptimize,
+          },
+          {
+            step: '03',
+            title: 'Inspect Heatmap',
+            summary: 'Switch between 2Q fidelity, crosstalk, thermal mW, and JEPA hotspots.',
+            accentClass: 'text-emerald-400',
+            onClick: () => setHeatmap((h) => (h === 'jepa_surprise' ? 'fidelity' : 'jepa_surprise')),
+          },
+          {
+            step: '04',
+            title: 'Export & Certify',
+            summary: 'Send OpenQASM 3.0 to Compiler or certify bounds into Verified Wiki.',
+            accentClass: 'text-[#C4CCE0]',
+            onClick: () => onCompileQasm(synthesizeChipOpenQasm(spec, analysis)),
+          },
+        ]}
+        footer={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-[10.5px] text-[#8E95A6] mr-1">Quick Playbooks:</span>
+            {CHIP_RESEARCH_PLAYBOOKS.slice(0, 3).map((pb) => (
               <button
-                key={preset.id}
+                key={pb.id}
                 type="button"
-                onClick={() => {
-                  setSpec({ ...preset.spec });
-                  setLastOpt(null);
-                  setSelectedNodeId(null);
-                  setSelectedEdgeId(null);
-                }}
-                className={`wb-studio-card rounded-lg border px-3 py-2 text-left ${
-                  active
-                    ? 'border-[#ff4d00]/60 bg-[#ff4d00]/[0.1]'
-                    : 'border-white/[0.08] bg-[#101218] hover:bg-[#171a23]'
-                }`}
+                onClick={() => handleApplyPlaybook(pb)}
+                className="rounded-md border border-white/[0.09] bg-[#0D1017]/80 px-2.5 py-1 text-[11px] font-medium text-[#D6DAE6] transition-colors hover:border-[#ff4d00]/50 hover:text-white"
               >
-                <div className="truncate text-[12px] font-medium text-white">{preset.label}</div>
-                <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#8E94A4]">
-                  {preset.subtitle}
-                </div>
+                {pb.title.split(' ').slice(0, 3).join(' ')}
               </button>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        }
+      />
 
-        {/* High-Signal Tabular Telemetry Strip */}
-        <div className="mt-4 border-t border-white/[0.07] pt-3.5">
-          <StatRow cols={4}>
-            <Stat
-              label="Physical / Logical"
-              value={`${analysis.usableQubits}Q → ${analysis.logicalQubits}L`}
-              hint={`d=${analysis.effectiveCodeDistance} · ${analysis.defectiveQubits} defect`}
-              tone="neutral"
-            />
-            <Stat
-              label="Mean 2Q Error"
-              value={`${analysis.mean2QErrPct}%`}
-              hint={`${analysis.frequencyCollisions} freq collision(s)`}
-              tone={
-                analysis.frequencyCollisions === 0 && analysis.mean2QErrPct < 0.3
-                  ? 'positive'
-                  : analysis.frequencyCollisions > 3
-                  ? 'danger'
-                  : 'warning'
-              }
-            />
-            <Stat
-              label="Thermal Budget"
-              value={`${analysis.thermalLoadMw} / ${analysis.coolingBudgetMw} mW`}
-              hint={
-                analysis.coolingHeadroomMw >= 0
-                  ? `+${analysis.coolingHeadroomMw} mW headroom`
-                  : `${analysis.coolingHeadroomMw} mW over`
-              }
-              tone={analysis.coolingHeadroomMw >= 0 ? 'positive' : 'danger'}
-            />
-            <Stat
-              label="Die Yield · Logical Err"
-              value={`${analysis.yieldPct}%`}
-              hint={`${analysis.logicalErrPerCycle}/cyc · T1 ${analysis.avgT1Us}µs`}
-              tone={analysis.yieldPct >= 90 ? 'positive' : analysis.yieldPct >= 75 ? 'neutral' : 'warning'}
-            />
-          </StatRow>
-        </div>
+      {/* High-Signal Tabular Telemetry Strip */}
+      <Panel>
+        <StatRow cols={4}>
+          <Stat
+            label="Physical / Logical"
+            value={`${analysis.usableQubits}Q → ${analysis.logicalQubits}L`}
+            hint={`d=${analysis.effectiveCodeDistance} · ${analysis.defectiveQubits} defect`}
+            tone="neutral"
+          />
+          <Stat
+            label="Mean 2Q Error"
+            value={`${analysis.mean2QErrPct}%`}
+            hint={`${analysis.frequencyCollisions} freq collision(s)`}
+            tone={
+              analysis.frequencyCollisions === 0 && analysis.mean2QErrPct < 0.3
+                ? 'positive'
+                : analysis.frequencyCollisions > 3
+                ? 'danger'
+                : 'warning'
+            }
+          />
+          <Stat
+            label="Thermal Budget"
+            value={`${analysis.thermalLoadMw} / ${analysis.coolingBudgetMw} mW`}
+            hint={
+              analysis.coolingHeadroomMw >= 0
+                ? `+${analysis.coolingHeadroomMw} mW headroom`
+                : `${analysis.coolingHeadroomMw} mW over`
+            }
+            tone={analysis.coolingHeadroomMw >= 0 ? 'positive' : 'danger'}
+          />
+          <Stat
+            label="Die Yield · Logical Err"
+            value={`${analysis.yieldPct}%`}
+            hint={`${analysis.logicalErrPerCycle}/cyc · T1 ${analysis.avgT1Us}µs`}
+            tone={analysis.yieldPct >= 90 ? 'positive' : analysis.yieldPct >= 75 ? 'neutral' : 'warning'}
+          />
+        </StatRow>
       </Panel>
 
       {/* Main Split Floorplan Console: Left Controls + Interactive SVG Die Stage */}
@@ -592,7 +807,7 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
                     <span>T1={selectedNode.t1Us} µs</span>
                     <span>RO err={selectedNode.readoutErrPct}%</span>
                     <span>Heat={selectedNode.thermalUw} µW</span>
-                    <span className="text-cyan-300">JEPA={selectedNode.jepaHotspotQ15} Q15</span>
+                    <span className="text-[#ff7a3d]">JEPA={selectedNode.jepaHotspotQ15} Q15</span>
                   </div>
                 ) : selectedEdge ? (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -613,7 +828,7 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
                 )}
                 <div className="flex items-center gap-3 text-[10px] text-[#8E94A4]">
                   <span className="text-emerald-400">Nominal</span>
-                  <span className="text-cyan-300">Ancilla</span>
+                  <span className="text-[#C4CBD9]">Ancilla</span>
                   <span className="text-rose-400">Collision / Defect</span>
                 </div>
               </div>
@@ -668,7 +883,7 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
               </Button>
               <Button
                 size="sm"
-                icon={<Cpu className="h-3.5 w-3.5 text-cyan-300" />}
+                icon={<Cpu className="h-3.5 w-3.5 text-[#C4CBD9]" />}
                 onClick={() => onCompileQasm(synthesizeChipOpenQasm(spec, analysis))}
                 title="Synthesize topology-aware OpenQASM 3.0 parity benchmark and open in Compiler"
               >
@@ -744,6 +959,87 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
         </Panel>
       </div>
 
+      {/* Chip Design Research Playbooks & Verified Theorem Grounding */}
+      <Panel>
+        <PanelHeader
+          icon={<FlaskConical className="h-4 w-4" />}
+          title="Chip Architecture Research Playbooks"
+          description="Apply a hardware research blueprint with JEPA auto-tuning, or launch a grounded Deep Research investigation to push yield, thermal headroom, and decoder latency."
+          actions={
+            <span className="font-mono text-[11px] text-[#8E94A4] tabular-nums">
+              {CHIP_RESEARCH_PLAYBOOKS.length} playbooks · Gen #{fabric.generation}
+            </span>
+          }
+        />
+
+        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+          {CHIP_RESEARCH_PLAYBOOKS.map((pb) => (
+            <div
+              key={pb.id}
+              className="wb-studio-card flex flex-col justify-between gap-2.5 rounded-lg border border-white/[0.08] bg-[#101218] p-3"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <h4 className="text-[12.5px] font-medium leading-snug text-white">{pb.title}</h4>
+                </div>
+                <div className="mt-1 font-mono text-[10.5px] text-[#8E94A4]">
+                  {pb.focus} · <span className="text-emerald-400">{pb.targetGain}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 pt-1 border-t border-white/[0.06]">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<Sparkles className="h-3 w-3" />}
+                  onClick={() => handleApplyPlaybook(pb)}
+                >
+                  Apply &amp; Tune
+                </Button>
+                <Button
+                  size="sm"
+                  icon={<Compass className="h-3 w-3 text-[#ff6e30]" />}
+                  onClick={() => onResearchChip(pb.researchPrompt)}
+                >
+                  Research
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {matchingWikiPapers.length > 0 && (
+          <div className="mt-3.5 border-t border-white/[0.07] pt-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[#D6DAE4]">
+                <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Verified Wiki Theorems Backing This Chip</span>
+              </div>
+              <span className="font-mono text-[10.5px] text-[#8E94A4] tabular-nums">
+                {matchingWikiPapers.length} aligned
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {matchingWikiPapers.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onOpenPaper?.(p.id)}
+                  className="wb-studio-card flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#101218] px-3 py-2 text-left hover:border-white/20"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium text-white">{p.title}</div>
+                    <div className="mt-0.5 truncate font-mono text-[10px] text-[#8E94A4]">
+                      {p.theoremName} · {p.domain}
+                    </div>
+                  </div>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#8E94A4]" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </Panel>
+
       {/* Saved Chip Designs Vault & Q15 Envelope Summary */}
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -756,7 +1052,7 @@ export const KnowledgeChipLabView: React.FC<KnowledgeChipLabViewProps> = ({
             <span>maxSqErr={analysis.recommendedEnvelope.maxSqErrQ15}</span>
             <span>alpha={analysis.recommendedEnvelope.clampAlphaQ15}</span>
             <span>resync={analysis.recommendedEnvelope.maxResyncTicks}t</span>
-            <span className="text-cyan-300">JEPA drift={analysis.jepaPredictedDriftQ15} Q15</span>
+            <span className="text-[#ff7a3d]">JEPA drift={analysis.jepaPredictedDriftQ15} Q15</span>
           </div>
         </div>
 

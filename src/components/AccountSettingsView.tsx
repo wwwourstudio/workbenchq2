@@ -699,11 +699,11 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
               </div>
 
               <div className="relative z-10 grid grid-cols-2 gap-3 pt-1 font-mono text-xs tabular-nums">
-                <div className="rounded-lg border border-white/[0.08] bg-[#0B101D]/80 p-3">
+                <div className="rounded-lg border border-white/[0.08] bg-[#111319]/90 p-3">
                   <div className="text-[11px] text-[#8E98B0]">Max 4D Batch Tiles</div>
                   <div className="mt-1 text-sm font-semibold text-white">{tierDef.maxTiles}</div>
                 </div>
-                <div className="rounded-lg border border-white/[0.08] bg-[#0B101D]/80 p-3">
+                <div className="rounded-lg border border-white/[0.08] bg-[#111319]/90 p-3">
                   <div className="text-[11px] text-[#8E98B0]">Membership Status</div>
                   <div className={`mt-1 text-sm font-semibold ${memberActive ? 'text-emerald-400' : 'text-rose-400'}`}>
                     {userProfile.subscriptionStatus === 'trialing'

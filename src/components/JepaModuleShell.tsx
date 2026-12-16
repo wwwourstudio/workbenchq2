@@ -7,8 +7,8 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import { isChunkLoadError, reloadForStaleChunk, reloadLatestBuild } from '../lib/chunkReload.ts';
-import { AlertTriangle, Cpu, RotateCcw, ShieldCheck } from 'lucide-react';
-import type { ModuleGenomeState, ModulePolicy, StudioModuleId } from '../types/workbench';
+import { AlertTriangle, RotateCcw, ShieldCheck } from 'lucide-react';
+import type { ModulePolicy, StudioModuleId } from '../types/workbench';
 import { jepaModuleEvolution, JepaEngineSnapshot } from '../engine/jepaModuleEvolution';
 import { MODULE_DISPLAY_NAMES, STUDIO_MODULE_REGISTRY } from '../engine/jepaModuleRegistry';
 
@@ -130,14 +130,6 @@ class ModuleErrorBoundary extends React.Component<BoundaryProps, BoundaryState> 
   }
 }
 
-function statusMeta(mod: ModuleGenomeState, canaryWindowSec: number): { text: string; toneClass: string } {
-  if (mod.status === 'canary') return { text: `Canary ${canaryWindowSec}s`, toneClass: 'text-amber-400' };
-  if (mod.status === 'adapting') return { text: 'Adapting', toneClass: 'text-amber-300' };
-  if (mod.status === 'contained') return { text: 'Contained', toneClass: 'text-rose-400' };
-  if (mod.status === 'paused') return { text: 'Paused', toneClass: 'text-[#7E8494]' };
-  return { text: 'Nominal', toneClass: 'text-emerald-400' };
-}
-
 export interface JepaModuleShellProps {
   moduleId: StudioModuleId;
   onOpenInspector: (moduleId: StudioModuleId) => void;
@@ -149,9 +141,7 @@ export interface JepaModuleShellProps {
 
 export const JepaModuleShell: React.FC<JepaModuleShellProps> = ({
   moduleId,
-  onOpenInspector,
   onOpenReleases,
-  compactFooter = false,
   className = '',
   children,
 }) => {
@@ -188,10 +178,6 @@ export const JepaModuleShell: React.FC<JepaModuleShellProps> = ({
     jepaModuleEvolution.recordProfilerCommit(moduleId, actualDuration);
   };
 
-  const activeRelease = snapshot.releases[0];
-  const versionTag = activeRelease?.versionLabel ?? 'v1.0.1';
-  const status = statusMeta(mod, snapshot.canaryWindowSec);
-
   return (
     <ModulePolicyContext.Provider value={{ moduleId, policy: mod.policy }}>
       <div
@@ -206,43 +192,6 @@ export const JepaModuleShell: React.FC<JepaModuleShellProps> = ({
             {children}
           </Profiler>
         </ModuleErrorBoundary>
-
-        {/* Pinned bottom-right JEPA icon trigger — desktop only on Chat (mobile accesses JEPA via More sheet) */}
-        {moduleId === 'chat' && (
-          <div
-            className={`hidden md:block fixed right-4 z-20 ${
-              compactFooter ? 'bottom-4' : 'bottom-4'
-            }`}
-          >
-            <div className="group relative flex items-center">
-              <div
-                role="tooltip"
-                id={`wb-jepa-tip-${moduleId}`}
-                className="pointer-events-none absolute right-full top-1/2 mr-2.5 -translate-y-1/2 translate-x-2 whitespace-nowrap rounded-lg border border-white/[0.12] bg-[#14161D]/95 px-3 py-1.5 font-mono text-[11px] tabular-nums opacity-0 shadow-xl backdrop-blur-md transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <span className="text-[#E6E8F0]">JEPA {STUDIO_MODULE_REGISTRY[moduleId].shortLabel}</span>
-                  <span className="text-[#565C6E]">·</span>
-                  <span className="text-[#A5AAB8]">Gen {mod.generation}</span>
-                  <span className="text-[#565C6E]">·</span>
-                  <span className="text-[#A5AAB8]">{versionTag}</span>
-                  <span className="text-[#565C6E]">·</span>
-                  <span className={status.toneClass}>{status.text}</span>
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onOpenInspector(moduleId)}
-                aria-label={`Open JEPA inspector for ${MODULE_DISPLAY_NAMES[moduleId]} (${status.text})`}
-                aria-describedby={`wb-jepa-tip-${moduleId}`}
-                className={`flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.12] bg-[#14161D]/95 shadow-lg backdrop-blur-md transition-colors duration-150 hover:border-accent/60 hover:bg-[#1B1E27] focus-visible:outline-2 focus-visible:outline-accent ${status.toneClass}`}
-              >
-                <Cpu className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </ModulePolicyContext.Provider>
   );

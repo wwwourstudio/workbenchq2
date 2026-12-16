@@ -812,7 +812,7 @@ export const WebGpuTelemetryGraph: React.FC<WebGpuTelemetryGraphProps> = ({
             ref={svgRef}
             viewBox={`0 0 ${svgW} ${svgH}`}
             style={{ height }}
-            className={`w-full select-none rounded-lg border border-[#94B3FF]/12 bg-[#080D1A] ${
+            className={`w-full select-none rounded-lg border border-white/[0.08] bg-[#101218] ${
               isZoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
             }`}
             onPointerDown={handlePointerDown}

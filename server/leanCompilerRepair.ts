@@ -3,6 +3,14 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import {
+  clampQ15Big,
+  clampStepQ15Big,
+  floorDivBigInt,
+  mulQ15Big,
+  Q15_HALF_BIG as Q15_HALF,
+  Q15_SCALE_BIG as Q15_SCALE,
+} from '../src/engine/q15.ts';
 
 export interface LeanRepairPass {
   pass: number;
@@ -38,8 +46,6 @@ export interface LeanCompileRepairResult {
 
 const Q15_MIN = -32768n;
 const Q15_MAX = 32767n;
-const Q15_SCALE = 32768n;
-const Q15_HALF = 16384n;
 const I32_MIN = -2147483648n;
 const I32_MAX = 2147483647n;
 
@@ -558,32 +564,6 @@ function tryParseProp(text: string): ExprAst | null {
 }
 
 type EvalVal = bigint | boolean | { [k: string]: EvalVal };
-
-function floorDivBigInt(a: bigint, b: bigint): bigint {
-  if (b === 0n) return 0n;
-  const q = a / b;
-  const r = a % b;
-  if (r !== 0n && (r < 0n) !== (b < 0n)) return q - 1n;
-  return q;
-}
-
-function clampQ15Big(x: bigint): bigint {
-  if (x < Q15_MIN) return Q15_MIN;
-  if (x > Q15_MAX) return Q15_MAX;
-  return x;
-}
-
-function mulQ15Big(a: bigint, b: bigint): bigint {
-  const ca = clampQ15Big(a);
-  const cb = clampQ15Big(b);
-  return clampQ15Big(floorDivBigInt(ca * cb + Q15_HALF, Q15_SCALE));
-}
-
-function clampStepQ15Big(pred: bigint, target: bigint, alpha: bigint): bigint {
-  const diff = clampQ15Big(target - pred);
-  const delta = mulQ15Big(diff, alpha);
-  return clampQ15Big(pred + delta);
-}
 
 function subEpsStepBig(accum: bigint, residual: bigint, cap: bigint): bigint {
   const next = accum + residual;

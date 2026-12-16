@@ -2,19 +2,23 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Atom,
+  BookOpen,
   BrainCircuit,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Cpu,
   FlaskConical,
   Gauge,
+  HelpCircle,
   Layers,
   Lock,
   Loader2,
   Network,
   Play,
   RotateCcw,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -30,12 +34,12 @@ import {
   WgpuAdapterDiagnostics,
 } from '../types/workbench';
 import {
+  GatingCommitmentVerificationResult,
   OpenFermionMoleculeId,
   OpenFermionTransformId,
   SimMethodId,
-  ZkVerificationResult,
   runFullNeuroQuantumAnalysis,
-  verifyZkGatingReceipt,
+  verifyGatingCommitmentReceipt,
 } from '../engine/neuralQuantumEngine';
 import {
   DawnCapabilityReport,
@@ -48,6 +52,7 @@ import {
   runFreeWillKernelBenchmark,
 } from '../engine/freeWillAndGpuEngine';
 import { evaluateLeanVerificationSuite } from '../engine/leanSpecs';
+import { sha256HexSync } from '../engine/formalMath';
 import {
   Q15TensorContractionPassResult,
   runQ15TensorContractionPass,
@@ -59,12 +64,16 @@ import {
   AgentJepaFabricState,
   UniversalDomainId,
 } from '../engine/agentJepaFabric';
-import { AgentJepaCommandCenter } from './AgentJepaCommandCenter';
+import { AgentJepaCommandCenter, type FlywheelRoundPoint } from './AgentJepaCommandCenter';
 import { OpenAiMathJepaPanel } from './OpenAiMathJepaPanel';
 import { SimRouterPanel } from './neural/SimRouterPanel';
 import type { OpenAiMathCorpusState } from '../store/simulationStore';
 import { KernelTestsPanel } from './neural/KernelTestsPanel';
 import { onNeuralWorkspaceRequest, takePendingNeuralWorkspace } from '../lib/neuralWorkspaceBus.ts';
+import { encodeFreeWillFrame } from '../engine/surpriseSpacetime';
+import { packZepto3BitCodes } from '../engine/hilbertJepaController';
+import { liveSseClient, useLiveSseClient } from '../engine/liveSseClient';
+import { QuantumHeroHeader } from './QuantumHeroHeader';
 import {
   Button,
   CodeBlock,
@@ -74,12 +83,12 @@ import {
   Panel,
   PanelHeader,
   Segmented,
+  SleekAccordion,
   SliderField,
   Stat,
   StatRow,
   StatusPill,
   Tone,
-  toneText,
 } from './neural/NeuralUi';
 import {
   StudioPanelExpandButton,
@@ -105,7 +114,9 @@ interface NeuralEngineViewProps {
   jepaConfig: JepaConfig;
   jepaState: JepaWorldModelState;
   agentJepaFabric: AgentJepaFabricState;
+  flywheelHistory?: FlywheelRoundPoint[];
   openAiMathCorpus: OpenAiMathCorpusState;
+  onCatalogMeta?: (totalFiles: number, areaCount: number) => void;
   onIngestOpenAiMath: React.ComponentProps<typeof OpenAiMathJepaPanel>['onIngestBatch'];
   onUpdateJepaConfig: (patch: Partial<JepaConfig>) => void;
   onStepJepaRollout: () => void;
@@ -129,16 +140,30 @@ interface NeuralEngineViewProps {
 
 type NeuralWorkspaceTab = 'train' | 'world_model' | 'kernels' | 'guardrails' | 'simulate';
 
-const WORKSPACE_TABS: Array<{ id: NeuralWorkspaceTab; label: string; blurb: string; icon: React.ReactNode }> = [
-  { id: 'train', label: 'Train', blurb: 'Teach a local agent and promote it only when it wins', icon: <BrainCircuit className="h-3.5 w-3.5" /> },
-  { id: 'world_model', label: 'World model', blurb: 'Predict quantum state in latent space', icon: <Layers className="h-3.5 w-3.5" /> },
-  { id: 'kernels', label: 'GPU kernels', blurb: 'Stream compaction and GPU kernel benchmarks', icon: <Cpu className="h-3.5 w-3.5" /> },
-  { id: 'guardrails', label: 'Guardrails', blurb: 'Robustness bounds, SHA-256 attestations and noise checks', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
-  { id: 'simulate', label: 'Simulate', blurb: 'Route circuits in-browser, load reference Hamiltonians, estimate fault tolerance', icon: <Atom className="h-3.5 w-3.5" /> },
+const NEURAL_WORKSPACE_STORAGE_KEY = 'wb_neural_workspace_v1';
+const NEURAL_GUIDE_STORAGE_KEY = 'wb_neural_guide_dismissed_v1';
+
+const WORKSPACE_TABS: Array<{ id: NeuralWorkspaceTab; step: string; label: string; blurb: string; icon: React.ReactNode }> = [
+  { id: 'train', step: '01', label: 'Train', blurb: 'Teach a local agent and promote it only when it wins', icon: <BrainCircuit className="h-3.5 w-3.5" /> },
+  { id: 'world_model', step: '02', label: 'World model', blurb: 'Predict quantum state in latent space', icon: <Layers className="h-3.5 w-3.5" /> },
+  { id: 'kernels', step: '03', label: 'GPU kernels', blurb: 'Stream compaction and GPU kernel benchmarks', icon: <Cpu className="h-3.5 w-3.5" /> },
+  { id: 'guardrails', step: '04', label: 'Guardrails', blurb: 'Robustness bounds, SHA-256 attestations and noise checks', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+  { id: 'simulate', step: '05', label: 'Simulate', blurb: 'Route circuits in-browser, load reference Hamiltonians, estimate fault tolerance', icon: <Atom className="h-3.5 w-3.5" /> },
 ];
 
-// Remember the last workspace for the session so returning to the page lands where you left off.
-let lastWorkspace: NeuralWorkspaceTab = 'train';
+function readInitialWorkspace(): NeuralWorkspaceTab {
+  const requested = takePendingNeuralWorkspace();
+  if (requested) return requested;
+  try {
+    const saved = window.sessionStorage.getItem(NEURAL_WORKSPACE_STORAGE_KEY);
+    if (saved && WORKSPACE_TABS.some((t) => t.id === saved)) {
+      return saved as NeuralWorkspaceTab;
+    }
+  } catch {
+    // ignore storage restriction
+  }
+  return 'train';
+}
 
 const MOLECULES: OpenFermionMoleculeId[] = ['H2', 'LiH', 'BeH2', 'Hubbard-2x2'];
 const TRANSFORMS: Array<{ id: OpenFermionTransformId; label: string }> = [
@@ -173,7 +198,9 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
   jepaConfig,
   jepaState,
   agentJepaFabric,
+  flywheelHistory,
   openAiMathCorpus,
+  onCatalogMeta,
   onIngestOpenAiMath,
   onUpdateJepaConfig,
   onStepJepaRollout,
@@ -194,24 +221,46 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
   onRunStressAudit,
   onOpenFormalAudit,
 }) => {
-  const [activeWorkspace, setActiveWorkspaceState] = useState<NeuralWorkspaceTab>(() => {
-    const requested = takePendingNeuralWorkspace();
-    if (requested) lastWorkspace = requested;
-    return lastWorkspace;
-  });
+  const sse = useLiveSseClient();
+  const [activeWorkspace, setActiveWorkspaceState] = useState<NeuralWorkspaceTab>(readInitialWorkspace);
+  const setActiveWorkspace = (tab: NeuralWorkspaceTab) => {
+    setActiveWorkspaceState(tab);
+    try {
+      window.sessionStorage.setItem(NEURAL_WORKSPACE_STORAGE_KEY, tab);
+    } catch {
+      // ignore storage restriction
+    }
+  };
   useEffect(
     () =>
       onNeuralWorkspaceRequest((tab) => {
-        lastWorkspace = tab;
         setActiveWorkspaceState(tab);
+        try {
+          window.sessionStorage.setItem(NEURAL_WORKSPACE_STORAGE_KEY, tab);
+        } catch {
+          // ignore storage restriction
+        }
       }),
     [],
   );
   const [qirModalOpen, setQirModalOpen] = useState(false);
-  const setActiveWorkspace = (tab: NeuralWorkspaceTab) => {
-    lastWorkspace = tab;
-    setActiveWorkspaceState(tab);
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(NEURAL_GUIDE_STORAGE_KEY) === 'open';
+    } catch {
+      return false;
+    }
+  });
+  const toggleGuide = (next: boolean) => {
+    setGuideOpen(next);
+    try {
+      window.localStorage.setItem(NEURAL_GUIDE_STORAGE_KEY, next ? 'open' : 'closed');
+    } catch {
+      // ignore storage restriction
+    }
   };
+  const [freeWillBusy, setFreeWillBusy] = useState(false);
+  const [freeWillStatusMsg, setFreeWillStatusMsg] = useState<{ tone: Tone; text: string } | null>(null);
   const [targetQubitsOverride, setTargetQubitsOverride] = useState<number | null>(null);
   const [simMethodOverride, setSimMethodOverride] = useState<SimMethodId | null>(null);
   const [epsilonRadius, setEpsilonRadius] = useState<number>(0.04);
@@ -230,9 +279,9 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
   const [tensorContractBusy, setTensorContractBusy] = useState(false);
   const [copiedWgsl, setCopiedWgsl] = useState(false);
   const [loadedMoleculeTag, setLoadedMoleculeTag] = useState<string | null>(null);
-  const [zkVerification, setZkVerification] = useState<{
+  const [commitmentVerification, setCommitmentVerification] = useState<{
     receiptId: string;
-    result: ZkVerificationResult;
+    result: GatingCommitmentVerificationResult;
   } | null>(null);
 
   const kernelLabRef = useRef<HTMLElement | null>(null);
@@ -372,14 +421,14 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
     });
   }, [envelope, tiles, weightsQ15, sealedWindows, solverResult.depth, solverResult.gateCount, driftIntensity, epsilonRadius]);
 
-  const activeZkCheck =
-    zkVerification && zkVerification.receiptId === analysis.zkReceipt.receiptId
-      ? zkVerification.result
+  const activeCommitmentCheck =
+    commitmentVerification && commitmentVerification.receiptId === analysis.gatingReceipt.receiptId
+      ? commitmentVerification.result
       : null;
 
-  const handleVerifyZk = () => {
-    const result = verifyZkGatingReceipt(analysis.zkReceipt, envelope, weightsQ15);
-    setZkVerification({ receiptId: analysis.zkReceipt.receiptId, result });
+  const handleVerifyCommitment = () => {
+    const result = verifyGatingCommitmentReceipt(analysis.gatingReceipt, envelope, weightsQ15);
+    setCommitmentVerification({ receiptId: analysis.gatingReceipt.receiptId, result });
   };
 
   const handleLoadOpenFermion = () => {
@@ -394,7 +443,48 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
   const openProofs = onOpenFormalAudit ?? onRunStressAudit;
   const recommendedSim = analysis.simSelect.methodScores.find((m) => m.id === analysis.simSelect.recommendedMethod);
   const syncedFleet = fleetNodes.filter((n) => n.status === 'synced').length;
-  const activeTabMeta = WORKSPACE_TABS.find((t) => t.id === activeWorkspace) ?? WORKSPACE_TABS[0];
+
+  const handleSubmitFreeWillFrame = async () => {
+    if (freeWillBusy) return;
+    setFreeWillBusy(true);
+    setFreeWillStatusMsg(null);
+    try {
+      const frame = encodeFreeWillFrame(tiles, envelope.epsQ15, envelope.maxDeltaQ15);
+      const packed = packZepto3BitCodes(frame.codes);
+      let bin = '';
+      for (let i = 0; i < packed.length; i++) bin += String.fromCharCode(packed[i]);
+      const packedCodesB64 = typeof btoa === 'function' ? btoa(bin) : '';
+      const seq = Math.max(1, sse.lastSeq + 1, freeWillState.tick + 1);
+      const digestHex = sha256HexSync(
+        `${seq}|${envelope.epsQ15}|${envelope.maxDeltaQ15}|${frame.idx.join(',')}|${frame.codes.join(',')}`,
+      );
+      const res = await liveSseClient.submitFreeWillFrame({
+        seq,
+        epsQ15: envelope.epsQ15,
+        maxDeltaQ15: envelope.maxDeltaQ15,
+        emittedCount: frame.idx.length,
+        sparseIdx: frame.idx,
+        packedCodesB64,
+        digestHex,
+        causalTag: `neural_${solverResult.presetId}`,
+      });
+      if (!res) {
+        setFreeWillStatusMsg({ tone: 'danger', text: 'Failed to reach /api/evolution/freewill.' });
+      } else if ('error' in res) {
+        setFreeWillStatusMsg({
+          tone: 'warning',
+          text: res.rejectedReason ? `Gate rejected: ${res.rejectedReason}` : res.error,
+        });
+      } else {
+        setFreeWillStatusMsg({
+          tone: 'positive',
+          text: `Sealed 3-bit Free-Will frame ${res.receiptId.slice(0, 12)} (${res.emittedCount} spikes, ${res.wireBytes} B).`,
+        });
+      }
+    } finally {
+      setFreeWillBusy(false);
+    }
+  };
 
   const handleCopyWgsl = () => {
     navigator.clipboard?.writeText(kernelWgslCode).catch(() => {});
@@ -413,111 +503,268 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
     el?.focus();
   };
 
-  /* Health chips: one glance at the whole engine; each jumps to where you can act on it. */
-  const healthChips: Array<{ label: string; value: string; tone: Tone; onClick: () => void; title: string }> = [
-    {
-      label: 'Kernel',
-      value: kernelBenchmark ? `${kernelBenchmark.dispatchLatencyUs} µs · ${kernelBenchmark.throughputMultiplier}×` : 'Probing…',
-      tone: 'neutral',
-      onClick: () => setActiveWorkspace('kernels'),
-      title: kernelBenchmark ? `${kernelBenchmark.entryPoint} on ${kernelBenchmark.executionPath === 'webgpu_hardware' ? 'WebGPU' : 'SIMD128'}` : 'Probing GPU adapter',
-    },
-    {
-      label: 'Bus saved',
-      value: `${freeWillState.bandwidthSavedPct}%`,
-      tone: 'positive',
-      onClick: () => setActiveWorkspace('kernels'),
-      title: `${freeWillState.lastTickSuppressed} dropped · ${freeWillState.lastTickEmitted} spikes`,
-    },
-    {
-      label: 'Latent match',
-      value: `${jepaState.latentCosinePct}%`,
-      tone: jepaState.latentCosinePct >= 90 ? 'positive' : 'warning',
-      onClick: () => setActiveWorkspace('world_model'),
-      title: `Energy ${jepaState.latentEnergyQ15} Q15 · ${jepaState.torchLeanLatentBoundPct}% bounded`,
-    },
-    {
-      label: 'Proofs',
-      value: `${leanSuite.passedCount}/${leanSuite.totalCount}`,
-      tone: proofsTone,
-      onClick: openProofs,
-      title: `${leanSuite.ciProvedCount} proved in CI by lake build; ${leanSuite.passedCount}/${leanSuite.totalCount} live checks pass · ${leanSuite.sorryAxCount} sorryAx · ${analysis.eval4d.divergentTileCount}/${analysis.eval4d.scannedTileCount} divergent · ${analysis.eval4d.decoderLatencyNs} ns. Opens the proof verifier.`,
-    },
-  ];
-
   return (
-    <div className="space-y-3.5 sm:space-y-4">
+    <div className="space-y-4 sm:space-y-6">
       {/* ================================================================= */}
-      {/* Header: what this is, health at a glance, and where to go          */}
+      {/* UNIFIED QUANTUM HERO HEADER + COLLAPSIBLE WORKFLOW GUIDE           */}
       {/* ================================================================= */}
-      <section className="wb-studio-panel rounded-xl border border-white/[0.08] bg-[#161820]/94">
-        <div className="flex flex-col gap-2.5 sm:gap-3 px-3.5 pt-3 pb-2.5 sm:px-4 sm:pt-3.5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h1 className="font-display text-base font-semibold tracking-tight text-white">Neural Engine</h1>
-              <span className="font-mono text-[11px] tabular-nums text-[#7E8494]">
-                {solverResult.numQubits}Q · {solverResult.gateCount} gates · eps {envelope.epsQ15}
-              </span>
-            </div>
-            <p className="mt-0.5 line-clamp-2 sm:line-clamp-none text-[12px] text-[#9499A8]">
-              Train small on-device models that predict your quantum system, then verify they stay inside proven Q15 bounds.
-            </p>
-          </div>
+      <QuantumHeroHeader
+        accent="copper"
+        meta={
+          <>
+            <span className="inline-flex items-center gap-1.5 font-mono text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+              Gen-{agentJepaFabric.generation} · {solverResult.numQubits}Q
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className="font-mono text-[#D6DAE6]">{solverResult.gateCount} gates</span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className="font-mono text-[#A5ACBC]">eps={envelope.epsQ15} Q15</span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className={`font-mono ${leanSuite.allPassed ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {leanSuite.passedCount}/{leanSuite.totalCount} proofs
+            </span>
+          </>
+        }
+        title="Neural Engine & Q15 Flywheel"
+        subtitle="Train on-device Q15 JEPA agents, compact predictable streams at 3-bit spikes, run WGSL contraction passes, and prove bounds live."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => toggleGuide(!guideOpen)}
+              aria-expanded={guideOpen}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                guideOpen
+                  ? 'border-[#ff4d00]/50 bg-[#ff4d00]/12 text-white'
+                  : 'border-white/[0.12] bg-white/[0.04] text-[#D6DAE6] hover:border-white/25 hover:bg-white/[0.08] hover:text-white'
+              }`}
+            >
+              <HelpCircle className="h-3.5 w-3.5 text-[#ff6e30]" />
+              <span>Guide</span>
+            </button>
 
-          <div className="no-scrollbar flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
-            {healthChips.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                onClick={chip.onClick}
-                title={chip.title}
-                className="group inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#111319] px-2.5 py-1.5 sm:py-1 text-left whitespace-nowrap transition-colors hover:border-[#ff4d00]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff4d00]/70"
-              >
-                <span className="text-[11px] text-[#7E8494] group-hover:text-[#B8BCC8]">{chip.label}</span>
-                <span className={`font-mono text-[11.5px] font-semibold tabular-nums ${toneText(chip.tone)}`}>{chip.value}</span>
-              </button>
-            ))}
             <StudioPanelExpandButton compact onClick={() => setQirModalOpen(true)} />
-            <Button size="sm" variant="primary" onClick={onOpenCompiler} className="ml-0.5 shrink-0">
-              Composer
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
 
-        <div className="flex items-end justify-between gap-2 border-t border-white/[0.06] px-2.5 sm:px-4">
-          <div
-            role="tablist"
-            aria-label="Neural Engine workspaces"
-            onKeyDown={handleTabKeyDown}
-            className="no-scrollbar -mb-px flex flex-nowrap sm:flex-wrap items-center overflow-x-auto"
-          >
-            {WORKSPACE_TABS.map((tab) => {
-              const active = activeWorkspace === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  id={`neural-tab-${tab.id}`}
-                  aria-selected={active}
-                  aria-controls="neural-tabpanel"
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => setActiveWorkspace(tab.id)}
-                  title={tab.blurb}
-                  className={`inline-flex min-h-[40px] sm:min-h-0 shrink-0 items-center gap-1.5 border-b-2 px-2.5 sm:px-3 py-2 text-[12px] sm:text-[12.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#ff4d00]/70 ${
-                    active
-                      ? 'border-[#ff4d00] text-white'
-                      : 'border-transparent text-[#8E94A4] hover:border-[#ff4d00]/50 hover:text-white'
-                  }`}
-                >
-                  <span className={active ? 'text-[#ff4d00]' : 'text-[#6E7382]'}>{tab.icon}</span>
-                  {tab.label}
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              onClick={openProofs}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:bg-white/[0.08] hover:text-white shrink-0"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Proofs</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenCompiler}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#ff4d00] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-[0_8px_24px_-10px_rgba(255,77,0,0.7)] transition-colors hover:bg-[#ff621f] shrink-0"
+            >
+              <span>Composer</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </>
+        }
+        footer={
+          <>
+            <nav
+              role="tablist"
+              aria-label="Neural Engine workspaces"
+              onKeyDown={handleTabKeyDown}
+              className="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0A0C12]/80 p-1"
+            >
+              {WORKSPACE_TABS.map((tab) => {
+                const active = activeWorkspace === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    id={`neural-tab-${tab.id}`}
+                    aria-selected={active}
+                    aria-controls="neural-tabpanel"
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => setActiveWorkspace(tab.id)}
+                    title={tab.blurb}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                        : 'text-[#9BA1B0] hover:text-white'
+                    }`}
+                  >
+                    <span className={`font-mono text-[10px] ${active ? 'text-[#ff6e30]' : 'opacity-65'}`}>
+                      {tab.step}
+                    </span>
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#9BA1B0] font-mono tabular-nums">
+              <span className="hidden sm:inline">{agentJepaFabric.domainId}</span>
+              {sse.qpuFleetTelemetry && (
+                <>
+                  <span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span>
+                  <span className="hidden text-cyan-300 sm:inline">
+                    {sse.qpuFleetTelemetry.willowActiveCount} Willow below threshold
+                  </span>
+                </>
+              )}
+            </div>
+          </>
+        }
+        extra={
+          <div className="grid grid-cols-2 gap-4 border-t border-white/[0.08] pt-3 font-mono tabular-nums lg:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('kernels')}
+              className="min-w-0 text-left transition-colors hover:opacity-90"
+            >
+              <div className="text-[11px] text-[#8E8E98]">WGSL / SIMD Kernel</div>
+              <div className="mt-0.5 truncate text-sm font-semibold text-white">
+                {kernelBenchmark ? `${kernelBenchmark.dispatchLatencyUs} µs · ${kernelBenchmark.throughputMultiplier}×` : 'Probing…'}
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+                {kernelBenchmark ? kernelBenchmark.entryPoint : 'Awaiting adapter'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('kernels')}
+              className="min-w-0 text-left transition-colors hover:opacity-90"
+            >
+              <div className="text-[11px] text-[#8E8E98]">Free-Will Compaction</div>
+              <div className="mt-0.5 truncate text-sm font-semibold text-emerald-400">
+                {freeWillState.bandwidthSavedPct}% bus saved
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+                {freeWillState.lastTickSuppressed} dropped · {freeWillState.lastTickEmitted} spikes
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('world_model')}
+              className="min-w-0 text-left transition-colors hover:opacity-90"
+            >
+              <div className="text-[11px] text-[#8E8E98]">Latent JEPA Match</div>
+              <div className={`mt-0.5 truncate text-sm font-semibold ${jepaState.latentCosinePct >= 90 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {jepaState.latentCosinePct}% cosine
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+                Energy {jepaState.latentEnergyQ15} Q15 · {jepaState.torchLeanLatentBoundPct}% bounded
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={openProofs}
+              className="min-w-0 text-left transition-colors hover:opacity-90"
+            >
+              <div className="text-[11px] text-[#8E8E98]">Lean 4 Proofs</div>
+              <div className={`mt-0.5 truncate text-sm font-semibold ${proofsTone === 'positive' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {leanSuite.passedCount}/{leanSuite.totalCount} verified
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+                {leanSuite.ciProvedCount} proved in CI · {leanSuite.sorryAxCount} sorryAx
+              </div>
+            </button>
           </div>
-          <span className="hidden pb-2 text-[11.5px] text-[#7E8494] md:block">{activeTabMeta.blurb}</span>
+        }
+      />
+
+      {/* Compact Glassmorphic Expandable Workflow Guide (matches Proofs & Releases) */}
+      <section
+        aria-label="Neural Engine workflow guide"
+        className={`wb-guide-glass ${guideOpen ? 'wb-guide-glass--expanded' : ''}`}
+      >
+        <div aria-hidden="true" className="wb-guide-blur-a" />
+        <div aria-hidden="true" className="wb-guide-blur-b" />
+
+        <button
+          type="button"
+          onClick={() => toggleGuide(!guideOpen)}
+          aria-expanded={guideOpen}
+          className="relative z-10 flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.02]"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#ff4d00]/35 bg-[#ff4d00]/15 text-[#ff6e30]">
+              <BookOpen className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate font-display text-xs font-semibold text-white sm:text-[13px]">
+              How to use Neural Engine
+            </span>
+            <span className="hidden truncate font-mono text-[11px] text-[#8E95A6] md:inline">
+              · 4-step workflow &amp; quick recipes
+            </span>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-[#B6BCCB]">
+            <span className="hidden sm:inline">{guideOpen ? 'Collapse' : 'Expand'}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#ff6e30] transition-transform duration-200 ${
+                guideOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </span>
+        </button>
+
+        <div className={`wb-guide-collapse relative z-10 ${guideOpen ? 'wb-guide-collapse--open' : ''}`}>
+          <div>
+            <div className="space-y-3 border-t border-white/[0.08] px-4 pb-3.5 pt-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkspace('train')}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-[#ff4d00]/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#ff6e30] tabular-nums">01</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Train Flywheel</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Evolve &amp; promote Q15 weights across 6 domains.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkspace('world_model')}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-cyan-400/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">02</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">World Model</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Step latent JEPA rollouts &amp; VICReg checks.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkspace('kernels')}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-emerald-400/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-emerald-400 tabular-nums">03</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">GPU Kernels</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Stream compaction &amp; tiled WGSL contraction.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkspace('guardrails')}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-white/25 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#D4D4DC] tabular-nums">04</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Guardrails &amp; Sim</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Run solved kernel regressions &amp; route circuits.</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -529,6 +776,7 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
           <AgentJepaCommandCenter
             fabric={agentJepaFabric}
             envelope={envelope}
+            flywheelHistory={flywheelHistory}
             onRunFlywheelRound={onRunAgentJepaFlywheel}
             onSelectDomain={onSelectUniversalDomain}
             onImportCustomTrajectory={onImportCustomTrajectory}
@@ -540,7 +788,20 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
         )}
         {activeWorkspace === 'train' && agentJepaFabric.domainId === 'openai_math_lean' && (
           <div className="mt-5">
-            <OpenAiMathJepaPanel corpus={openAiMathCorpus} fabric={agentJepaFabric} onIngestBatch={onIngestOpenAiMath} />
+            <SleekAccordion
+              defaultOpen
+              icon={<BookOpen className="h-4 w-4" />}
+              title="OpenAI Math Lean 4 Formal Proof Corpus"
+              subtitle="Browse, inspect AST/sorry counts, search Verified Wiki context, and distill Lean 4 files into Q15 JEPA."
+              meta={`${openAiMathCorpus.ingestedFilesCount} files trained · ${openAiMathCorpus.verifiedFilesCount} sorry-free`}
+            >
+              <OpenAiMathJepaPanel
+                corpus={openAiMathCorpus}
+                fabric={agentJepaFabric}
+                onCatalogMeta={onCatalogMeta}
+                onIngestBatch={onIngestOpenAiMath}
+              />
+            </SleekAccordion>
           </div>
         )}
 
@@ -583,6 +844,14 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
                   Inject anomaly
                 </Button>
                 <Button
+                  icon={<Send className="h-3.5 w-3.5" />}
+                  busy={freeWillBusy}
+                  onClick={() => void handleSubmitFreeWillFrame()}
+                  title="Pack non-zero spikes as 3-bit Zepto codes and submit to POST /api/evolution/freewill"
+                >
+                  Submit 3-bit frame
+                </Button>
+                <Button
                   onClick={onToggleFreeWillAutoAdapt}
                   aria-pressed={freeWillState.autoAdapt}
                   icon={
@@ -604,6 +873,14 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
                   Reset baseline
                 </Button>
               </div>
+
+              {freeWillStatusMsg && (
+                <div className="mt-3">
+                  <InlineNotice tone={freeWillStatusMsg.tone} icon={<CheckCircle2 className="h-3.5 w-3.5" />}>
+                    {freeWillStatusMsg.text}
+                  </InlineNotice>
+                </div>
+              )}
 
               <div className="mt-5">
                 <StatRow>
@@ -641,6 +918,26 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
                   <SpikeList spikes={freeWillState.recentSpikes} />
                 )}
               </div>
+
+              {sse.latestFreeWillReceipts.length > 0 && (
+                <div className="mt-4">
+                  <Disclosure
+                    title="Server Free-Will 3-bit receipts"
+                    summary={`${sse.latestFreeWillReceipts.length} sealed`}
+                  >
+                    <div className="divide-y divide-white/[0.06] font-mono text-[11px] tabular-nums">
+                      {sse.latestFreeWillReceipts.slice(0, 5).map((r) => (
+                        <div key={r.receiptId} className="flex items-center justify-between gap-2 py-1.5">
+                          <span className="truncate text-white">{r.receiptId}</span>
+                          <span className="shrink-0 text-emerald-400">
+                            {r.emittedCount} spikes · {r.wireBytes} B · {r.causalTag}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </Disclosure>
+                </div>
+              )}
             </Panel>
 
             {/* GPU kernel lab */}
@@ -945,23 +1242,23 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
               <Panel>
                 <PanelHeader
                   icon={<Lock className="h-4 w-4" />}
-                  title="SHA-256 gating attestation"
-                  description="A deterministic SHA-256 commitment over the live Q15 weights and safety envelope proving skipped QPU calls stayed inside bounds."
+                  title="SHA-256 gating commitment"
+                  description="A deterministic SHA-256 digest over the live Q15 weights and safety envelope confirming skipped QPU calls stayed inside bounds."
                   actions={
-                    <Button size="sm" variant="primary" onClick={handleVerifyZk}>
-                      {activeZkCheck ? (activeZkCheck.valid ? 'Re-verify SHA-256' : 'Retry verification') : 'Verify digest'}
+                    <Button size="sm" variant="primary" onClick={handleVerifyCommitment}>
+                      {activeCommitmentCheck ? (activeCommitmentCheck.valid ? 'Re-verify SHA-256' : 'Retry verification') : 'Verify digest'}
                     </Button>
                   }
                 />
 
-                {activeZkCheck && (
+                {activeCommitmentCheck && (
                   <div className="mt-3">
                     <InlineNotice
-                      tone={activeZkCheck.valid ? 'positive' : 'danger'}
-                      icon={activeZkCheck.valid ? <CheckCircle2 className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+                      tone={activeCommitmentCheck.valid ? 'positive' : 'danger'}
+                      icon={activeCommitmentCheck.valid ? <CheckCircle2 className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
                     >
-                      <span className="font-semibold">{activeZkCheck.valid ? 'Verified. ' : 'Rejected. '}</span>
-                      {activeZkCheck.reason}
+                      <span className="font-semibold">{activeCommitmentCheck.valid ? 'Verified. ' : 'Rejected. '}</span>
+                      {activeCommitmentCheck.reason}
                     </InlineNotice>
                   </div>
                 )}
@@ -971,9 +1268,9 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
                     <Stat
                       label="Digest"
                       value="SHA-256"
-                      hint={activeZkCheck ? `${activeZkCheck.verifyMs} ms live` : `${analysis.zkReceipt.verifyMs} ms est.`}
+                      hint={activeCommitmentCheck ? `${activeCommitmentCheck.verifyMs} ms live` : `${analysis.gatingReceipt.verifyMs} ms est.`}
                     />
-                    <Stat label="QPU calls skipped" value={analysis.zkReceipt.skippedCalls} hint="attested" tone="positive" />
+                    <Stat label="QPU calls skipped" value={analysis.gatingReceipt.skippedCalls} hint="committed" tone="positive" />
                     <Stat
                       label={`Twin · ${analysis.quantumTwin.backendId}`}
                       value={`${analysis.quantumTwin.syncHealthPct}%`}
@@ -987,8 +1284,8 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
                     />
                   </StatRow>
                 </div>
-                <div className="mt-3 truncate font-mono text-[10.5px] text-[#6E7382]" title={`0x${analysis.zkReceipt.commitmentHex}`}>
-                  commitment 0x{analysis.zkReceipt.commitmentHex}
+                <div className="mt-3 truncate font-mono text-[10.5px] text-[#6E7382]" title={`0x${analysis.gatingReceipt.commitmentHex}`}>
+                  commitment 0x{analysis.gatingReceipt.commitmentHex}
                 </div>
 
                 <div className="mt-4">
@@ -1363,8 +1660,26 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
                     </div>
                     {syncedFleet === 0 && (
                       <p className="mt-2 text-[11.5px] text-[#7E8494]">
-                        No fleet nodes are synced, so routes use baseline targets. Connect QPUs in Quantum Compute to route live.
+                        No fleet nodes are synced locally, so routes use baseline targets.
                       </p>
+                    )}
+                    {sse.qpuFleetTelemetry && sse.qpuFleetTelemetry.nodes.length > 0 && (
+                      <div className="mt-3 border-t border-white/[0.06] pt-2.5 font-mono text-[10.5px] tabular-nums">
+                        <div className="mb-1.5 text-[#8E94A4]">
+                          Live SSE Fleet Calibration ({sse.qpuFleetTelemetry.nodes.length} QPUs · top Pareto{' '}
+                          <span className="text-white">{sse.qpuFleetTelemetry.topParetoSystemId}</span>)
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {sse.qpuFleetTelemetry.nodes.slice(0, 4).map((n) => (
+                            <span
+                              key={n.systemId}
+                              className="rounded border border-white/[0.08] bg-[#111319] px-2 py-1 text-[#D4D6DF]"
+                            >
+                              {n.name} · {n.twoQubitFidelityPct}% 2Q · T1 {n.t1Us}µs
+                            </span>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </Disclosure>
                 </div>

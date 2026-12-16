@@ -7,6 +7,7 @@ and emits `artifacts/lean_graph.json` with explicit epistemic tags.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
@@ -21,6 +22,7 @@ FORBIDDEN_TOKENS: Tuple[str, ...] = (
     "Lean.trustCompiler",
     "native_decide",
 )
+FORBIDDEN_AXIOMS: Set[str] = {"sorryAx", "Lean.ofReduceBool", "Lean.trustCompiler"}
 
 DECL_PATTERN = re.compile(
     r"^\s*(?:private\s+)?(theorem|lemma|def|structure|axiom|namespace)\s+([A-Za-z0-9_'.]+)",
@@ -28,6 +30,23 @@ DECL_PATTERN = re.compile(
 )
 IMPORT_PATTERN = re.compile(r"^\s*import\s+([A-Za-z0-9_.]+)", re.MULTILINE)
 PRINT_AXIOMS_PATTERN = re.compile(r"^\s*#print\s+axioms\s+([A-Za-z0-9_.]+)", re.MULTILINE)
+AXIOM_DEPENDS_RE = re.compile(r"'([A-Za-z0-9_.']+)'\s+depends on axioms:\s*\[([^\]]*)\]")
+AXIOM_NONE_RE = re.compile(r"'([A-Za-z0-9_.']+)'\s+does not depend on any axioms")
+
+
+def parse_lean_build_log(log_text: str) -> Dict[str, List[str]]:
+    """Parse real `#print axioms` lines from `lake build` output into `{symbol: [axioms...]}`."""
+    parsed: Dict[str, List[str]] = {}
+    for m in AXIOM_DEPENDS_RE.finditer(log_text):
+        sym = m.group(1)
+        axioms = [a.strip() for a in m.group(2).split(",") if a.strip()]
+        parsed[sym] = axioms
+        parsed[sym.rsplit(".", 1)[-1]] = axioms
+    for m in AXIOM_NONE_RE.finditer(log_text):
+        sym = m.group(1)
+        parsed[sym] = []
+        parsed[sym.rsplit(".", 1)[-1]] = []
+    return parsed
 
 
 def strip_lean_comments(source: str) -> str:
@@ -107,7 +126,7 @@ class LeanGraphLookup:
             n
             for n in self.nodes.values()
             if n.get("kind") in ("theorem", "lemma")
-            and n.get("axiom_tier") == "tier1"
+            and n.get("axiom_tier") in ("tier1", "tier1_constructive", "tier1_classical")
             and n.get("epistemic_mode") == "formally_proved"
         ]
 
@@ -129,7 +148,7 @@ def infer_coverage_tags(module_name: str, decl_name: str) -> List[str]:
         tags.append("q15_mul_no_overflow")
     if "clampstep" in lower or "transition" in lower:
         tags.append("clamped_transition_step")
-    if "ibp" in lower or "relu" in lower:
+    if "ibp" in lower or "relu" in lower or "committee" in lower:
         tags.append("ibp_relu_box")
     if "subeps" in lower or "drift" in lower:
         tags.append("sub_epsilon_drift_guard")
@@ -144,12 +163,27 @@ def infer_coverage_tags(module_name: str, decl_name: str) -> List[str]:
     return tags
 
 
-def export_lean_graph(lean_root: Path, output_path: Optional[Path] = None) -> Dict[str, object]:
+def export_lean_graph(
+    lean_root: Path,
+    output_path: Optional[Path] = None,
+    build_log_path: Optional[Path] = None,
+) -> Dict[str, object]:
     """Scan all `.lean` files under `lean_root/Library` and build `lean_graph_v1`."""
     library_dir = lean_root / "Library"
     lean_files = sorted(library_dir.rglob("*.lean"))
     if not lean_files:
         raise FileNotFoundError(f"No Lean 4 source files found under {library_dir}")
+
+    effective_log_path = build_log_path
+    if effective_log_path is None:
+        candidate = lean_root / "build.log"
+        if candidate.is_file():
+            effective_log_path = candidate
+    build_axioms: Dict[str, List[str]] = (
+        parse_lean_build_log(effective_log_path.read_text(encoding="utf-8"))
+        if effective_log_path is not None and effective_log_path.is_file()
+        else {}
+    )
 
     nodes: List[Dict[str, object]] = []
     edges: List[Dict[str, str]] = []
@@ -173,7 +207,6 @@ def export_lean_graph(lean_root: Path, output_path: Optional[Path] = None) -> Di
             audited_targets.add(target)
 
         is_quarantine = mod == "Library.EmpiricalQuarantine"
-        epistemic_mode = "numerical_scan" if is_quarantine else "formally_proved"
         cleaned = strip_lean_comments(src)
 
         for match in DECL_PATTERN.finditer(cleaned):
@@ -184,6 +217,35 @@ def export_lean_graph(lean_root: Path, output_path: Optional[Path] = None) -> Di
             if kind in ("theorem", "lemma"):
                 statement_hashes[node_id] = stmt_hash
 
+            if is_quarantine:
+                node_epistemic = "numerical_scan"
+                axiom_tier = "quarantined"
+                axioms: Optional[List[str]] = []
+                axiom_source = "quarantine"
+                classical_choice_used: Optional[bool] = False
+            elif kind in ("theorem", "lemma") and (node_id in build_axioms or name in build_axioms):
+                axioms = list(build_axioms.get(node_id, build_axioms[name]))
+                axiom_source = "lean_print_axioms"
+                if any(a in FORBIDDEN_AXIOMS for a in axioms):
+                    node_epistemic = "unverified"
+                    axiom_tier = "unverified"
+                    classical_choice_used = "Classical.choice" in axioms
+                elif "Classical.choice" in axioms:
+                    node_epistemic = "formally_proved"
+                    axiom_tier = "tier1_classical"
+                    classical_choice_used = True
+                else:
+                    node_epistemic = "formally_proved"
+                    axiom_tier = "tier1_constructive"
+                    classical_choice_used = False
+            else:
+                # Without a Lean `#print axioms` build log we do not know whether `omega` used `Classical.choice`.
+                node_epistemic = "formally_proved"
+                axiom_tier = "unaudited_static" if kind in ("theorem", "lemma") else "definition"
+                axioms = None
+                axiom_source = "static_source_scan"
+                classical_choice_used = None
+
             is_nonvacuous = "nonvacu" in mod.lower() or "witness" in name.lower()
             nodes.append(
                 {
@@ -191,9 +253,11 @@ def export_lean_graph(lean_root: Path, output_path: Optional[Path] = None) -> Di
                     "module": mod,
                     "name": name,
                     "kind": kind,
-                    "epistemic_mode": epistemic_mode,
-                    "axiom_tier": "quarantined" if is_quarantine else "tier1",
-                    "axioms": [] if is_quarantine else ["propext", "Quot.sound"],
+                    "epistemic_mode": node_epistemic,
+                    "axiom_tier": axiom_tier,
+                    "axiom_source": axiom_source,
+                    "axioms": axioms,
+                    "classical_choice_used": classical_choice_used,
                     "non_vacuity_witness": is_nonvacuous,
                     "statement_sha256": stmt_hash,
                     "coverage_tags": infer_coverage_tags(mod, name),
@@ -226,9 +290,11 @@ def export_lean_graph(lean_root: Path, output_path: Optional[Path] = None) -> Di
         if mod != "Library.EmpiricalQuarantine" and "Library.EmpiricalQuarantine" in imps
     ]
 
+    theorems = [n for n in nodes if n["kind"] in ("theorem", "lemma") and n["module"] != "Library.EmpiricalQuarantine"]
     graph: Dict[str, object] = {
         "schema_version": "lean_graph_v1",
         "epistemic_mode": "formally_proved",
+        "axiom_audit_mode": "lean_print_axioms" if build_axioms else "static_source_scan",
         "forbidden_tokens_clean": len(forbidden_violations) == 0,
         "forbidden_violations": forbidden_violations,
         "quarantine_isolated": len(quarantine_breaches) == 0,
@@ -236,8 +302,12 @@ def export_lean_graph(lean_root: Path, output_path: Optional[Path] = None) -> Di
         "audited_axiom_targets": sorted(audited_targets),
         "theorem_count": sum(1 for n in nodes if n["kind"] in ("theorem", "lemma")),
         "tier1_count": sum(
-            1 for n in nodes if n["kind"] in ("theorem", "lemma") and n["axiom_tier"] == "tier1"
+            1 for n in theorems if n["axiom_tier"] in ("tier1", "tier1_constructive", "tier1_classical")
         ),
+        "tier1_constructive_count": sum(1 for n in theorems if n["axiom_tier"] == "tier1_constructive"),
+        "tier1_classical_count": sum(1 for n in theorems if n["axiom_tier"] == "tier1_classical"),
+        "unaudited_static_count": sum(1 for n in theorems if n["axiom_tier"] == "unaudited_static"),
+        "unverified_count": sum(1 for n in theorems if n["axiom_tier"] == "unverified"),
         "non_vacuity_witness_count": sum(1 for n in nodes if n["non_vacuity_witness"]),
         "statement_hashes": statement_hashes,
         "nodes": nodes,
@@ -252,10 +322,18 @@ def export_lean_graph(lean_root: Path, output_path: Optional[Path] = None) -> Di
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Export Lean 4 proof graph with optional #print axioms log.")
+    parser.add_argument("--build-log", type=Path, default=None, help="Path to lake build stdout containing #print axioms output.")
+    parser.add_argument("--out", type=Path, default=None, help="Output path for lean_graph.json.")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    result = export_lean_graph(root / "lean", root / "artifacts" / "lean_graph.json")
+    out_path = args.out or (root / "artifacts" / "lean_graph.json")
+    result = export_lean_graph(root / "lean", out_path, build_log_path=args.build_log)
     print(
         f"Exported lean_graph_v1: {result['theorem_count']} theorems, "
-        f"forbidden_clean={result['forbidden_tokens_clean']}, "
-        f"quarantine_isolated={result['quarantine_isolated']}"
+        f"audit={result['axiom_audit_mode']}, "
+        f"constructive={result['tier1_constructive_count']}, "
+        f"classical={result['tier1_classical_count']}, "
+        f"unaudited={result['unaudited_static_count']}, "
+        f"forbidden_clean={result['forbidden_tokens_clean']}"
     )

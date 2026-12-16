@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -1935,7 +1936,7 @@ export async function loadJepaGenome(uid: string): Promise<JepaGenomeCloudDoc | 
       latestReleaseId: String(data.latestReleaseId ?? '').slice(0, 128),
       totalGenerations: clampInt(Number(data.totalGenerations ?? 0), 0, 10_000_000, 0),
       integritySha256: sanitizeSha256(String(data.integritySha256 ?? '')),
-      genomePayloadJson: String(data.genomePayloadJson ?? '{}').slice(0, 16000),
+      genomePayloadJson: String(data.genomePayloadJson ?? '{}').slice(0, 32000),
       updatedAtMs: toMillis(data.updatedAt),
     };
   } catch (error) {
@@ -1954,7 +1955,7 @@ export async function saveJepaGenome(
   const safeLatestReleaseId = String(payload.latestReleaseId || '')
     .replace(/[^a-zA-Z0-9_-]/g, '')
     .slice(0, 128);
-  const safeJson = String(payload.genomePayloadJson || '{}').slice(0, 16000);
+  const safeJson = String(payload.genomePayloadJson || '{}').slice(0, 32000);
   const safeSha = sanitizeSha256(payload.integritySha256);
 
   try {
@@ -2147,4 +2148,329 @@ export async function listLegacyCloudThreads(uid: string): Promise<ChatThreadDoc
       updatedAtMs: toMillis(data.updatedAt),
     };
   });
+}
+
+// --- Startup Firestore Connection Verification ---
+let firestoreConnectionTested = false;
+
+export async function testFirestoreConnection(): Promise<boolean> {
+  if (firestoreConnectionTested) return true;
+  firestoreConnectionTested = true;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+      return false;
+    }
+    // Permission error or missing document still confirms live network connectivity to Firestore.
+    return true;
+  }
+}
+
+// --- 11. Persistent JEPA 8x8 Q15 Action Memory & MPC Checkpoint ---
+export interface JepaActionMemoryCloudDoc {
+  uid: string;
+  schemaVersion: 1;
+  couplingMatrixQ15: number[];
+  actionPriorKeys: string[];
+  mpcExecutions: number;
+  lastBestActionId: string;
+  universeWarmStartSeed: number;
+  integritySha256: string;
+  updatedAtMs: number;
+}
+
+export async function loadJepaActionMemory(uid: string): Promise<JepaActionMemoryCloudDoc | null> {
+  if (!isSafeDocId(uid)) return null;
+  const path = `jepaActionMemory/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'jepaActionMemory', uid));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const rawMatrix = Array.isArray(data.couplingMatrixQ15) ? data.couplingMatrixQ15 : [];
+    if (rawMatrix.length !== 64) return null;
+    const couplingMatrixQ15 = rawMatrix.map((v) => clampInt(Number(v), -32768, 32767, 0));
+    const actionPriorKeys = Array.isArray(data.actionPriorKeys)
+      ? data.actionPriorKeys.slice(0, 48).map((k) => String(k).slice(0, 96))
+      : [];
+    return {
+      uid: String(data.uid ?? uid),
+      schemaVersion: 1,
+      couplingMatrixQ15,
+      actionPriorKeys,
+      mpcExecutions: clampInt(Number(data.mpcExecutions ?? 0), 0, 10_000_000, 0),
+      lastBestActionId: String(data.lastBestActionId ?? '').slice(0, 64),
+      universeWarmStartSeed: clampInt(Number(data.universeWarmStartSeed ?? 0), 0, 2_147_483_647, 0),
+      integritySha256: sanitizeSha256(String(data.integritySha256 ?? '')),
+      updatedAtMs: toMillis(data.updatedAt),
+    };
+  } catch (error) {
+    reportFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export async function saveJepaActionMemory(
+  uid: string,
+  payload: Omit<JepaActionMemoryCloudDoc, 'uid' | 'schemaVersion' | 'updatedAtMs'>,
+): Promise<boolean> {
+  if (!isSafeDocId(uid)) return false;
+  if (!Array.isArray(payload.couplingMatrixQ15) || payload.couplingMatrixQ15.length !== 64) return false;
+  const path = `jepaActionMemory/${uid}`;
+  const ref = doc(db, 'jepaActionMemory', uid);
+  const cleanMatrix = payload.couplingMatrixQ15.map((v) => clampInt(Number(v), -32768, 32767, 0));
+  const cleanPriors = (payload.actionPriorKeys || []).slice(0, 48).map((k) => String(k).slice(0, 96));
+  const cleanMpcExecutions = clampInt(payload.mpcExecutions, 0, 10_000_000, 0);
+  const cleanLastAction = String(payload.lastBestActionId || '').slice(0, 64);
+  const cleanSeed = clampInt(payload.universeWarmStartSeed, 0, 2_147_483_647, 0);
+  const cleanSha = sanitizeSha256(payload.integritySha256);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        couplingMatrixQ15: cleanMatrix,
+        actionPriorKeys: cleanPriors,
+        mpcExecutions: cleanMpcExecutions,
+        lastBestActionId: cleanLastAction,
+        universeWarmStartSeed: cleanSeed,
+        integritySha256: cleanSha,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        uid,
+        schemaVersion: 1,
+        couplingMatrixQ15: cleanMatrix,
+        actionPriorKeys: cleanPriors,
+        mpcExecutions: cleanMpcExecutions,
+        lastBestActionId: cleanLastAction,
+        universeWarmStartSeed: cleanSeed,
+        integritySha256: cleanSha,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (error) {
+    reportFirestoreError(error, OperationType.WRITE, path);
+    return false;
+  }
+}
+
+// --- 12. Owner-Isolated Agent Army Mission Receipts ---
+export interface AgentMissionCloudDoc {
+  id: string;
+  ownerId: string;
+  title: string;
+  domain: WikiDomainId;
+  status: 'queued' | 'running' | 'verified' | 'failed';
+  theoremName: string;
+  repairPasses: number;
+  attackedAssumptions: number;
+  jepaOodBeforeQ15: number;
+  jepaOodAfterQ15: number;
+  receiptSha256: string;
+  summary: string;
+  updatedAtMs: number;
+}
+
+const VALID_MISSION_DOMAINS = new Set<WikiDomainId>([
+  'q15_core',
+  'quantum_control',
+  'dynamical_physics',
+  'robotics_control',
+  'materials_lattice',
+]);
+
+export async function loadAgentMissionsCloud(uid: string): Promise<AgentMissionCloudDoc[]> {
+  if (!isSafeDocId(uid)) return [];
+  const path = 'agentMissions';
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(30));
+    const snap = await getDocs(q);
+    const items: AgentMissionCloudDoc[] = snap.docs.map((d) => {
+      const data = d.data();
+      const domain: WikiDomainId = VALID_MISSION_DOMAINS.has(data.domain as WikiDomainId)
+        ? (data.domain as WikiDomainId)
+        : 'quantum_control';
+      const status =
+        data.status === 'queued' || data.status === 'running' || data.status === 'verified' || data.status === 'failed'
+          ? data.status
+          : 'verified';
+      return {
+        id: d.id,
+        ownerId: String(data.ownerId ?? uid),
+        title: String(data.title ?? 'Agent Mission').slice(0, 160),
+        domain,
+        status,
+        theoremName: String(data.theoremName ?? 'jepa_q15_bound').slice(0, 120),
+        repairPasses: clampInt(Number(data.repairPasses ?? 0), 0, 32, 0),
+        attackedAssumptions: clampInt(Number(data.attackedAssumptions ?? 0), 0, 256, 0),
+        jepaOodBeforeQ15: clampInt(Number(data.jepaOodBeforeQ15 ?? 0), 0, 1_000_000, 0),
+        jepaOodAfterQ15: clampInt(Number(data.jepaOodAfterQ15 ?? 0), 0, 1_000_000, 0),
+        receiptSha256: sanitizeSha256(String(data.receiptSha256 ?? '')),
+        summary: String(data.summary ?? 'Verified mission').slice(0, 320),
+        updatedAtMs: toMillis(data.updatedAt),
+      };
+    });
+    items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    return items;
+  } catch (error) {
+    reportFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function saveAgentMissionCloud(
+  uid: string,
+  mission: Omit<AgentMissionCloudDoc, 'ownerId' | 'updatedAtMs'>,
+): Promise<boolean> {
+  if (!isSafeDocId(uid) || !isSafeDocId(mission.id)) return false;
+  const path = `agentMissions/${mission.id}`;
+  const ref = doc(db, 'agentMissions', mission.id);
+  const domain: WikiDomainId = VALID_MISSION_DOMAINS.has(mission.domain) ? mission.domain : 'quantum_control';
+  const status =
+    mission.status === 'queued' || mission.status === 'running' || mission.status === 'verified' || mission.status === 'failed'
+      ? mission.status
+      : 'verified';
+  const payload = {
+    status,
+    repairPasses: clampInt(mission.repairPasses, 0, 32, 0),
+    attackedAssumptions: clampInt(mission.attackedAssumptions, 0, 256, 0),
+    jepaOodBeforeQ15: clampInt(mission.jepaOodBeforeQ15, 0, 1_000_000, 0),
+    jepaOodAfterQ15: clampInt(mission.jepaOodAfterQ15, 0, 1_000_000, 0),
+    receiptSha256: sanitizeSha256(mission.receiptSha256),
+    summary: (mission.summary || 'Agent mission receipt').trim().slice(0, 320) || 'Agent mission receipt',
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, payload);
+    } else {
+      await setDoc(ref, {
+        id: mission.id,
+        ownerId: uid,
+        title: (mission.title || 'Agent Mission').trim().slice(0, 160) || 'Agent Mission',
+        domain,
+        theoremName: (mission.theoremName || 'jepa_q15_bound').trim().slice(0, 120) || 'jepa_q15_bound',
+        ...payload,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (error) {
+    reportFirestoreError(error, OperationType.WRITE, path);
+    return false;
+  }
+}
+
+// --- 13. Owner-Isolated Batch QIR + Quil Transpilation Job Receipts ---
+export interface BatchTranspileJobCloudDoc {
+  id: string;
+  ownerId: string;
+  name: string;
+  source: string;
+  modality: ModalityKind;
+  status: 'queued' | 'certified' | 'rejected';
+  qirDigestHex: string;
+  quilDigestHex: string;
+  qirLatencyNs: number;
+  quilLatencyNs: number;
+  batchManifestSha256: string;
+  updatedAtMs: number;
+}
+
+export async function loadBatchTranspileJobsCloud(uid: string): Promise<BatchTranspileJobCloudDoc[]> {
+  if (!isSafeDocId(uid)) return [];
+  const path = 'batchTranspileJobs';
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(30));
+    const snap = await getDocs(q);
+    const items: BatchTranspileJobCloudDoc[] = snap.docs.map((d) => {
+      const data = d.data();
+      const modality: ModalityKind =
+        data.modality === 'superconducting_50q' ||
+        data.modality === 'trapped_ion_32q' ||
+        data.modality === 'neutral_atom_64q'
+          ? data.modality
+          : 'superconducting_50q';
+      const status =
+        data.status === 'queued' || data.status === 'certified' || data.status === 'rejected'
+          ? data.status
+          : 'certified';
+      return {
+        id: d.id,
+        ownerId: String(data.ownerId ?? uid),
+        name: String(data.name ?? 'Batch Circuit').slice(0, 120),
+        source: String(data.source ?? '// OpenQASM 3.0').slice(0, 8000),
+        modality,
+        status,
+        qirDigestHex: sanitizeWindowHash(data.qirDigestHex),
+        quilDigestHex: sanitizeWindowHash(data.quilDigestHex),
+        qirLatencyNs: clampInt(Number(data.qirLatencyNs ?? 0), 0, 1_000_000_000, 0),
+        quilLatencyNs: clampInt(Number(data.quilLatencyNs ?? 0), 0, 1_000_000_000, 0),
+        batchManifestSha256: sanitizeSha256(String(data.batchManifestSha256 ?? '')),
+        updatedAtMs: toMillis(data.updatedAt),
+      };
+    });
+    items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    return items;
+  } catch (error) {
+    reportFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function saveBatchTranspileJobCloud(
+  uid: string,
+  job: Omit<BatchTranspileJobCloudDoc, 'ownerId' | 'updatedAtMs'>,
+): Promise<boolean> {
+  if (!isSafeDocId(uid) || !isSafeDocId(job.id)) return false;
+  const path = `batchTranspileJobs/${job.id}`;
+  const ref = doc(db, 'batchTranspileJobs', job.id);
+  const modality: ModalityKind =
+    job.modality === 'superconducting_50q' ||
+    job.modality === 'trapped_ion_32q' ||
+    job.modality === 'neutral_atom_64q'
+      ? job.modality
+      : 'superconducting_50q';
+  const status =
+    job.status === 'queued' || job.status === 'certified' || job.status === 'rejected'
+      ? job.status
+      : 'certified';
+  const updateFields = {
+    status,
+    qirDigestHex: sanitizeWindowHash(job.qirDigestHex),
+    quilDigestHex: sanitizeWindowHash(job.quilDigestHex),
+    qirLatencyNs: clampInt(job.qirLatencyNs, 0, 1_000_000_000, 0),
+    quilLatencyNs: clampInt(job.quilLatencyNs, 0, 1_000_000_000, 0),
+    batchManifestSha256: sanitizeSha256(job.batchManifestSha256),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, updateFields);
+    } else {
+      await setDoc(ref, {
+        id: job.id,
+        ownerId: uid,
+        name: (job.name || 'Batch Circuit').trim().slice(0, 120) || 'Batch Circuit',
+        source: (job.source || '// OpenQASM 3.0').slice(0, 8000) || '// OpenQASM 3.0',
+        modality,
+        ...updateFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (error) {
+    reportFirestoreError(error, OperationType.WRITE, path);
+    return false;
+  }
 }

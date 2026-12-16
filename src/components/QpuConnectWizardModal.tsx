@@ -101,13 +101,65 @@ const PROVIDER_OPTIONS: ProviderOption[] = [
   {
     id: 'google_quantum',
     name: 'Google Quantum AI',
-    hardwareLabel: 'Willow 105Q Surface-Code',
+    hardwareLabel: 'Willow 105Q · Willow 72Q · Sycamore 70Q/53Q',
     defaultBackendId: 'google_willow_105q',
     modality: 'superconducting_50q',
     category: 'superconducting',
     qubitCapacity: 105,
     endpointUrl: 'https://quantumai.google/',
-    calibrationNote: 'T1 ~68µs · 2Q err 0.33%',
+    calibrationNote: 'T1 ~68–98µs · 2Q err 0.26–0.62%',
+    nodeProfiles: [
+      {
+        backendId: 'google_willow_105q',
+        label: 'Willow · 105Q Flagship',
+        architecture: '105Q 2D Surface-Code (d=7)',
+        qubitCapacity: 105,
+        calibrationNote: 'T1 ~98µs · 2Q 0.28% · 1.1µs cycle',
+        nativeGates: 'CZ, iSWAP-like, PhasedXZ',
+        t1Us: 98,
+        gateErr2Q: 0.0028,
+      },
+      {
+        backendId: 'google_willow_72q',
+        label: 'Willow · 72Q QEC d=5',
+        architecture: '72Q Real-Time Surface-Code',
+        qubitCapacity: 72,
+        calibrationNote: 'T1 ~89µs · 2Q 0.26%',
+        nativeGates: 'CZ, iSWAP-like, PhasedXZ',
+        t1Us: 89,
+        gateErr2Q: 0.0026,
+      },
+      {
+        backendId: 'google_sycamore_70q',
+        label: 'Sycamore · 70Q Gen-2',
+        architecture: '70Q Tunable Coupler Grid',
+        qubitCapacity: 70,
+        calibrationNote: 'T1 ~26µs · 2Q 0.48%',
+        nativeGates: 'Sycamore, SQRT_ISWAP, PhasedXZ',
+        t1Us: 26,
+        gateErr2Q: 0.0048,
+      },
+      {
+        backendId: 'google_sycamore_53q',
+        label: 'Sycamore · 53Q Weber/Rainbow',
+        architecture: '53Q 2D Transmon Grid',
+        qubitCapacity: 53,
+        calibrationNote: 'T1 ~20µs · 2Q 0.62%',
+        nativeGates: 'Sycamore, SQRT_ISWAP, PhasedXZ',
+        t1Us: 20,
+        gateErr2Q: 0.0062,
+      },
+      {
+        backendId: 'google_bristlecone_72q',
+        label: 'Bristlecone · 72Q Research',
+        architecture: '72Q 9×8 Square Lattice',
+        qubitCapacity: 72,
+        calibrationNote: 'T1 ~18µs · 2Q 0.85%',
+        nativeGates: 'CZ, PhasedXZ',
+        t1Us: 18,
+        gateErr2Q: 0.0085,
+      },
+    ],
   },
   {
     id: 'ibm',
@@ -825,11 +877,14 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
       onClick={onClose}
     >
       <div
-        className="wb-lightbox-surface flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border sm:rounded-2xl"
+        className="wb-lightbox-surface relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        <div aria-hidden="true" className="wb-modal-blur-a" />
+        <div aria-hidden="true" className="wb-modal-blur-b" />
+
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:items-center sm:px-6 sm:py-4">
+        <div className="relative z-10 flex items-start justify-between gap-3 border-b border-white/[0.08] bg-[#0D1018]/45 px-4 py-3.5 sm:items-center sm:px-6 sm:py-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-base sm:text-lg font-semibold tracking-tight text-white">

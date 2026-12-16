@@ -201,3 +201,136 @@ export function jepaBatchClosedLoopCpu(
   const digestHex = digestWords.map((w) => (w >>> 0).toString(16).padStart(8, '0')).join('');
   return { predQ15, sqErrQ15, subEpsAccumQ15, divergeMask, resyncMask, digestWords, digestHex };
 }
+
+/**
+ * Exact BigInt Q15 arithmetic matching `Lean` `Library.Core.Q15Bounds` for unbounded AST evaluation
+ * in `server/leanCompilerRepair.ts` without duplicating Q15 logic outside `engine/q15.ts`.
+ */
+export const Q15_MIN_BIG = -32768n;
+export const Q15_MAX_BIG = 32767n;
+export const Q15_SCALE_BIG = 32768n;
+export const Q15_HALF_BIG = 16384n;
+
+export function floorDivBigInt(a: bigint, b: bigint): bigint {
+  if (b === 0n) return 0n;
+  const q = a / b;
+  const r = a % b;
+  if (r !== 0n && (r < 0n) !== (b < 0n)) return q - 1n;
+  return q;
+}
+
+export function clampQ15Big(x: bigint): bigint {
+  if (x < Q15_MIN_BIG) return Q15_MIN_BIG;
+  if (x > Q15_MAX_BIG) return Q15_MAX_BIG;
+  return x;
+}
+
+export function mulQ15Big(a: bigint, b: bigint): bigint {
+  const ca = clampQ15Big(a);
+  const cb = clampQ15Big(b);
+  return clampQ15Big(floorDivBigInt(ca * cb + Q15_HALF_BIG, Q15_SCALE_BIG));
+}
+
+export function clampStepQ15Big(pred: bigint, target: bigint, alpha: bigint): bigint {
+  const diff = clampQ15Big(target - pred);
+  const delta = mulQ15Big(diff, alpha);
+  return clampQ15Big(pred + delta);
+}
+
+/**
+ * Proved worst-case number of `clampStepQ15` ticks required to contract from any
+ * `(pred, target) ∈ [-32768, 32767]²` (max initial gap 65535) down to `|target - pred| ≤ epsQ15`.
+ *
+ * Matches Lean `provedMaxResyncTicks` / `clampStepQ15_half_gap`:
+ * for `alphaQ15 ≥ 16384`, at most 2 steps reduce gap `65535 → ≤ 32767`, and each
+ * subsequent step at least halves the gap (`2 * |target - step| ≤ |target - pred|`).
+ */
+export function provedMaxResyncTicks(epsQ15: number, alphaQ15 = Q15_HALF): number {
+  const eps = Math.max(1, clampQ15(epsQ15, 1, Q15_MAX));
+  const alpha = Math.max(1024, clampQ15(alphaQ15, 1024, Q15_MAX));
+  let gap = Q15_MAX - Q15_MIN; // 65535 worst-case gap
+  let ticks = 0;
+  while (gap > eps && ticks < 256) {
+    const posStep = mulQ15(clampQ15(gap), alpha);
+    const negStep = -mulQ15(-clampQ15(gap), alpha);
+    const worstStep = Math.min(posStep, negStep);
+    if (worstStep <= 0) {
+      // At gap === 1 and alpha === 16384, negative rounding holds gap at 1 unless eps >= 1
+      return gap <= 1 && eps >= 1 ? Math.max(1, ticks) : 256;
+    }
+    gap -= worstStep;
+    ticks += 1;
+  }
+  return Math.max(1, ticks);
+}
+
+export interface Q15CommitteeEvaluation {
+  memberPredictionsQ15: number[];
+  loQ15: number;
+  hiQ15: number;
+  meanQ15: number;
+  /** Interval width `hiQ15 - loQ15`. By interval propagation, whenever `target ∈ [loQ15, hiQ15]`, every member's error `|pred_k - target| ≤ spreadQ15`. */
+  spreadQ15: number;
+  certifiedMaxMemberErrorQ15: number;
+}
+
+/**
+ * Evaluates a committee of K Q15 predictors and computes its certified disagreement spread.
+ * Matches Lean `committeeSpreadQ15` and theorem `committeeSpread_bounds_error`.
+ */
+export function evaluateQ15Committee(memberPredictionsQ15: readonly number[]): Q15CommitteeEvaluation {
+  if (memberPredictionsQ15.length === 0) {
+    return {
+      memberPredictionsQ15: [],
+      loQ15: 0,
+      hiQ15: 0,
+      meanQ15: 0,
+      spreadQ15: 0,
+      certifiedMaxMemberErrorQ15: 0,
+    };
+  }
+  const clamped = memberPredictionsQ15.map((p) => clampQ15(p));
+  let lo = Q15_MAX;
+  let hi = Q15_MIN;
+  let sum = 0;
+  for (const p of clamped) {
+    if (p < lo) lo = p;
+    if (p > hi) hi = p;
+    sum += p;
+  }
+  const spread = Math.max(0, hi - lo);
+  return {
+    memberPredictionsQ15: clamped,
+    loQ15: lo,
+    hiQ15: hi,
+    meanQ15: clampQ15(Math.round(sum / clamped.length)),
+    spreadQ15: spread,
+    certifiedMaxMemberErrorQ15: spread,
+  };
+}
+
+export interface CommitteeActiveSample<T = number> {
+  id: T;
+  committee: Q15CommitteeEvaluation;
+}
+
+/**
+ * Active-learning sample selector ranked strictly by descending certified Q15 committee spread.
+ */
+export function selectCommitteeActiveSamples<T>(
+  candidates: ReadonlyArray<{ id: T; memberPredictionsQ15: readonly number[] }>,
+  budget: number,
+  minSpreadQ15 = 0,
+): Array<CommitteeActiveSample<T>> {
+  const cap = Math.max(0, Math.trunc(budget));
+  if (cap === 0) return [];
+  return candidates
+    .map((c) => ({
+      id: c.id,
+      committee: evaluateQ15Committee(c.memberPredictionsQ15),
+    }))
+    .filter((item) => item.committee.spreadQ15 >= minSpreadQ15)
+    .sort((a, b) => b.committee.spreadQ15 - a.committee.spreadQ15)
+    .slice(0, cap);
+}
+

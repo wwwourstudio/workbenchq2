@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Dices, Dumbbell, Gem, Link2, LogIn, RotateCcw } from 'lucide-react';
+import { Dices, Dumbbell, Gem, Link2, LogIn, RotateCcw, Sparkles } from 'lucide-react';
 import {
   describeLaws,
   gymKernelProposal,
@@ -11,6 +11,7 @@ import {
   type UniverseSpec,
 } from '../../engine/universeGym';
 import type { UniverseLink } from '../../engine/surpriseSpacetime';
+import { jepaFunctionBus } from '../../engine/jepaFunctionBus';
 import { Button, Segmented } from '../neural/NeuralUi';
 import { submitKernelProposal } from '../../services/kernelProposals';
 
@@ -52,6 +53,21 @@ export const UniverseGymPanel: React.FC<UniverseGymPanelProps> = ({
   const proposalRun = useMemo(() => pickGymProposalRun(runs), [runs]);
   const [proposing, setProposing] = useState(false);
   const [proposalNote, setProposalNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [warmStarting, setWarmStarting] = useState(false);
+  const [warmStartNote, setWarmStartNote] = useState<string | null>(null);
+
+  const handleWarmStartJepa = async () => {
+    if (!universe || warmStarting) return;
+    setWarmStarting(true);
+    try {
+      const plan = await jepaFunctionBus.applyUniverseLawWarmStart(universe.laws, universe.seed);
+      setWarmStartNote(
+        `JEPA 8×8 warm-started (${universe.code}) → MPC best: ${plan.bestCandidate.label} (−${plan.bestCandidate.energyDropPct}% energy)`,
+      );
+    } finally {
+      setWarmStarting(false);
+    }
+  };
 
   const proposeKernel = async () => {
     if (!proposalRun || !envelope || proposing) return;
@@ -124,7 +140,21 @@ export const UniverseGymPanel: React.FC<UniverseGymPanelProps> = ({
           <Button size="sm" icon={<Dices className="h-3.5 w-3.5" />} onClick={() => onLoadUniverse(randomUniverseSeed())} disabled={running}>
             New universe
           </Button>
+          {universe && (
+            <Button
+              size="sm"
+              busy={warmStarting}
+              icon={<Sparkles className="h-3.5 w-3.5" />}
+              onClick={() => void handleWarmStartJepa()}
+              disabled={running}
+            >
+              Warm-Start JEPA 8×8
+            </Button>
+          )}
         </div>
+        {warmStartNote && (
+          <div className="mt-1.5 font-mono text-[10.5px] text-emerald-300">{warmStartNote}</div>
+        )}
         {codeError && <div className="mt-1.5 text-[11px] text-rose-300">{codeError}</div>}
       </div>
 

@@ -1,4 +1,5 @@
 import { parseQasmToGrid } from './transpiler.ts';
+import { runQasmRichardsonZne } from './quantumSolver.ts';
 import type { CircuitGateKind, CircuitGateOp, ModalityKind } from '../types/workbench.ts';
 
 const ROT_GATES = new Set<CircuitGateKind>([
@@ -19,7 +20,7 @@ const SELF_INVERSE_2Q = new Set<CircuitGateKind>(['CX', 'CZ', 'SWAP']);
 const DIAGONAL_1Q = new Set<CircuitGateKind>(['Z', 'S', 'Sdg', 'T', 'Tdg', 'Rz', 'P', 'U1']);
 const THREE_QUBIT_GATES = new Set<CircuitGateKind>(['CCX', 'CSWAP']);
 
-export type QirMitigationMode = 'dd_zne' | 'dd_only' | 'zne_only';
+export type QirMitigationMode = 'dd_zne' | 'dd_only' | 'zne_only' | 'display_sharpening';
 export type QirLoopUnrollMode = 'full' | 'partial_4x' | 'off';
 export type QirInlineMode = 'aggressive' | 'threshold' | 'outlined';
 
@@ -1433,7 +1434,7 @@ function optimizeAndMitigateOps(
   const rawFidelityPct = Number(Math.max(40, (1 - rawInfidelity) * 100).toFixed(2));
 
   let mitigatedInfidelity = rawInfidelity;
-  if (mitigationCfg.enabled) {
+  if (mitigationCfg.enabled && mitigationCfg.mitigationMode !== 'display_sharpening') {
     const ddSuppression =
       useDd ? (idleGapsProtected > 0 ? 0.42 : 0.16) * (crosstalk ? 1.15 : 1.0) : 0;
     const zneSuppression =
@@ -1450,7 +1451,9 @@ function optimizeAndMitigateOps(
   const mitigatedFidelityPct = Number(Math.max(40, (1 - mitigatedInfidelity) * 100).toFixed(2));
   const fidelityGainPct = Number(Math.max(0, mitigatedFidelityPct - rawFidelityPct).toFixed(2));
   const jitterRejectionDb =
-    mitigationCfg.enabled && mitigatedInfidelity > 0
+    mitigationCfg.enabled &&
+    mitigationCfg.mitigationMode !== 'display_sharpening' &&
+    mitigatedInfidelity > 0
       ? Number(
           Math.max(0.4, 10 * Math.log10(Math.max(1.01, rawInfidelity / mitigatedInfidelity))).toFixed(1),
         )
@@ -1875,44 +1878,77 @@ export function compileOpenQasmToLlvmIr(
 }
 
 /**
- * Applies real-time noise gating & ZNE/readout sharpening to bitstring telemetry
- * to suppress low-fidelity quantum jitter tails when mitigation is enabled.
+ * Visual-only histogram contrast emphasis ("display sharpening").
+ * Never used in reported fidelities, expectation values, or scientific results.
+ */
+export function applyDisplaySharpeningForChart(
+  rows: Array<{ bitstring: string; probability: number; shotCount: number }>,
+  shots: number,
+  contrastGamma = 1.18,
+): Array<{ bitstring: string; probability: number; shotCount: number; filteredJitter: boolean; displayOnly: boolean }> {
+  if (rows.length === 0) return [];
+  const weights = rows.map((r) => Math.pow(Math.max(0, r.probability), contrastGamma));
+  const sum = weights.reduce((acc, v) => acc + v, 0);
+  if (sum <= 1e-12) {
+    return rows.map((r) => ({ ...r, filteredJitter: false, displayOnly: true }));
+  }
+  return rows.map((r, i) => {
+    const probability = weights[i] / sum;
+    return {
+      bitstring: r.bitstring,
+      probability,
+      shotCount: Math.round(probability * shots),
+      filteredJitter: false,
+      displayOnly: true,
+    };
+  });
+}
+
+/**
+ * Applies physical 3-point Richardson Zero-Noise Extrapolation (gate folding at λ = 1, 3, 5)
+ * when ZNE is enabled and `qasmSource` is provided. Does not drop outcomes or apply power-law sharpening.
+ * Display-only contrast sharpening is segregated to `mitigationMode === 'display_sharpening'`.
  */
 export function mitigateBitstringDistribution(
   rows: Array<{ bitstring: string; probability: number; shotCount: number }>,
   shots: number,
   mitigation: QirNoiseMitigationReport,
-): Array<{ bitstring: string; probability: number; shotCount: number; filteredJitter: boolean }> {
+  qasmSource?: string,
+): Array<{ bitstring: string; probability: number; shotCount: number; filteredJitter: boolean; displayOnly?: boolean }> {
   if (!mitigation.enabled || rows.length === 0) {
     return rows.map((r) => ({ ...r, filteredJitter: false }));
   }
 
-  const probFloor = Math.min(0.12, Math.max(0.008, mitigation.jitterThresholdRad * 0.38));
-  const sharpenExp =
-    mitigation.mitigationMode === 'dd_zne'
-      ? 1.18
-      : mitigation.mitigationMode === 'zne_only'
-        ? 1.14
-        : 1.08;
+  if (mitigation.mitigationMode === 'display_sharpening') {
+    return applyDisplaySharpeningForChart(rows, shots);
+  }
 
-  const kept = rows.map((r) => {
-    const isJitter = r.probability < probFloor;
-    const adj = isJitter ? 0 : Math.pow(r.probability, sharpenExp);
-    return { ...r, adj, filteredJitter: isJitter };
-  });
+  const useZne =
+    (mitigation.mitigationMode === 'dd_zne' || mitigation.mitigationMode === 'zne_only') &&
+    typeof qasmSource === 'string' &&
+    qasmSource.trim().length > 0;
 
-  const sum = kept.reduce((acc, r) => acc + r.adj, 0);
-  if (sum <= 1e-9) {
+  if (!useZne || !qasmSource) {
     return rows.map((r) => ({ ...r, filteredJitter: false }));
   }
 
-  return kept.map((r) => {
-    const probability = r.adj / sum;
+  const zne = runQasmRichardsonZne(qasmSource);
+  const zneWeights = rows.map((r) => {
+    const idx = parseInt(r.bitstring, 2);
+    return Number.isFinite(idx) && idx >= 0 && idx < zne.extrapolatedProbabilities.length
+      ? zne.extrapolatedProbabilities[idx]
+      : Math.max(0, r.probability);
+  });
+  const totalSubset = zneWeights.reduce((acc, p) => acc + p, 0);
+  const scale = totalSubset > 1e-12 ? Math.min(1, totalSubset) / totalSubset : 0;
+
+  return rows.map((r, i) => {
+    const probability = totalSubset > 1e-12 ? zneWeights[i] * scale : r.probability;
     return {
       bitstring: r.bitstring,
       probability,
       shotCount: Math.round(probability * shots),
-      filteredJitter: r.filteredJitter,
+      filteredJitter: false,
     };
   });
 }

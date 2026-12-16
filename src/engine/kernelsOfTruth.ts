@@ -269,7 +269,7 @@ export function parseKernelTarget(x: unknown): KernelTarget | null {
 }
 
 /** Where a proposal came from. It becomes a `from-...` tag on the open kernel. */
-export type KernelProposalSource = 'universe_gym' | 'manual';
+export type KernelProposalSource = 'universe_gym' | 'manual' | 'mesh_chaos_drill';
 
 /**
  * What a producer may send to open a kernel: a short public summary and a checkable target.

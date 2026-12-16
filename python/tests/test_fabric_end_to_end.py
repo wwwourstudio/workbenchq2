@@ -160,13 +160,29 @@ class Stage3And4AgentJepaAndReceiptTests(unittest.TestCase):
             "weights_q15": weights,
             "digest_hex": res["digest_hex"],
             "sealed_window_hash": res["sealed_window_hash"],
+            "signer_pubkey_hex": res["signer_pubkey_hex"],
+            "window_sig_hex": res["window_sig_hex"],
         }
-        check = verify_and_resolve_window_hash(receipt)
+        check = verify_and_resolve_window_hash(
+            receipt, expected_pubkey_hex=str(res["signer_pubkey_hex"])
+        )
         self.assertTrue(check["valid"])
+        self.assertTrue(check["signature_valid"])
 
         # Tamper 1 character -> must fail closed
         tampered = dict(receipt, digest_hex="f" * 64)
         self.assertFalse(verify_and_resolve_window_hash(tampered)["valid"])
+
+        # Forge/flip 1 bit of Ed25519 signature -> must fail closed even if digest & seal match
+        bad_sig_char = "0" if str(res["window_sig_hex"])[0] != "0" else "1"
+        tampered_sig = dict(receipt, window_sig_hex=bad_sig_char + str(res["window_sig_hex"])[1:])
+        sig_check = verify_and_resolve_window_hash(tampered_sig)
+        self.assertFalse(sig_check["valid"])
+        self.assertFalse(sig_check["signature_valid"])
+
+        # Missing signature -> must fail closed
+        unsigned = {k: v for k, v in receipt.items() if k not in ("signer_pubkey_hex", "window_sig_hex")}
+        self.assertFalse(verify_and_resolve_window_hash(unsigned)["valid"])
 
         # Benford audit smoke test
         bf = benford_leading_digit_audit([123, 245, 312, 489, 512, 198, 165, 290, 740, 812])
@@ -273,6 +289,64 @@ class Stage3And4AgentJepaAndReceiptTests(unittest.TestCase):
         )
         self.assertFalse(promo["promoted"])
         self.assertEqual(promo["action"], "rolled_back_to_active")
+
+    def test_lean_build_log_axiom_tiers_and_convergence_and_committee(self) -> None:
+        import tempfile
+        from export_lean_graph import parse_lean_build_log
+        from q15_core import (
+            clamp_step_q15,
+            evaluate_q15_committee,
+            proved_max_resync_ticks,
+            select_committee_active_samples,
+        )
+
+        # 1. Distinguish tier1_constructive vs tier1_classical vs unverified from real `#print axioms`
+        sample_log = "\n".join([
+            "'Library.Core.Q15Bounds.clampQ15_bounded' depends on axioms: [propext, Quot.sound]",
+            "'Library.Core.Q15Bounds.mulQ15_no_i32_overflow' depends on axioms: [propext, Classical.choice, Quot.sound]",
+            "'Library.VerifiedCandidates.q15_corner_extremes_bounded' depends on axioms: [propext, sorryAx]",
+        ])
+        parsed = parse_lean_build_log(sample_log)
+        self.assertIn("clampQ15_bounded", parsed)
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = Path(tmp) / "build.log"
+            log_file.write_text(sample_log, encoding="utf-8")
+            graph = export_lean_graph(ROOT / "lean", build_log_path=log_file)
+            self.assertEqual(graph["axiom_audit_mode"], "lean_print_axioms")
+            by_name = {n["name"]: n for n in graph["nodes"]}  # type: ignore[index]
+            self.assertEqual(by_name["clampQ15_bounded"]["axiom_tier"], "tier1_constructive")
+            self.assertFalse(by_name["clampQ15_bounded"]["classical_choice_used"])
+            self.assertEqual(by_name["mulQ15_no_i32_overflow"]["axiom_tier"], "tier1_classical")
+            self.assertTrue(by_name["mulQ15_no_i32_overflow"]["classical_choice_used"])
+            self.assertEqual(by_name["q15_corner_extremes_bounded"]["axiom_tier"], "unverified")
+            self.assertEqual(by_name["clampQ15_monotone"]["axiom_tier"], "unaudited_static")
+
+        # 2. Proved max_resync_ticks bound brings worst-case corners within eps in <= ticks steps
+        for eps in (1, 64, 128, 320, 1024):
+            for alpha in (16384, 24576, 32767):
+                budget = proved_max_resync_ticks(eps, alpha)
+                for pred, tgt in ((Q15_MIN, Q15_MAX), (Q15_MAX, Q15_MIN)):
+                    cur = pred
+                    for _ in range(budget):
+                        cur = clamp_step_q15(cur, tgt, alpha)
+                    self.assertLessEqual(abs(tgt - cur), eps)
+
+        # 3. Committee interval & spread-bounds-error theorem + active sample selection
+        preds = [4096, 8192, 6400]
+        target = 5200
+        comm = evaluate_q15_committee(preds)
+        self.assertEqual(comm["lo_q15"], 4096)
+        self.assertEqual(comm["hi_q15"], 8192)
+        self.assertEqual(comm["spread_q15"], 4096)
+        for p in preds:
+            self.assertLessEqual(abs(p - target), int(comm["spread_q15"]))  # type: ignore[arg-type]
+
+        picked = select_committee_active_samples(
+            [("low_spread", [100, 110, 105]), ("high_spread", [-4000, 2000, 100]), ("mid_spread", [0, 500, 250])],
+            budget=2,
+            min_spread_q15=100,
+        )
+        self.assertEqual([item["id"] for item in picked], ["high_spread", "mid_spread"])
 
 
 if __name__ == "__main__":

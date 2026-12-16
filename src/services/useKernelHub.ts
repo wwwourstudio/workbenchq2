@@ -4,6 +4,7 @@
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import type { PublicKernel } from '../engine/kernelsOfTruth.ts';
+import { liveSseClient } from '../engine/liveSseClient.ts';
 import { listCandidates, listKernels, onCandidatesChanged, type KernelCandidate } from './kernelsService.ts';
 
 export interface HubState {
@@ -51,6 +52,7 @@ const listeners = new Set<() => void>();
 let subscribers = 0;
 let timer: number | null = null;
 let unsubCandidates: (() => void) | null = null;
+let unsubSseKernels: (() => void) | null = null;
 
 function set(patch?: Partial<HubState> | null): void {
   const safePatch = patch && typeof patch === 'object' ? patch : {};
@@ -106,6 +108,15 @@ function start(): void {
   }
 
   void refreshKernelHub();
+  unsubSseKernels = liveSseClient.onTopic('kernels', (evt) => {
+    const incoming = evt.payload?.kernel as PublicKernel | undefined;
+    if (incoming && typeof incoming.id === 'string') {
+      const existing = state.kernels.filter((k) => k.id !== incoming.id);
+      set({ kernels: normalizeKernels([incoming, ...existing]), loaded: true, offline: false });
+    } else {
+      void refreshKernelHub();
+    }
+  });
   timer = window.setInterval(() => {
     if (document.visibilityState === 'visible') void refreshKernelHub();
   }, POLL_MS);
@@ -116,6 +127,8 @@ function stop(): void {
   timer = null;
   unsubCandidates?.();
   unsubCandidates = null;
+  unsubSseKernels?.();
+  unsubSseKernels = null;
 }
 
 function subscribe(listener: () => void): () => void {

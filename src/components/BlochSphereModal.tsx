@@ -412,13 +412,16 @@ export const BlochSphereModal: React.FC<BlochSphereModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="wb-lightbox-surface flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-xl"
+        className="wb-lightbox-surface relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="3D Bloch Sphere Qubit Inspector"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] px-4 py-3.5 sm:px-5 sm:py-4">
+        <div aria-hidden="true" className="wb-modal-blur-a" />
+        <div aria-hidden="true" className="wb-modal-blur-b" />
+
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#0D1018]/45 px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="min-w-0 flex-1">
             <h2 className="font-display text-sm sm:text-base font-semibold text-white">
               3D Optical Bloch Gimbal — Physical q[{selectedQubitId}] (Logical q[{logicalIdx}])

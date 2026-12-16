@@ -188,7 +188,7 @@ export const MissionQueuePanel: React.FC<MissionQueuePanelProps> = ({
               queued.map((m, idx) => (
                 <div
                   key={m.id}
-                  className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 ${
+                  className={`wb-studio-card flex items-center justify-between gap-3 rounded-lg border px-3 py-2 ${
                     m.state === 'running'
                       ? 'border-[#ff4d00]/55 bg-[#ff4d00]/[0.09]'
                       : 'border-white/[0.07] bg-[#111319]'

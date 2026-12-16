@@ -9,8 +9,8 @@
  * histories move together (Pearson correlation over the recent frames). This is a classical
  * correlation, used as an ER=EPR-inspired picture: it is not quantum entanglement.
  */
-import type { TileFrame4D } from '../types/workbench';
-import { clampQ15, decodeResidual3, encodeResidual3, RESIDUAL3_SILENT } from './q15';
+import type { TileFrame4D } from '../types/workbench.ts';
+import { clampQ15, decodeResidual3, encodeResidual3, RESIDUAL3_SILENT } from './q15.ts';
 
 export interface SurpriseLink {
   tileA: number;

@@ -28,6 +28,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -50,7 +51,9 @@ import {
   MODULE_DISPLAY_NAMES,
   STUDIO_MODULE_IDS,
 } from '../engine/jepaModuleRegistry';
+import { liveSseClient, useLiveSseClient } from '../engine/liveSseClient';
 import { useJepaEvolutionSnapshot } from './JepaModuleShell';
+import { SleekAccordion } from './neural/NeuralUi';
 import {
   StudioPanelExpandButton,
   StudioQirTelemetryModal,
@@ -132,6 +135,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
   onNavigateModule,
 }) => {
   const snapshot = useJepaEvolutionSnapshot();
+  const sse = useLiveSseClient();
   const [workspaceMode, setWorkspaceMode] = useState<ReleasesWorkspaceMode>('snapshots');
   const [guideOpen, setGuideOpen] = useState<boolean>(() => {
     try {
@@ -165,6 +169,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
   const [summaryDraft, setSummaryDraft] = useState('');
   const [selectedCherryModules, setSelectedCherryModules] = useState<StudioModuleId[]>([]);
   const [serverCyclePending, setServerCyclePending] = useState(false);
+  const [chainDiagnosePending, setChainDiagnosePending] = useState(false);
   const [copiedFlag, setCopiedFlag] = useState<'sha' | 'md' | 'json' | null>(null);
   const [confirmAction, setConfirmAction] = useState<
     | null
@@ -374,9 +379,46 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
         text:
           res.changesCount > 0
             ? `Express JEPA recorded ${res.changesCount} new server-side autonomous change${res.changesCount === 1 ? '' : 's'}.`
-            : 'Express JEPA evaluated all 5 API domains — all routes nominal within immutable security floors.',
+            : 'Express JEPA evaluated all 11 API domains — all routes nominal within immutable security floors.',
       });
     }
+  };
+
+  const handleSync11Domains = async () => {
+    if (serverCyclePending) return;
+    setServerCyclePending(true);
+    await Promise.all([
+      jepaModuleEvolution.fetchBackendTelemetry(),
+      liveSseClient.refreshAgentMissions(),
+    ]);
+    setServerCyclePending(false);
+    setFeedback({
+      tone: 'ok',
+      text: 'Synchronized all 11 Express API domain telemetries & server Agent Army missions.',
+    });
+  };
+
+  const handleDiagnoseChain = async () => {
+    if (chainDiagnosePending) return;
+    setChainDiagnosePending(true);
+    const mission = await liveSseClient.createServerAgentMission({
+      title: `Audit Release Hash Chain (${snapshot.chainBrokenAtId ?? 'head'})`,
+      domain: 'q15_core',
+      prompt: `Hash chain break flagged at release ${snapshot.chainBrokenAtId ?? 'unknown'}. Verify canonical SHA-256 parent links across ${snapshot.releases.length} snapshots.`,
+      autoRun: true,
+    });
+    setChainDiagnosePending(false);
+    setFeedback(
+      mission
+        ? {
+            tone: 'ok',
+            text: `JEPA Agent Army mission #${mission.id.slice(0, 8)} ${mission.status} — inspecting chain break ${snapshot.chainBrokenAtId ?? 'head'}.`,
+          }
+        : {
+            tone: 'err',
+            text: 'Could not reach /api/agents/missions — inspect Compare vs. Live locally.',
+          },
+    );
   };
 
   const toggleCherryModule = (modId: StudioModuleId) => {
@@ -951,6 +993,36 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
             </button>
           </div>
         </form>
+      )}
+
+      {/* Integrity Warning & 1-Click JEPA Chain Diagnostics */}
+      {!snapshot.chainValid && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/[0.08] px-4 py-3 text-xs text-rose-200">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>
+              SHA-256 parent chain integrity mismatch{snapshot.chainBrokenAtId ? ` near release ${snapshot.chainBrokenAtId.slice(0, 12)}` : ''}. Dispatch JEPA diagnostics or run a local re-audit.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={chainDiagnosePending}
+              onClick={() => void handleDiagnoseChain()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff4d00] px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-[#ff621f] disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{chainDiagnosePending ? 'Diagnosing...' : 'JEPA Diagnose Chain'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRunAudit}
+              className="rounded-lg border border-white/[0.12] px-3 py-1.5 text-xs text-[#D6DAE4] hover:text-white whitespace-nowrap"
+            >
+              Verify All
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Status Notices */}
@@ -1992,6 +2064,69 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
           )}
         </section>
       </div>
+
+      {/* Auto-Sealed Verification Receipts & Live 3-Bit SSE Receipts */}
+      <SleekAccordion
+        title="Auto-Sealed Verification Checkpoints & 3-Bit Receipts"
+        subtitle="Cross-page proofs sealed into Releases from 200k Stress, Lean Theorems, Kernel Tests & Free-Will 3-bit frames."
+        meta={`${snapshot.verificationReceipts.length} sealed · ${sse.latestFreeWillReceipts.length} live frames`}
+        defaultOpen={false}
+      >
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] uppercase tracking-wider text-[#8E94A4]">
+              Verified Milestone Seals ({snapshot.verificationReceipts.length})
+            </div>
+            {snapshot.verificationReceipts.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-white/[0.1] bg-[#111318] px-4 py-5 text-center text-xs text-[#8E94A4]">
+                Run a 200k Stress audit, Flywheel round, or Free-Will frame to automatically seal verification certificates here.
+              </div>
+            ) : (
+              <div className="max-h-60 divide-y divide-white/[0.06] overflow-y-auto rounded-lg border border-white/[0.08] bg-[#111318] font-mono text-[11px] tabular-nums">
+                {snapshot.verificationReceipts.slice(0, 12).map((rec) => (
+                  <div key={rec.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-sans text-xs font-medium text-white">{rec.title}</div>
+                      <div className="truncate text-[10.5px] text-[#8E94A4]">
+                        {rec.kind} · {rec.measuredDelta}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <div className="text-emerald-400">{rec.versionLabel ?? 'Sealed'}</div>
+                      <div className="text-[10.5px] text-[#787E8F]">{rec.certificateSha256.slice(0, 10)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] uppercase tracking-wider text-[#8E94A4]">
+              Live Free-Will 3-Bit SSE Receipts ({sse.latestFreeWillReceipts.length})
+            </div>
+            {sse.latestFreeWillReceipts.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-white/[0.1] bg-[#111318] px-4 py-5 text-center text-xs text-[#8E94A4]">
+                Submit a 3-bit encoded residual frame from Neural Engine › Stream Compaction to observe live server receipts.
+              </div>
+            ) : (
+              <div className="max-h-60 divide-y divide-white/[0.06] overflow-y-auto rounded-lg border border-white/[0.08] bg-[#111318] font-mono text-[11px] tabular-nums">
+                {sse.latestFreeWillReceipts.map((fw) => (
+                  <div key={fw.receiptId} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-white">Receipt {fw.receiptId}</div>
+                      <div className="truncate text-[10.5px] text-[#8E94A4]">
+                        {fw.emittedCount} deltas · {fw.wireBytes} B wire · {fw.causalTag}
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-cyan-300">{formatTimestamp(fw.receivedAtMs)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </SleekAccordion>
         </div>
       )}
 
@@ -2084,7 +2219,19 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                   Server-side Q15 JEPA profiles TTFB on SSE streams and completion latency on JSON routes while enforcing immutable rate limits and sandbox floors.
                 </p>
               </div>
-              <div className="flex items-center gap-2 self-start">
+              <div className="flex flex-wrap items-center gap-2 self-start">
+                <span className="font-mono text-[11px] tabular-nums text-[#8E94A4] mr-1">
+                  {sse.agentMissions.length} server missions
+                </span>
+                <button
+                  type="button"
+                  disabled={serverCyclePending}
+                  onClick={() => void handleSync11Domains()}
+                  className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#111318] px-3 text-xs font-medium text-[#D6DAE4] transition-colors hover:border-white/[0.22] hover:text-white disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 text-cyan-300 ${serverCyclePending ? 'animate-spin' : ''}`} />
+                  <span>Sync 11 Domains</span>
+                </button>
                 <button
                   type="button"
                   disabled={serverCyclePending}

@@ -37,6 +37,7 @@ import {
   listShotsForResale,
   type PaidReceipt,
 } from '../services/paymentsService';
+import { liveSseClient } from '../engine/liveSseClient';
 
 /**
  * Browser-side owner of the QPU market ledger. Holdings, wallet credit and
@@ -113,6 +114,12 @@ class QpuMarketStore {
         if (!cfg.enabled) return;
         this.set({ paid: true });
         auth.onAuthStateChanged(() => void this.syncServerHoldings());
+      });
+      liveSseClient.onTopic('market', (evt) => {
+        const systemId = typeof evt.payload?.systemId === 'string' ? evt.payload.systemId : null;
+        if (systemId) {
+          void this.refreshBook(systemId);
+        }
       });
     }
   }

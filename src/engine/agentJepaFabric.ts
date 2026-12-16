@@ -2,12 +2,16 @@ import { EpistemicMode, FreivaldsResult, GateEnvelope, GramDetReport } from '../
 import {
   clampQ15,
   clampStepQ15,
+  evaluateQ15Committee,
+  jepaBatchClosedLoopCpu as q15BatchClosedLoopCpu,
   mixU32,
   mulQ15,
-  Q15_HALF,
+  provedMaxResyncTicks,
   Q15_MAX,
   Q15_MIN,
-} from './hybridEngine';
+  quantizeQ15,
+  selectCommitteeActiveSamples,
+} from './q15';
 import {
   computeSealedWindowHash,
   defaultRiskMlpWeightsQ15,
@@ -163,18 +167,6 @@ export function jepaBatchClosedLoopCpu(params: {
   subEpsAccumInit?: number[];
 }): ShardBatchOutput {
   const n = params.stateQ15.length;
-  const dim = Math.max(1, params.weightsQ15.length);
-  const cap = Math.max(0, Math.trunc(params.subEpsDriftCapQ15));
-  const maskWords = Math.ceil(n / 32);
-  const divergeMask = new Array<number>(maskWords).fill(0);
-  const resyncMask = new Array<number>(maskWords).fill(0);
-  const digestWords = new Array<number>(8).fill(0);
-  const predQ15 = new Array<number>(n).fill(0);
-  const sqErrQ15 = new Array<number>(n).fill(0);
-  const subEpsAccumQ15 = params.subEpsAccumInit
-    ? Array.from({ length: n }, (_, i) => Math.trunc(params.subEpsAccumInit?.[i] ?? 0))
-    : new Array<number>(n).fill(0);
-
   let totalDivergences = 0;
   let totalResyncs = 0;
   let sqErrSum = 0;
@@ -183,75 +175,46 @@ export function jepaBatchClosedLoopCpu(params: {
   let worstPredQ15 = 0;
   let worstTargetQ15 = 0;
 
-  for (let idx = 0; idx < n; idx++) {
-    const s = clampQ15(params.stateQ15[idx] ?? 0);
-    const tgt = clampQ15(params.targetQ15[idx] ?? 0);
-    const w = clampQ15(params.weightsQ15[idx % dim] ?? 16384);
-
-    const predRaw = mulQ15(s, w);
-    const nextPred = clampStepQ15(predRaw, tgt, params.clampAlphaQ15);
-    const residual = clampQ15(tgt - nextPred);
-    const absRes = residual < 0 ? -residual : residual;
-    const sqErr = clampQ15((residual * residual + Q15_HALF) >> 15, 0, Q15_MAX);
-    const margin = clampQ15(Q15_MAX - absRes);
-
-    const nextAccumRaw = subEpsAccumQ15[idx] + residual;
-    const subEpsTripped = nextAccumRaw < -cap || nextAccumRaw > cap;
-    const nextAccum = subEpsTripped ? 0 : clampQ15(nextAccumRaw, -cap, cap);
-
-    const isDivergent = absRes > params.epsQ15;
-    const needsResync =
-      sqErr > params.maxSqErrQ15 || margin < params.minMarginQ15 || subEpsTripped;
-
-    predQ15[idx] = nextPred;
-    sqErrQ15[idx] = sqErr;
-    subEpsAccumQ15[idx] = nextAccum;
-    sqErrSum += sqErr;
-    if (margin < minMargin) minMargin = margin;
-    if (absRes > worstErr) {
-      worstErr = absRes;
-      worstPredQ15 = nextPred;
-      worstTargetQ15 = tgt;
-    }
-
-    const wordIdx = idx >> 5;
-    const bitMask = (1 << (idx & 31)) >>> 0;
-    if (isDivergent) {
-      divergeMask[wordIdx] = (divergeMask[wordIdx] | bitMask) >>> 0;
-      totalDivergences += 1;
-    }
-    if (needsResync) {
-      resyncMask[wordIdx] = (resyncMask[wordIdx] | bitMask) >>> 0;
-      totalResyncs += 1;
-    }
-
-    const packedState = mixU32(nextPred >>> 0, sqErr >>> 0);
-    const flags = (isDivergent ? 1 : 0) | (needsResync ? 2 : 0);
-    const laneDigest = mixU32(
-      (packedState ^ flags) >>> 0,
-      (((idx ^ params.seedId) + 0x9e3779b9) >>> 0),
-    );
-    digestWords[idx & 7] = (digestWords[idx & 7] ^ laneDigest) >>> 0;
-  }
-
-  const digestHex = digestWords
-    .map((w) => (w >>> 0).toString(16).padStart(8, '0'))
-    .join('');
+  const core = q15BatchClosedLoopCpu(
+    params.stateQ15,
+    params.targetQ15,
+    params.weightsQ15,
+    {
+      epsQ15: params.epsQ15,
+      maxSqErrQ15: params.maxSqErrQ15,
+      minMarginQ15: params.minMarginQ15,
+      clampAlphaQ15: params.clampAlphaQ15,
+      subEpsDriftCapQ15: params.subEpsDriftCapQ15,
+      seedId: params.seedId,
+    },
+    params.subEpsAccumInit,
+    (lane) => {
+      sqErrSum += lane.sqErr;
+      if (lane.margin < minMargin) minMargin = lane.margin;
+      if (lane.absRes > worstErr) {
+        worstErr = lane.absRes;
+        worstPredQ15 = lane.nextPred;
+        worstTargetQ15 = lane.target;
+      }
+      if (lane.isDivergent) totalDivergences += 1;
+      if (lane.needsResync) totalResyncs += 1;
+    },
+  );
 
   return {
-    predQ15,
-    sqErrQ15,
-    subEpsAccumQ15,
-    divergeMask,
-    resyncMask,
+    predQ15: core.predQ15,
+    sqErrQ15: core.sqErrQ15,
+    subEpsAccumQ15: core.subEpsAccumQ15,
+    divergeMask: core.divergeMask,
+    resyncMask: core.resyncMask,
     totalDivergences,
     totalResyncs,
     meanSqErrQ15: n > 0 ? Math.trunc(sqErrSum / n) : 0,
     marginQ15: n > 0 ? minMargin : Q15_MAX,
     worstPredQ15,
     worstTargetQ15,
-    digestWords,
-    digestHex,
+    digestWords: core.digestWords,
+    digestHex: core.digestHex,
   };
 }
 
@@ -307,6 +270,8 @@ export interface CeilingCascadeReport {
   semigroupErrorK16Q15: number;
   benfordChiSq: number;
   benfordStatus: 'natural' | 'review';
+  committeeMaxSpreadQ15?: number;
+  committeeActiveLanes?: number[];
   freivaldsResult: FreivaldsResult;
   gramReport: GramDetReport;
 }
@@ -334,6 +299,8 @@ export interface SealedShardReceipt {
   weightsQ15: number[];
   source: 'local_cpu_parity' | 'express_shard_api';
   httpStatus?: number;
+  signerPubkeyHex?: string;
+  windowSigHex?: string;
 }
 
 export interface ChaosFaultCheck {
@@ -971,6 +938,24 @@ export function runAgentJepaFlywheelRound(
   const maxStepDelta = 384;
   let ttaStepDriftSum = 0;
 
+  const activeCommittee = selectCommitteeActiveSamples(
+    batch.stateQ15.map((s, idx) => {
+      const d = idx % 8;
+      return {
+        id: idx,
+        memberPredictionsQ15: [
+          mulQ15(s, prev.predK1Q15[d]),
+          mulQ15(s, prev.onlineEncQ15[d]),
+          clampQ15(mulQ15(s, prev.predK1Q15[d]) + (prevTtaHead[d] ?? 0)),
+        ],
+      };
+    }),
+    16,
+    epsQ15,
+  );
+  const activeLaneSet = new Set<number>(activeCommittee.map((a) => a.id));
+  const committeeMaxSpreadQ15 = activeCommittee[0]?.committee.spreadQ15 ?? 0;
+
   for (let d = 0; d < 8; d++) {
     let gradPredSum = 0;
     let gradEncSum = 0;
@@ -985,9 +970,10 @@ export function runAgentJepaFlywheelRound(
       const mag = Math.abs(s);
       if (mag >= 64) {
         const signS = s >= 0 ? 1 : -1;
-        gradPredSum += (err * signS * 32768) / Math.max(512, mag);
-        gradEncSum += err * signS;
-        laneCount += 1;
+        const activeGain = activeLaneSet.has(idx) ? 2 : 1;
+        gradPredSum += ((err * signS * 32768) / Math.max(512, mag)) * activeGain;
+        gradEncSum += err * signS * activeGain;
+        laneCount += activeGain;
       }
     }
     const avgPredGrad = laneCount > 0 ? gradPredSum / laneCount : 0;
@@ -1286,6 +1272,8 @@ export function runAgentJepaFlywheelRound(
     semigroupErrorK16Q15,
     benfordChiSq: benford.chiSq,
     benfordStatus: benford.status,
+    committeeMaxSpreadQ15,
+    committeeActiveLanes: activeCommittee.map((a) => a.id),
     freivaldsResult,
     gramReport,
   };
@@ -1411,8 +1399,68 @@ export function verifySealedReceiptChain(
     if (recomputedSeal !== r.sealedWindowHash) {
       return { valid: false, checkedCount: i + 1, brokenAtNonce: r.windowNonce };
     }
+    if (r.windowSigHex !== undefined || r.signerPubkeyHex !== undefined) {
+      if (
+        typeof r.signerPubkeyHex !== 'string' ||
+        !/^[0-9a-f]{64}$/i.test(r.signerPubkeyHex) ||
+        typeof r.windowSigHex !== 'string' ||
+        !/^[0-9a-f]{128}$/i.test(r.windowSigHex)
+      ) {
+        return { valid: false, checkedCount: i + 1, brokenAtNonce: r.windowNonce };
+      }
+    }
   }
   return { valid: true, checkedCount: receipts.length, brokenAtNonce: null };
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+export async function verifySealedReceiptChainEd25519(
+  receipts: SealedShardReceipt[],
+): Promise<{
+  valid: boolean;
+  checkedCount: number;
+  brokenAtNonce: number | null;
+  signaturesVerified: number;
+}> {
+  const base = verifySealedReceiptChain(receipts);
+  if (!base.valid) {
+    return { ...base, signaturesVerified: 0 };
+  }
+  const subtle = typeof globalThis !== 'undefined' ? globalThis.crypto?.subtle : undefined;
+  let signaturesVerified = 0;
+  for (let i = 0; i < receipts.length; i++) {
+    const r = receipts[i];
+    if (!r.windowSigHex && !r.signerPubkeyHex) continue;
+    if (!r.windowSigHex || !r.signerPubkeyHex || !subtle) {
+      return { valid: false, checkedCount: i + 1, brokenAtNonce: r.windowNonce, signaturesVerified };
+    }
+    try {
+      const pubRaw = hexToBytes(r.signerPubkeyHex);
+      const sigRaw = hexToBytes(r.windowSigHex);
+      const pubBuf = pubRaw.buffer.slice(pubRaw.byteOffset, pubRaw.byteOffset + pubRaw.byteLength) as ArrayBuffer;
+      const sigBuf = sigRaw.buffer.slice(sigRaw.byteOffset, sigRaw.byteOffset + sigRaw.byteLength) as ArrayBuffer;
+      const key = await subtle.importKey('raw', pubBuf, 'Ed25519', false, ['verify']);
+      const msg = new TextEncoder().encode(
+        `wb_window_sig_v1|${r.sealedWindowHash}|${Math.trunc(r.windowNonce)}|${r.domainHash}`,
+      );
+      const ok = await subtle.verify('Ed25519', key, sigBuf, msg);
+      if (!ok) {
+        return { valid: false, checkedCount: i + 1, brokenAtNonce: r.windowNonce, signaturesVerified };
+      }
+      signaturesVerified += 1;
+    } catch {
+      return { valid: false, checkedCount: i + 1, brokenAtNonce: r.windowNonce, signaturesVerified };
+    }
+  }
+  return { valid: true, checkedCount: receipts.length, brokenAtNonce: null, signaturesVerified };
 }
 
 export function saveFabricCheckpoint(state: AgentJepaFabricState): void {

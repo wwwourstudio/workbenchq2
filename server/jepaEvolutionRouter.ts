@@ -66,8 +66,8 @@ const DOMAIN_CONFIGS: Array<{
   },
   {
     domainId: 'api_lean',
-    label: 'Lean Compiler & Graph API',
-    routePattern: '/api/lean-compile-repair, /api/lean-graph',
+    label: 'Lean Compiler, Audit & Graph API',
+    routePattern: '/api/lean-compile-repair, /api/lean-graph, /api/audit/*',
     isStreamingSse: false,
     defaultCacheTtlMs: 6000,
     immutableSecurityFloor: 'Metaprogramming/IO AST blocklist + 0o600 wx temp sandbox (immutable)',
@@ -82,11 +82,59 @@ const DOMAIN_CONFIGS: Array<{
   },
   {
     domainId: 'api_jepa_shard',
-    label: 'JEPA Shard & Manifest API',
-    routePattern: '/api/jepa-shard, /api/manifest-lock',
+    label: 'JEPA Shard, Planner & Manifest API',
+    routePattern: '/api/jepa-shard*, /api/jepa/plan, /api/manifest-lock',
     isStreamingSse: false,
     defaultCacheTtlMs: 8000,
     immutableSecurityFloor: '180 req/min limiter + read-only shard allowlist (immutable)',
+  },
+  {
+    domainId: 'api_zepto',
+    label: 'Zepto Groth16 & Kernels API',
+    routePattern: '/api/zepto/*, /api/kernels/*',
+    isStreamingSse: false,
+    defaultCacheTtlMs: 3000,
+    immutableSecurityFloor: '60 req/min limiter + Groth16 verifier & bounded prover queue (immutable)',
+  },
+  {
+    domainId: 'api_math',
+    label: 'OpenAI Math Lean Corpus API',
+    routePattern: '/api/openai-math/*',
+    isStreamingSse: false,
+    defaultCacheTtlMs: 10000,
+    immutableSecurityFloor: 'Verified auth + read-only corpus path traversal blocklist (immutable)',
+  },
+  {
+    domainId: 'api_market',
+    label: 'QPU Spot Market API',
+    routePattern: '/api/qpu/market/*',
+    isStreamingSse: false,
+    defaultCacheTtlMs: 2000,
+    immutableSecurityFloor: '30 req/min limiter + verified lot ownership & settlement floor (immutable)',
+  },
+  {
+    domainId: 'api_payments',
+    label: 'Payments & Billing API',
+    routePattern: '/api/payments/*, /api/billing/*',
+    isStreamingSse: false,
+    defaultCacheTtlMs: 0,
+    immutableSecurityFloor: '40 req/min limiter + webhook signature & idempotent ledger floor (immutable)',
+  },
+  {
+    domainId: 'api_auth_integrations',
+    label: 'Auth, Passkey & GitHub API',
+    routePattern: '/api/me, /api/passkey/*, /api/auth/*, /api/github/*',
+    isStreamingSse: false,
+    defaultCacheTtlMs: 0,
+    immutableSecurityFloor: 'WebAuthn challenge binding + OAuth CSRF state validation (immutable)',
+  },
+  {
+    domainId: 'api_lattice_compiler',
+    label: '4D Lattice Stitch & Batch Compiler API',
+    routePattern: '/api/lattice/*, /api/compiler/*',
+    isStreamingSse: false,
+    defaultCacheTtlMs: 4000,
+    immutableSecurityFloor: 'Deterministic Q15 Schmidt & QIR+Quil schema bounds (immutable)',
   },
 ];
 
@@ -100,14 +148,45 @@ function classifyRouteToDomain(urlPath: string): BackendApiDomainId | null {
   if (urlPath.startsWith('/api/research') || urlPath.startsWith('/api/wiki-research')) {
     return 'api_research';
   }
-  if (urlPath.startsWith('/api/lean-compile-repair') || urlPath.startsWith('/api/lean-graph')) {
+  if (
+    urlPath.startsWith('/api/lean-compile-repair') ||
+    urlPath.startsWith('/api/lean-graph') ||
+    urlPath.startsWith('/api/audit')
+  ) {
     return 'api_lean';
+  }
+  if (urlPath.startsWith('/api/qpu/market')) {
+    return 'api_market';
   }
   if (urlPath.startsWith('/api/qpu')) {
     return 'api_qpu';
   }
-  if (urlPath.startsWith('/api/jepa-shard') || urlPath.startsWith('/api/manifest-lock')) {
+  if (
+    urlPath.startsWith('/api/jepa-shard') ||
+    urlPath.startsWith('/api/jepa/plan') ||
+    urlPath.startsWith('/api/manifest-lock')
+  ) {
     return 'api_jepa_shard';
+  }
+  if (urlPath.startsWith('/api/zepto') || urlPath.startsWith('/api/kernels')) {
+    return 'api_zepto';
+  }
+  if (urlPath.startsWith('/api/openai-math')) {
+    return 'api_math';
+  }
+  if (urlPath.startsWith('/api/payments') || urlPath.startsWith('/api/billing')) {
+    return 'api_payments';
+  }
+  if (
+    urlPath.startsWith('/api/me') ||
+    urlPath.startsWith('/api/passkey') ||
+    urlPath.startsWith('/api/auth') ||
+    urlPath.startsWith('/api/github')
+  ) {
+    return 'api_auth_integrations';
+  }
+  if (urlPath.startsWith('/api/lattice') || urlPath.startsWith('/api/compiler')) {
+    return 'api_lattice_compiler';
   }
   return null;
 }
@@ -418,11 +497,13 @@ class ServerJepaEvolutionEngine {
 export function createJepaEvolutionSubsystem(
   readLimiter: express.RequestHandler,
   cycleLimiter: express.RequestHandler,
+  onBroadcast?: (eventType: string, payload: Record<string, unknown>) => void,
 ): {
   telemetryMiddleware: express.RequestHandler;
   router: Router;
 } {
   const engine = new ServerJepaEvolutionEngine();
+  const verifiedAuth = requireFirebaseUser({ requireVerifiedEmail: true });
 
   const telemetryMiddleware = (req: Request, res: Response, next: NextFunction) => {
     const urlPath = req.path || req.originalUrl || '';
@@ -430,6 +511,16 @@ export function createJepaEvolutionSubsystem(
     if (!domainId) {
       next();
       return;
+    }
+
+    const domainMeta = engine.getSnapshot().domains.find((d) => d.domainId === domainId);
+    if (domainMeta && !res.headersSent) {
+      res.setHeader('X-JEPA-Domain', domainId);
+      res.setHeader('X-JEPA-Gen', String(domainMeta.generation));
+      res.setHeader('X-JEPA-OOD-Q15', String(domainMeta.oodScoreQ15));
+      if (req.method === 'GET' && domainMeta.tunedCacheTtlMs > 0) {
+        res.setHeader('X-JEPA-Cache-TTL-Ms', String(domainMeta.tunedCacheTtlMs));
+      }
     }
 
     const startNs = process.hrtime.bigint();
@@ -452,17 +543,159 @@ export function createJepaEvolutionSubsystem(
 
   const router = express.Router();
 
-  router.get('/telemetry', readLimiter, requireFirebaseUser({ requireVerifiedEmail: true }), (_req, res) => {
+  router.get('/telemetry', readLimiter, verifiedAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(engine.getSnapshot());
   });
 
-  // Evaluating a cycle mutates shared server-wide policy state, so require a verified signed-in user.
-  router.post('/cycle', cycleLimiter, requireFirebaseUser({ requireVerifiedEmail: true }), (_req, res) => {
-    // Client cannot pass custom policy overrides; server evaluates strictly from observed telemetry.
+  // Server evaluates strictly from observed telemetry (client cannot pass custom policy overrides).
+  router.post('/cycle', cycleLimiter, verifiedAuth, (_req, res) => {
     const snapshot = engine.evaluateAll(true);
+    onBroadcast?.('jepa:evolution', {
+      totalRequestsObserved: snapshot.totalRequestsObserved,
+      domainCount: snapshot.domains.length,
+      recentChangesCount: snapshot.recentChanges.length,
+      evaluatedAtMs: snapshot.evaluatedAtMs,
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.json(snapshot);
+  });
+
+  // Strict Free-Will-Only Zeptoverse 3-bit submission gate:
+  // Rejects zero-delta / silent payloads (code 0); accepts only verified unexpected moves (codes 1..7).
+  router.post('/freewill', cycleLimiter, verifiedAuth, (req, res) => {
+    const body = req.body as {
+      seq?: unknown;
+      epsQ15?: unknown;
+      maxDeltaQ15?: unknown;
+      emittedCount?: unknown;
+      sparseIdx?: unknown;
+      packedCodesB64?: unknown;
+      digestHex?: unknown;
+      causalTag?: unknown;
+    } | null;
+
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ ok: false, error: 'Missing Zeptoverse 3-bit free-will frame.' });
+      return;
+    }
+
+    const emittedCount = typeof body.emittedCount === 'number' ? Math.trunc(body.emittedCount) : 0;
+    const sparseIdx = Array.isArray(body.sparseIdx) ? body.sparseIdx : [];
+    const packedCodesB64 = typeof body.packedCodesB64 === 'string' ? body.packedCodesB64 : '';
+
+    if (emittedCount <= 0 || sparseIdx.length !== emittedCount || !packedCodesB64) {
+      res.status(400).json({
+        ok: false,
+        rejectedReason: 'silent_frame_blocked',
+        error: 'Strict Free-Will-Only Gate: expected/silent frames (0 unexpected moves) must never be submitted.',
+      });
+      return;
+    }
+
+    if (emittedCount > 512 || packedCodesB64.length > 1024) {
+      res.status(400).json({ ok: false, error: 'Zeptoverse 3-bit frame exceeds compact bound.' });
+      return;
+    }
+
+    const rawBytes = Buffer.from(packedCodesB64, 'base64');
+    const expectedBytes = Math.ceil((emittedCount * 3) / 8);
+    if (rawBytes.length < expectedBytes) {
+      res.status(400).json({ ok: false, error: 'Malformed 3-bit packed residual stream.' });
+      return;
+    }
+
+    // Verify every packed 3-bit code is non-silent (1..7)
+    let bitPos = 0;
+    for (let i = 0; i < emittedCount; i++) {
+      let code = 0;
+      for (let b = 0; b < 3; b++) {
+        const byteIdx = Math.floor(bitPos / 8);
+        const bitOffset = bitPos % 8;
+        if ((rawBytes[byteIdx] & (1 << bitOffset)) !== 0) {
+          code |= 1 << b;
+        }
+        bitPos += 1;
+      }
+      if (code < 1 || code > 7) {
+        res.status(400).json({
+          ok: false,
+          rejectedReason: 'silent_code_in_packet',
+          error: `Strict Free-Will-Only Gate: code ${code} at slot ${i} is silent; only unexpected codes 1..7 are permitted.`,
+        });
+        return;
+      }
+    }
+
+    const wireBytes = Math.ceil((emittedCount * (16 + 3)) / 8);
+    const receiptHex = crypto
+      .createHash('sha256')
+      .update(`${body.seq ?? 0}:${emittedCount}:${packedCodesB64}:${body.digestHex ?? ''}`)
+      .digest('hex')
+      .slice(0, 16);
+
+    const payload = {
+      ok: true,
+      accepted: true,
+      emittedCount,
+      wireBytes,
+      receiptId: `fw_${receiptHex}`,
+      causalTag: typeof body.causalTag === 'string' ? body.causalTag.slice(0, 64) : 'hilbert_tick',
+      receivedAtMs: Date.now(),
+    };
+    onBroadcast?.('jepa:freewill', payload);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(payload);
+  });
+
+  // Bidirectional frontend JEPA Function Bus <-> Backend Evolution Engine sync
+  router.post('/sync', readLimiter, verifiedAuth, (req, res) => {
+    const body = req.body as {
+      activeModuleId?: unknown;
+      totalInvocations?: unknown;
+      totalAutonomousInvocations?: unknown;
+      totalGenerations?: unknown;
+      hilbertFidelityPct?: unknown;
+      killSwitchEngaged?: unknown;
+      recentReceipts?: unknown;
+    } | null;
+
+    const receipts = Array.isArray(body?.recentReceipts) ? body.recentReceipts.slice(0, 12) : [];
+    const syncDigest = crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          mod: typeof body?.activeModuleId === 'string' ? body.activeModuleId.slice(0, 32) : 'chat',
+          inv: typeof body?.totalInvocations === 'number' ? Math.trunc(body.totalInvocations) : 0,
+          hilbert: typeof body?.hilbertFidelityPct === 'number' ? Number(body.hilbertFidelityPct.toFixed(2)) : 100,
+          receipts: receipts.length,
+        }),
+      )
+      .digest('hex');
+
+    const snapshot = engine.getSnapshot();
+    onBroadcast?.('jepa:evolution', {
+      totalRequestsObserved: snapshot.totalRequestsObserved,
+      domainCount: snapshot.domains.length,
+      recentChangesCount: snapshot.recentChanges.length,
+      syncDigestSha256: syncDigest,
+      evaluatedAtMs: snapshot.evaluatedAtMs,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      syncedAtMs: Date.now(),
+      syncDigestSha256: syncDigest,
+      backendTotalRequests: snapshot.totalRequestsObserved,
+      backendDomainCount: snapshot.domains.length,
+      domains: snapshot.domains.map((d) => ({
+        domainId: d.domainId,
+        generation: d.generation,
+        oodScoreQ15: d.oodScoreQ15,
+        status: d.status,
+        tunedCacheTtlMs: d.tunedCacheTtlMs,
+      })),
+    });
   });
 
   return { telemetryMiddleware, router };

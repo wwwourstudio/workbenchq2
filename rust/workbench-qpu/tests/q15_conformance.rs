@@ -9,6 +9,16 @@ use workbench_qpu::{
 
 const VECTORS: &str = include_str!("../../../artifacts/q15_conformance_v1.txt");
 
+fn load_vectors() -> String {
+    if let Ok(path) = std::env::var("Q15_CONFORMANCE_FILE") {
+        if !path.trim().is_empty() {
+            return std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("Failed to read Q15_CONFORMANCE_FILE={path}: {e}"));
+        }
+    }
+    VECTORS.to_string()
+}
+
 fn ints_i32(s: &str) -> Vec<i32> {
     let s = s.trim();
     if s.is_empty() {
@@ -25,14 +35,15 @@ fn ints_u32(s: &str) -> Vec<u32> {
     s.split(',').map(|x| x.trim().parse().expect("u32")).collect()
 }
 
-fn lines() -> impl Iterator<Item = &'static str> {
-    VECTORS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+fn lines(src: &str) -> impl Iterator<Item = &str> {
+    src.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
 #[test]
 fn mul_q15_matches_vectors() {
+    let src = load_vectors();
     let mut n = 0;
-    for l in lines().filter(|l| l.starts_with("mul ")) {
+    for l in lines(&src).filter(|l| l.starts_with("mul ")) {
         let v: Vec<i32> = l.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect();
         assert_eq!(mul_q15(v[0], v[1]), v[2], "{l}");
         n += 1;
@@ -42,8 +53,9 @@ fn mul_q15_matches_vectors() {
 
 #[test]
 fn clamp_step_q15_matches_vectors() {
+    let src = load_vectors();
     let mut n = 0;
-    for l in lines().filter(|l| l.starts_with("step ")) {
+    for l in lines(&src).filter(|l| l.starts_with("step ")) {
         let v: Vec<i32> = l.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect();
         assert_eq!(clamp_step_q15(v[0], v[1], v[2]), v[3], "{l}");
         n += 1;
@@ -53,8 +65,9 @@ fn clamp_step_q15_matches_vectors() {
 
 #[test]
 fn residual3_matches_vectors() {
+    let src = load_vectors();
     let mut n = 0;
-    for l in lines().filter(|l| l.starts_with("r3 ")) {
+    for l in lines(&src).filter(|l| l.starts_with("r3 ")) {
         let v: Vec<i32> = l.split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect();
         let (d, m, pred, code, dec, app) = (v[0], v[1], v[2], v[3], v[4], v[5]);
         assert_eq!(encode_residual3(d, m), code, "{l}");
@@ -67,8 +80,9 @@ fn residual3_matches_vectors() {
 
 #[test]
 fn closed_loop_matches_vectors() {
+    let src = load_vectors();
     let mut n = 0;
-    for l in lines().filter(|l| l.starts_with("loop ")) {
+    for l in lines(&src).filter(|l| l.starts_with("loop ")) {
         let parts: Vec<&str> = l.split('|').collect();
         assert_eq!(parts.len(), 10, "{l}");
         let head: Vec<i64> = parts[0].split_whitespace().skip(1).map(|x| x.parse().unwrap()).collect();

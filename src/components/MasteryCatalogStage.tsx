@@ -13,9 +13,11 @@ import {
   QUANTUM_MASTERY_CAPABILITIES,
   QUANTUM_MASTERY_DOMAINS,
   QUANTUM_MASTERY_DOMAIN_MAP,
+  RESEARCH_LONG_HORIZON_TARGETS,
   QuantumMasteryCapability,
   QuantumMasteryDomainId,
   QuantumMasteryEra,
+  QuantumMasteryRoadmapStatus,
   buildCapabilityQasm,
 } from '../engine/quantumMasteryCatalog';
 
@@ -32,6 +34,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
   onLaunchCapability,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [roadmapFilter, setRoadmapFilter] = useState<QuantumMasteryRoadmapStatus | 'all'>('active_roadmap');
   const [eraFilter, setEraFilter] = useState<'all' | QuantumMasteryEra>('all');
   const [domainFilter, setDomainFilter] = useState<'all' | QuantumMasteryDomainId>('all');
   const [selectedId, setSelectedId] = useState<string>(QUANTUM_MASTERY_CAPABILITIES[0].id);
@@ -40,6 +43,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
   const filteredCapabilities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return QUANTUM_MASTERY_CAPABILITIES.filter((cap) => {
+      if (roadmapFilter !== 'all' && cap.roadmapStatus !== roadmapFilter) return false;
       if (eraFilter !== 'all' && cap.era !== eraFilter) return false;
       if (domainFilter !== 'all' && cap.domainId !== domainFilter) return false;
       if (!q) return true;
@@ -60,7 +64,7 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [searchQuery, eraFilter, domainFilter]);
+  }, [searchQuery, roadmapFilter, eraFilter, domainFilter]);
 
   const activeCap = useMemo(() => {
     const found = filteredCapabilities.find((c) => c.id === selectedId);
@@ -111,40 +115,77 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
             </p>
           </div>
 
-          {/* Era Switch */}
-          <div
-            role="tablist"
-            aria-label="Quantum era filter"
-            className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5 text-xs"
-          >
-            {(
-              [
-                { id: 'all', label: 'All 100' },
-                { id: 'near_term_hybrid', label: 'Near-Term (90)' },
-                { id: 'ftqc_2050', label: '2050 FTQC (10)' },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={eraFilter === item.id}
-                onClick={() => {
-                  setEraFilter(item.id);
-                  if (item.id === 'ftqc_2050') setDomainFilter('ftqc_2050_horizon');
-                  else if (domainFilter === 'ftqc_2050_horizon' && item.id === 'near_term_hybrid') {
-                    setDomainFilter('all');
-                  }
-                }}
-                className={`rounded-md px-2.5 py-1.5 font-medium whitespace-nowrap transition-colors ${
-                  eraFilter === item.id
-                    ? 'bg-control text-white'
-                    : 'text-[#9BA1B0] hover:text-white'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+          {/* Roadmap Scope + Era Switch */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="tablist"
+              aria-label="Roadmap vs Research scope"
+              className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5 text-xs"
+            >
+              {(
+                [
+                  { id: 'active_roadmap', label: 'Active Roadmap (88)' },
+                  { id: 'research_horizon', label: 'Research (NiO · Water · SYK · 2050)' },
+                  { id: 'all', label: 'All 100' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={roadmapFilter === item.id}
+                  onClick={() => {
+                    setRoadmapFilter(item.id);
+                    if (item.id === 'active_roadmap' && eraFilter === 'ftqc_2050') {
+                      setEraFilter('all');
+                    }
+                  }}
+                  className={`rounded-md px-2.5 py-1.5 font-medium whitespace-nowrap transition-colors ${
+                    roadmapFilter === item.id
+                      ? 'bg-control text-white'
+                      : 'text-[#9BA1B0] hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <div
+              role="tablist"
+              aria-label="Quantum era filter"
+              className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5 text-xs"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All Eras' },
+                  { id: 'near_term_hybrid', label: 'Near-Term' },
+                  { id: 'ftqc_2050', label: '2050 FTQC' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={eraFilter === item.id}
+                  onClick={() => {
+                    setEraFilter(item.id);
+                    if (item.id === 'ftqc_2050') {
+                      setRoadmapFilter('research_horizon');
+                      setDomainFilter('ftqc_2050_horizon');
+                    } else if (domainFilter === 'ftqc_2050_horizon' && item.id === 'near_term_hybrid') {
+                      setDomainFilter('all');
+                    }
+                  }}
+                  className={`rounded-md px-2.5 py-1.5 font-medium whitespace-nowrap transition-colors ${
+                    eraFilter === item.id
+                      ? 'bg-control text-white'
+                      : 'text-[#9BA1B0] hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -410,6 +451,35 @@ export const MasteryCatalogStage: React.FC<MasteryCatalogStageProps> = ({
               <code>{activeQasm}</code>
             </pre>
           </div>
+        </div>
+      </div>
+
+      {/* Research & Long-Horizon Targets (No Live Code Path) */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#13151B] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-white">
+              Research &amp; Long-Horizon Targets (No Live Code Path)
+            </h2>
+            <p className="mt-0.5 text-xs text-[#8C919F]">
+              Spec targets excluded from the active solver roadmap because they lack a live physics solver code path.
+            </p>
+          </div>
+          <span className="font-mono text-[11px] text-amber-300">
+            research_horizon · {RESEARCH_LONG_HORIZON_TARGETS.length} spec targets
+          </span>
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-3">
+          {RESEARCH_LONG_HORIZON_TARGETS.map((item) => (
+            <div key={item.id} className="rounded-lg border border-white/[0.08] bg-[#0D0F14] p-3">
+              <div className="font-mono text-[10.5px] text-amber-300">
+                {item.catalogCapabilityNumber ? `#${String(item.catalogCapabilityNumber).padStart(2, '0')} · ` : ''}
+                {item.domain}
+              </div>
+              <div className="mt-1 text-xs font-medium text-white">{item.title}</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#8C919F]">{item.reason}</p>
+            </div>
+          ))}
         </div>
       </div>
     </div>

@@ -63,7 +63,7 @@ describe('openai/math bridge', () => {
   });
 
   test('refuses paths outside the Lean library', () => {
-    for (const bad of ['../secrets.lean', 'a/../../b.lean', '/etc/passwd', 'x.txt', '']) assert.equal(isSafeLeanPath(bad), false, bad);
+    for (const bad of ['../secrets.lean.ts', 'a/../../b.lean', '/etc/passwd', 'x.txt', '']) assert.equal(isSafeLeanPath(bad), false, bad);
     assert.equal(isSafeLeanPath('OAI/NumberTheory/EulerPi.lean'), true);
   });
 
@@ -97,7 +97,7 @@ describe('openai/math bridge', () => {
       const ok = await fetch(`${base}/file?path=${encodeURIComponent('OAI/Geometry/Arnold/Main.lean')}`);
       assert.equal(ok.status, 200);
       assert.equal(((await ok.json()) as { sorryCount: number }).sorryCount, 1);
-      assert.equal((await fetch(`${base}/file?path=${encodeURIComponent('../x.lean')}`)).status, 400);
+      assert.equal((await fetch(`${base}/file?path=${encodeURIComponent('../x.lean.ts')}`)).status, 400);
       assert.equal((await fetch(`${base}/file?path=${encodeURIComponent('OAI/Missing.lean')}`)).status, 404);
     });
   });

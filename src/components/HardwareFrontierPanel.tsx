@@ -379,14 +379,14 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
                     >
                       <defs>
                         <linearGradient id={`frontierArea-${animKey}`} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#ff4d00" stopOpacity="0.28" />
-                          <stop offset="65%" stopColor="#38bdf8" stopOpacity="0.06" />
-                          <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+                          <stop offset="0%" stopColor="#ff4d00" stopOpacity="0.26" />
+                          <stop offset="65%" stopColor="#a6b0c4" stopOpacity="0.06" />
+                          <stop offset="100%" stopColor="#a6b0c4" stopOpacity="0" />
                         </linearGradient>
                         <linearGradient id={`frontierStroke-${animKey}`} x1="0" y1="0" x2="1" y2="0">
                           <stop offset="0%" stopColor="#ff9c6e" />
-                          <stop offset="45%" stopColor="#ff4d00" />
-                          <stop offset="100%" stopColor="#38bdf8" />
+                          <stop offset="50%" stopColor="#ff4d00" />
+                          <stop offset="100%" stopColor="#d1d7e4" />
                         </linearGradient>
                       </defs>
 
@@ -400,7 +400,7 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
                               y1={y}
                               x2={W - padR}
                               y2={y}
-                              stroke="rgba(148,179,255,0.08)"
+                              stroke="rgba(255,255,255,0.07)"
                               strokeDasharray={idx === 0 ? undefined : '3 3'}
                               strokeWidth="1"
                             />
@@ -492,7 +492,7 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
                                 cy={pt.y}
                                 r={r + 4.5}
                                 fill="none"
-                                stroke={isSelected ? 'rgba(255,77,0,0.5)' : 'rgba(56,189,248,0.45)'}
+                                stroke={isSelected ? 'rgba(255,77,0,0.5)' : 'rgba(212,218,232,0.45)'}
                                 strokeWidth="1.4"
                               />
                             )}
@@ -504,10 +504,10 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
                                 isSelected
                                   ? '#ff4d00'
                                   : pt.score.onFrontier
-                                    ? '#38bdf8'
+                                    ? '#d1d7e4'
                                     : '#64748B'
                               }
-                              stroke="#080C17"
+                              stroke="#111319"
                               strokeWidth="1.5"
                               className="transition-[r,fill] duration-150"
                             />
@@ -520,7 +520,7 @@ export const HardwareFrontierPanel: React.FC<HardwareFrontierPanelProps> = ({
               </div>
 
               {/* Right Column: Ranked Best Value List */}
-              <div className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#080C17]/75 p-2.5 backdrop-blur-md lg:col-span-5">
+              <div className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#111319]/85 p-2.5 backdrop-blur-md lg:col-span-5">
                 <div className="mb-1 flex items-center justify-between px-1 text-[11px]">
                   <span className="font-semibold text-white">Best Value</span>
                   <span className="font-mono text-[10px] text-[#7E879E]">Shots / $</span>

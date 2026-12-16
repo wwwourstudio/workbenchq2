@@ -356,7 +356,7 @@ export const KnowledgeMap3D: React.FC<KnowledgeMap3DProps> = ({
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#07090F');
+    scene.background = new THREE.Color('#0E1016');
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -375,15 +375,15 @@ export const KnowledgeMap3D: React.FC<KnowledgeMap3DProps> = ({
     controls.maxPolarAngle = Math.PI * 0.85;
     controls.target.copy(_defaultTarget);
 
-    // Three-point scientific lighting
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x090d16, 0.65);
+    // Three-point scientific lighting aligned to dark sidebar slate-navy
+    const hemi = new THREE.HemisphereLight(0xe2e6f0, 0x101218, 0.65);
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfff1e6, 2.0);
     keyLight.position.set(12, 18, 12);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.25);
+    const rimLight = new THREE.DirectionalLight(0xa8b2c7, 1.05);
     rimLight.position.set(-14, 7, -14);
     scene.add(rimLight);
 
@@ -398,9 +398,9 @@ export const KnowledgeMap3D: React.FC<KnowledgeMap3DProps> = ({
       const ringGeo = new THREE.TorusGeometry(r, 0.014, 8, 96);
       ringGeo.rotateX(Math.PI / 2);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: r === 8.2 ? 0x38bdf8 : 0x334155,
+        color: r === 8.2 ? 0xff6e30 : 0x2c303c,
         transparent: true,
-        opacity: r === 8.2 ? 0.16 : 0.1,
+        opacity: r === 8.2 ? 0.16 : 0.12,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.position.y = -2.8;

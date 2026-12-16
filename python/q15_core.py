@@ -408,3 +408,64 @@ def decode_q15_bundle(raw: bytes, expected_sha256: Optional[str] = None) -> Tupl
         raise ValueError(f"Q15 bundle SHA-256 mismatch: expected {expected_sha256}, got {digest}")
     weights = list(struct.unpack(f"<{count}h", raw[16:]))
     return weights, digest
+
+
+def proved_max_resync_ticks(eps_q15: int, alpha_q15: int = Q15_HALF) -> int:
+    """Exact worst-case tick count from gap 65535 down to <= eps_q15 (Lean `clampStepQ15_contraction`)."""
+    eps = max(1, clamp_q15(eps_q15, 1, Q15_MAX))
+    alpha = max(1024, clamp_q15(alpha_q15, 1024, Q15_MAX))
+    gap = Q15_MAX - Q15_MIN
+    ticks = 0
+    while gap > eps and ticks < 256:
+        pos_step = mul_q15(clamp_q15(gap), alpha)
+        neg_step = -mul_q15(-clamp_q15(gap), alpha)
+        worst_step = min(pos_step, neg_step)
+        if worst_step <= 0:
+            return max(1, ticks) if (gap <= 1 and eps >= 1) else 256
+        gap -= worst_step
+        ticks += 1
+    return max(1, ticks)
+
+
+def evaluate_q15_committee(member_preds_q15: Sequence[int]) -> Dict[str, object]:
+    """Compute interval [lo, hi] and spread = hi - lo for a K-predictor Q15 committee."""
+    if not member_preds_q15:
+        return {
+            "member_predictions_q15": [],
+            "lo_q15": 0,
+            "hi_q15": 0,
+            "mean_q15": 0,
+            "spread_q15": 0,
+            "certified_max_member_error_q15": 0,
+        }
+    clamped = [clamp_q15(int(p)) for p in member_preds_q15]
+    lo = min(clamped)
+    hi = max(clamped)
+    spread = max(0, hi - lo)
+    return {
+        "member_predictions_q15": clamped,
+        "lo_q15": lo,
+        "hi_q15": hi,
+        "mean_q15": clamp_q15(round(sum(clamped) / len(clamped))),
+        "spread_q15": spread,
+        "certified_max_member_error_q15": spread,
+    }
+
+
+def select_committee_active_samples(
+    candidates: Sequence[Tuple[object, Sequence[int]]],
+    budget: int,
+    min_spread_q15: int = 0,
+) -> List[Dict[str, object]]:
+    """Select up to `budget` samples ranked by descending Q15 committee disagreement spread."""
+    cap = max(0, int(budget))
+    if cap == 0:
+        return []
+    scored = [
+        {"id": cid, "committee": evaluate_q15_committee(preds)}
+        for cid, preds in candidates
+    ]
+    filtered = [s for s in scored if int(s["committee"]["spread_q15"]) >= min_spread_q15]  # type: ignore[index]
+    filtered.sort(key=lambda s: int(s["committee"]["spread_q15"]), reverse=True)  # type: ignore[index]
+    return filtered[:cap]
+

@@ -14,7 +14,9 @@ import {
   Play,
   RefreshCw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Zap,
 } from 'lucide-react';
 import {
@@ -57,7 +59,14 @@ import {
   StudioPanelExpandButton,
   StudioQirTelemetryModal,
 } from './StudioQirTelemetryModal';
-import { MobileAccordion } from './mobile/MobilePrimitives';
+import {
+  liveSseClient,
+  useLiveSseClient,
+  type LeanCompileRepairResponse,
+  type ServerNonVacuityCertificate,
+  type WikiResearchResponse,
+} from '../engine/liveSseClient';
+import { SleekAccordion } from './neural/NeuralUi';
 import { QuantumHeroHeader } from './QuantumHeroHeader';
 
 const AUDIT_GUIDE_STORAGE_KEY = 'wb_audit_guide_dismissed_v1';
@@ -119,6 +128,7 @@ interface AuditStressViewProps {
   onResetTrace?: () => void;
   requestedSubTab?: { tab: AuditSubTab; seq: number } | null;
   onOpenCompiler?: () => void;
+  lastNonVacuityCertificate?: ServerNonVacuityCertificate | null;
 }
 
 const CATEGORY_LABELS: Record<'all' | LeanTheoremCategory, string> = {
@@ -159,7 +169,10 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
   onResetTrace,
   requestedSubTab = null,
   onOpenCompiler,
+  lastNonVacuityCertificate = null,
 }) => {
+  const sse = useLiveSseClient();
+  const effectiveNonVacuityCert = lastNonVacuityCertificate ?? sse.latestNonVacuityCertificate;
   // Consolidated 3-stage verification tabs + clean sub-mode toggles
   const [activeSubTab, setActiveSubTab] = useState<AuditSubTab>(() =>
     requestedSubTab?.tab ?? (stressRunning ? 'stress' : 'proofs'),
@@ -208,7 +221,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
   const [inspectorTab, setInspectorTab] = useState<LeanInspectorTab>('proof_axioms');
   const [injectSorryFault, setInjectSorryFault] = useState(false);
   const [probeRawDelta, setProbeRawDelta] = useState<number | null>(null);
-  const [probeInput, setProbeInput] = useState('50000');
+  const [probeInput, setProbeInput] = useState('');
   const [lastAuditRun, setLastAuditRun] = useState<{
     timestamp: string;
     passedCount: number;
@@ -217,6 +230,13 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
     digest: string;
   } | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<'theorem' | 'artifact' | null>(null);
+
+  // JEPA Formal Verification & Repair state
+  const [jepaDiagBusy, setJepaDiagBusy] = useState<'repair' | 'attack' | 'wiki' | 'mission' | null>(null);
+  const [leanRepairResult, setLeanRepairResult] = useState<LeanCompileRepairResponse | null>(null);
+  const [attackResult, setAttackResult] = useState<Record<string, unknown> | null>(null);
+  const [wikiResult, setWikiResult] = useState<WikiResearchResponse | null>(null);
+  const [jepaMissionNotice, setJepaMissionNotice] = useState<string | null>(null);
 
   // Wasm / Freivalds / Kernel / DeepMind state
   const [wasmParity, setWasmParity] = useState<{
@@ -330,11 +350,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
   const rhChain = useMemo(() => {
     const valid = sealedWindows.filter((w) => w.verificationValid);
     if (valid.length === 0) {
-      return verifyConnectedChain([
-        [0, 0.35],
-        [0.3, 0.72],
-        [0.68, 1.0],
-      ]);
+      return null;
     }
     return verifyConnectedChain(valid.map((w) => [w.tickStart, w.tickEnd + 1]));
   }, [sealedWindows]);
@@ -440,6 +456,74 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
     } finally {
       setFreivaldsBusy(false);
     }
+  };
+
+  const handleJepaLeanRepair = async () => {
+    if (jepaDiagBusy) return;
+    setJepaDiagBusy('repair');
+    setJepaMissionNotice(null);
+    const leanSource = injectSorryFault
+      ? `${activeEvaluation.theorem.code}\n  sorry`
+      : activeEvaluation.theorem.code;
+    const res = await liveSseClient.runLeanCompileRepair({
+      leanSource,
+      theoremName: activeEvaluation.theorem.name,
+      domain: activeEvaluation.theorem.category,
+      maxIterations: 3,
+    });
+    setLeanRepairResult(res);
+    if (res) {
+      onRecordJournalEvent?.(
+        'lean_audit',
+        `JEPA Lean compile-repair on ${activeEvaluation.theorem.name}: ${res.verified ? 'VERIFIED' : 'DIAGNOSTIC'} (${res.passesUsed} passes)`,
+        res.statementSha256 || leanSuite.auditDigestHex,
+      );
+    }
+    setJepaDiagBusy(null);
+  };
+
+  const handleAttackAssumptions = async () => {
+    if (jepaDiagBusy) return;
+    setJepaDiagBusy('attack');
+    const res = await liveSseClient.runLeanAssumptionAttack({
+      currentLeanSource: activeEvaluation.theorem.code,
+      theoremName: activeEvaluation.theorem.name,
+      targetKind: 'all',
+      allAssumptions: activeEvaluation.effectiveAxioms,
+    });
+    setAttackResult(res);
+    setJepaDiagBusy(null);
+  };
+
+  const handleWikiContext = async () => {
+    if (jepaDiagBusy) return;
+    setJepaDiagBusy('wiki');
+    const res = await liveSseClient.runWikiResearch({
+      topic: `${activeEvaluation.theorem.title} ${activeEvaluation.theorem.name}`,
+      theoremContext: activeEvaluation.theorem.statement,
+    });
+    setWikiResult(res);
+    setJepaDiagBusy(null);
+  };
+
+  const handleDispatchRepairMission = async () => {
+    if (jepaDiagBusy) return;
+    setJepaDiagBusy('mission');
+    const mission = await liveSseClient.createServerAgentMission({
+      title: `Repair ${activeEvaluation.theorem.module}.${activeEvaluation.theorem.name}`,
+      theoremName: activeEvaluation.theorem.name,
+      domain: 'q15_core',
+      prompt: activeEvaluation.axiomClean
+        ? `Verify runtime witness bounds for ${activeEvaluation.theorem.name}: ${activeEvaluation.marginText}`
+        : `Eliminate injected sorryAx fault and verify pure Lean 4 proof for ${activeEvaluation.theorem.name}`,
+      autoRun: true,
+    });
+    setJepaMissionNotice(
+      mission
+        ? `Agent Army mission #${mission.id.slice(0, 8)} ${mission.status} · ${mission.summary || 'Queued for verification'}`
+        : 'Server Agent Army endpoint offline — local theorem diagnostics remain active.',
+    );
+    setJepaDiagBusy(null);
   };
 
   const clampedProbeQ15 =
@@ -960,73 +1044,61 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
               </div>
 
               {/* Global #print axioms Footprint Ledger */}
-              <div className="border-t border-white/[0.08] md:px-5 md:py-4">
-                <MobileAccordion
+              <div className="border-t border-white/[0.08] p-3 sm:p-4">
+                <SleekAccordion
                   title="Global #print axioms Footprint"
-                  summary={`${leanSuite.totalCount} checked`}
-                  desktopExpanded
+                  meta={`${leanSuite.totalCount} checked · ${leanSuite.sorryAxCount} sorryAx`}
                   defaultOpen={false}
                 >
-                  <div className="px-3.5 py-3 md:p-0">
-                    <div className="hidden md:flex items-center justify-between">
-                      <span className="text-xs font-semibold text-white">
-                        Global #print axioms Footprint
-                      </span>
-                      <span className="font-mono text-[11px] tabular-nums text-[#8E8E98]">
-                        {leanSuite.totalCount} checked
-                      </span>
-                    </div>
-
-                    <div className="md:mt-3 divide-y divide-white/[0.06] font-mono text-[11px] tabular-nums">
-                      {leanSuite.axiomLedger.map((ax) => {
-                        const isViolation = !ax.allowed && ax.usedByCount > 0;
-                        return (
-                          <div
-                            key={ax.name}
-                            className="flex items-center justify-between gap-3 py-2"
-                          >
-                            <div className="min-w-0">
-                              <div
-                                className={
-                                  isViolation
-                                    ? 'font-semibold text-rose-400'
-                                    : ax.allowed
-                                    ? 'text-white'
-                                    : 'text-emerald-400'
-                                }
-                              >
-                                {ax.name}
-                              </div>
-                              <div className="truncate font-sans text-[11px] text-[#8E8E98]">
-                                {ax.role}
-                              </div>
+                  <div className="divide-y divide-white/[0.06] font-mono text-[11px] tabular-nums">
+                    {leanSuite.axiomLedger.map((ax) => {
+                      const isViolation = !ax.allowed && ax.usedByCount > 0;
+                      return (
+                        <div
+                          key={ax.name}
+                          className="flex items-center justify-between gap-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div
+                              className={
+                                isViolation
+                                  ? 'font-semibold text-rose-400'
+                                  : ax.allowed
+                                  ? 'text-white'
+                                  : 'text-emerald-400'
+                              }
+                            >
+                              {ax.name}
                             </div>
-                            <div className="shrink-0 text-right">
-                              <div
-                                className={
-                                  isViolation
-                                    ? 'font-semibold text-rose-400'
-                                    : !ax.allowed
-                                    ? 'text-emerald-400'
-                                    : 'text-[#D4D4DC]'
-                                }
-                              >
-                                {isViolation
-                                  ? `BLOCKED (${ax.usedByCount})`
-                                  : !ax.allowed
-                                  ? '0 Detected'
-                                  : `${ax.usedByCount}/${leanSuite.totalCount}`}
-                              </div>
-                              <div className="text-[10px] text-[#6B6B76]">
-                                {ax.allowed ? 'Standard' : 'Forbidden'}
-                              </div>
+                            <div className="truncate font-sans text-[11px] text-[#8E8E98]">
+                              {ax.role}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="shrink-0 text-right">
+                            <div
+                              className={
+                                isViolation
+                                  ? 'font-semibold text-rose-400'
+                                  : !ax.allowed
+                                  ? 'text-emerald-400'
+                                  : 'text-[#D4D4DC]'
+                              }
+                            >
+                              {isViolation
+                                ? `BLOCKED (${ax.usedByCount})`
+                                : !ax.allowed
+                                ? '0 Detected'
+                                : `${ax.usedByCount}/${leanSuite.totalCount}`}
+                            </div>
+                            <div className="text-[10px] text-[#6B6B76]">
+                              {ax.allowed ? 'Standard' : 'Forbidden'}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                </MobileAccordion>
+                </SleekAccordion>
               </div>
             </div>
 
@@ -1223,6 +1295,111 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {/* JEPA Lean Verification, Assumption Attack & Wiki Research Bar */}
+                  <div className="rounded-lg border border-white/[0.08] bg-[#111319] p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+                        <Sparkles className="h-3.5 w-3.5 text-[#ff6e30]" />
+                        <span>JEPA Proof Diagnostics &amp; Grounded Research</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={jepaDiagBusy !== null}
+                          onClick={() => void handleJepaLeanRepair()}
+                          className="inline-flex h-[30px] items-center gap-1.5 rounded-md border border-white/[0.11] bg-[#171A22] px-2.5 text-[11.5px] font-medium text-white whitespace-nowrap hover:border-[#ff4d00]/60 disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 text-[#ff6e30] ${jepaDiagBusy === 'repair' ? 'animate-spin' : ''}`} />
+                          <span>{jepaDiagBusy === 'repair' ? 'Compiling...' : 'JEPA Compile & Repair'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={jepaDiagBusy !== null}
+                          onClick={() => void handleAttackAssumptions()}
+                          className="inline-flex h-[30px] items-center gap-1.5 rounded-md border border-white/[0.11] bg-[#171A22] px-2.5 text-[11.5px] font-medium text-[#D6DAE6] whitespace-nowrap hover:border-amber-400/50 hover:text-white disabled:opacity-50"
+                        >
+                          <AlertTriangle className="h-3 w-3 text-amber-400" />
+                          <span>{jepaDiagBusy === 'attack' ? 'Probing...' : 'Attack Assumptions'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={jepaDiagBusy !== null}
+                          onClick={() => void handleWikiContext()}
+                          className="inline-flex h-[30px] items-center gap-1.5 rounded-md border border-white/[0.11] bg-[#171A22] px-2.5 text-[11.5px] font-medium text-[#D6DAE6] whitespace-nowrap hover:border-cyan-400/50 hover:text-white disabled:opacity-50"
+                        >
+                          <BookOpen className="h-3 w-3 text-cyan-300" />
+                          <span>{jepaDiagBusy === 'wiki' ? 'Searching...' : 'Wiki Context'}</span>
+                        </button>
+                        {(!activeEvaluation.passed || !activeEvaluation.axiomClean) && (
+                          <button
+                            type="button"
+                            disabled={jepaDiagBusy !== null}
+                            onClick={() => void handleDispatchRepairMission()}
+                            className="inline-flex h-[30px] items-center gap-1.5 rounded-md bg-[#ff4d00] px-2.5 text-[11.5px] font-semibold text-white whitespace-nowrap hover:bg-[#ff621f] disabled:opacity-50"
+                          >
+                            <Zap className="h-3 w-3" />
+                            <span>{jepaDiagBusy === 'mission' ? 'Dispatching...' : 'Dispatch Repair Mission'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {jepaMissionNotice && (
+                      <div className="flex items-center justify-between gap-2 rounded border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 font-mono text-[11px] text-emerald-300">
+                        <span>{jepaMissionNotice}</span>
+                        <button type="button" onClick={() => setJepaMissionNotice(null)} className="text-[10.5px] opacity-80 hover:opacity-100">Dismiss</button>
+                      </div>
+                    )}
+
+                    {leanRepairResult && (
+                      <div className="rounded border border-white/[0.08] bg-[#0D0F14] p-3 font-mono text-[11px] space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={leanRepairResult.verified ? 'text-emerald-400 font-semibold' : 'text-amber-300 font-semibold'}>
+                            {leanRepairResult.verified ? '✓ Lean Compile Verified' : 'Compiler Diagnostic'} · {leanRepairResult.compilerMode} · {leanRepairResult.passesUsed} pass(es)
+                          </span>
+                          <button type="button" onClick={() => setLeanRepairResult(null)} className="text-[#8E94A4] hover:text-white">Dismiss</button>
+                        </div>
+                        {leanRepairResult.diagnostics.length > 0 && (
+                          <div className="text-[#9BA1B0] truncate">{leanRepairResult.diagnostics.slice(0, 2).join(' · ')}</div>
+                        )}
+                        {leanRepairResult.statementSha256 && (
+                          <div className="text-[#7E8494]">SHA-256: {leanRepairResult.statementSha256.slice(0, 24)}…</div>
+                        )}
+                      </div>
+                    )}
+
+                    {attackResult && (
+                      <div className="rounded border border-amber-500/25 bg-amber-500/[0.06] p-3 font-mono text-[11px] space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-amber-300 font-semibold">Assumption Attack Report</span>
+                          <button type="button" onClick={() => setAttackResult(null)} className="text-[#8E94A4] hover:text-white">Dismiss</button>
+                        </div>
+                        <div className="text-[#D4D4DC] whitespace-pre-wrap break-words max-h-28 overflow-y-auto">
+                          {String(attackResult.summary ?? attackResult.verdict ?? JSON.stringify(attackResult).slice(0, 260))}
+                        </div>
+                      </div>
+                    )}
+
+                    {wikiResult && (
+                      <div className="rounded border border-cyan-500/25 bg-cyan-500/[0.06] p-3 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                          <span className="text-cyan-300 font-semibold">Wiki Research ({wikiResult.source})</span>
+                          <button type="button" onClick={() => setWikiResult(null)} className="text-[#8E94A4] hover:text-white">Dismiss</button>
+                        </div>
+                        <p className="text-[#D4D4DC]">{wikiResult.summary}</p>
+                        {wikiResult.hits.length > 0 && (
+                          <div className="flex flex-wrap gap-2 pt-1 font-mono text-[10.5px] text-[#9BA1B0]">
+                            {wikiResult.hits.slice(0, 3).map((h) => (
+                              <span key={h.id} className="rounded border border-white/[0.08] bg-[#0D0F14] px-2 py-0.5 text-white">
+                                {h.title}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1403,14 +1580,15 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       <input
                         type="number"
                         value={probeInput}
+                        placeholder="e.g. 50000"
                         onChange={(e) => {
                           setProbeInput(e.target.value);
                           const parsed = Number(e.target.value);
-                          if (Number.isFinite(parsed)) {
+                          if (e.target.value.trim() !== '' && Number.isFinite(parsed)) {
                             setProbeRawDelta(parsed);
                           }
                         }}
-                        className="w-36 rounded-md border border-white/[0.12] bg-[#101218] px-3 py-1.5 font-mono text-xs text-white focus:border-accent focus:outline-none tabular-nums"
+                        className="w-36 rounded-md border border-white/[0.12] bg-[#101218] px-3 py-1.5 font-mono text-xs text-white placeholder-[#5E6474] focus:border-accent focus:outline-none tabular-nums"
                         aria-label="Raw delta integer probe"
                       />
                       <button
@@ -1637,35 +1815,55 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-4 rounded-lg border border-white/[0.06] bg-[#111319] p-5 text-center text-xs text-[#8E8E98]">
+                  <div className="mt-4 rounded-lg border border-white/[0.06] bg-[#111319] p-5 text-center text-xs text-[#8E98A8]">
                     Click Run 200k Stress Test to execute 200,000 heavy-tail trials and harvest counterexamples for auto-distillation.
+                  </div>
+                )}
+
+                {effectiveNonVacuityCert && (
+                  <div className="mt-4 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-4 py-3 font-mono text-[11px] tabular-nums">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>Disk NonVacuity SHA-256 Lock Certificate</span>
+                      </span>
+                      <span className="text-[#A1A1AA]">
+                        {effectiveNonVacuityCert.trials.toLocaleString()} trials · {effectiveNonVacuityCert.i32OverflowCount} i32 overflows
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[#D4D4DC]">
+                      <span>Lock Match: <strong className={effectiveNonVacuityCert.lockHashMatched ? 'text-emerald-400' : 'text-amber-300'}>{effectiveNonVacuityCert.lockHashMatched ? 'TRUE' : 'PENDING'}</strong></span>
+                      <span className="text-white/20">·</span>
+                      <span>Disk sorry: <strong className={effectiveNonVacuityCert.zeroSorryOnDisk ? 'text-emerald-400' : 'text-rose-400'}>{effectiveNonVacuityCert.zeroSorryOnDisk ? '0 (Clean)' : 'Detected'}</strong></span>
+                      <span className="text-white/20">·</span>
+                      <span>Theorems matched: <strong className="text-white">{effectiveNonVacuityCert.theoremStatementsMatched}</strong></span>
+                      <span className="text-white/20">·</span>
+                      <span className="truncate text-[#8E94A4]" title={effectiveNonVacuityCert.certificateSha256}>
+                        Cert {effectiveNonVacuityCert.certificateSha256.slice(0, 16)}…
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>
 
               {/* 3-Node Federated Causal Statechain + Fault Injection */}
-              <MobileAccordion
+              <SleekAccordion
                 title="3-Node Federated Causal PQC Statechain"
-                summary={anyFaultActive ? 'Fault detected' : `${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} synced`}
-                desktopExpanded
-                defaultOpen={false}
-              >
-              <div className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92 p-3.5 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="font-display text-base font-semibold text-white">
-                      3-Node Federated Causal PQC Statechain
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[#8E8E98]">
-                      Hybrid KEM session epochs · 0-bit silent steps · 3-bit residual delta verification.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
+                subtitle="Hybrid KEM session epochs · 0-bit silent steps · 3-bit residual delta verification."
+                meta={
+                  <span className={anyFaultActive ? 'text-rose-400' : 'text-emerald-400'}>
+                    {anyFaultActive
+                      ? 'Fault detected'
+                      : `${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} synced`}
+                  </span>
+                }
+                defaultOpen={true}
+                actions={
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
                       onClick={onInjectTamper}
-                      className="inline-flex h-[32px] items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-300 whitespace-nowrap hover:bg-rose-500/20"
+                      className="inline-flex h-[30px] items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-300 whitespace-nowrap hover:bg-rose-500/20"
                     >
                       <AlertTriangle className="h-3.5 w-3.5" />
                       <span>Bit-Flip Tamper</span>
@@ -1673,7 +1871,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                     <button
                       type="button"
                       onClick={onInjectByzantine}
-                      className="inline-flex h-[32px] items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs font-medium text-amber-300 whitespace-nowrap hover:bg-amber-500/20"
+                      className="inline-flex h-[30px] items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs font-medium text-amber-300 whitespace-nowrap hover:bg-amber-500/20"
                     >
                       <AlertTriangle className="h-3.5 w-3.5" />
                       <span>Byzantine Delta</span>
@@ -1682,7 +1880,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       <button
                         type="button"
                         onClick={onRecoverChain}
-                        className="inline-flex h-[32px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-medium text-white whitespace-nowrap hover:bg-emerald-500"
+                        className="inline-flex h-[30px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-medium text-white whitespace-nowrap hover:bg-emerald-500"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                         <span>Rollback &amp; Recover</span>
@@ -1693,9 +1891,9 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                       onClick={() => setQirModalTitle('3-Node Federated Statechain')}
                     />
                   </div>
-                </div>
-
-                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                }
+              >
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                   {federatedNodes.map((node) => {
                     const bad = node.status !== 'synchronized';
                     return (
@@ -1790,8 +1988,7 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                     </tbody>
                   </table>
                 </div>
-              </div>
-              </MobileAccordion>
+              </SleekAccordion>
             </div>
           )}
 
@@ -2003,12 +2200,23 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
 
                 <div className="bg-[#111319] p-3">
                   <div className="text-emphasis">UnifiedRH Live Chain Cover</div>
-                  <div className="mt-1 text-white">
-                    Span [{rhChain.totalSpan[0]}, {rhChain.totalSpan[1]}]
-                  </div>
-                  <div className={rhChain.valid ? 'mt-0.5 text-emerald-400' : 'mt-0.5 text-rose-400'}>
-                    Uncovered Gaps: {rhChain.gaps.length} ({rhChain.valid ? 'CONTIGUOUS' : 'GAP'})
-                  </div>
+                  {rhChain ? (
+                    <>
+                      <div className="mt-1 text-white">
+                        Span [{rhChain.totalSpan[0]}, {rhChain.totalSpan[1]}]
+                      </div>
+                      <div className={rhChain.valid ? 'mt-0.5 text-emerald-400' : 'mt-0.5 text-rose-400'}>
+                        Uncovered Gaps: {rhChain.gaps.length} ({rhChain.valid ? 'CONTIGUOUS' : 'GAP'})
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="mt-1 text-[#8E94A4]">Awaiting sealed windows</div>
+                      <div className="mt-0.5 text-[#6E7382]">
+                        Seal live stream windows to verify contiguous cover
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 

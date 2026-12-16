@@ -417,7 +417,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({
 
         <div className="relative z-10">
           {/* Compact Single-Row Header */}
-          <div className="sticky top-0 z-20 -mx-4 -mt-4 mb-3 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#0E1426]/92 px-4 pt-3.5 pb-2.5 backdrop-blur-md sm:static sm:m-0 sm:mb-3.5 sm:bg-transparent sm:p-0 sm:pb-3">
+          <div className="sticky top-0 z-20 -mx-4 -mt-4 mb-3 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#13151B]/94 px-4 pt-3.5 pb-2.5 backdrop-blur-md sm:static sm:m-0 sm:mb-3.5 sm:bg-transparent sm:p-0 sm:pb-3">
             <div className="min-w-0 flex-1 pr-2">
               <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                 <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">

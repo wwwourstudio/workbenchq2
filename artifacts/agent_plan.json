@@ -40,7 +40,7 @@
       "proposed_envelope": {
         "clamp_alpha_q15": 16384,
         "eps_q15": 160,
-        "max_resync_ticks": 32,
+        "max_resync_ticks": 11,
         "max_sq_err_q15": 8192,
         "min_margin_q15": 512,
         "sub_eps_drift_cap_q15": 512
@@ -64,8 +64,8 @@
         "spectral_quadratic_guard",
         "sub_epsilon_drift_guard"
       ],
-      "lemma_source": "theorem cegis_env_eps128_cap512 :\n    envelopeValid { epsQ15 := 128, maxSqErrQ15 := 8192, minMarginQ15 := 512, clampAlphaQ15 := 16384, subEpsDriftCapQ15 := 512, maxResyncTicks := 32 } := by\n  unfold envelopeValid Q15_MIN Q15_MAX\n  omega\n",
-      "witness_source": "theorem witness_cegis_env_eps128_cap512 : \u2203 e : ShardEnvelope, envelopeValid e :=\n  \u27e8{ epsQ15 := 128, maxSqErrQ15 := 8192, minMarginQ15 := 512, clampAlphaQ15 := 16384, subEpsDriftCapQ15 := 512, maxResyncTicks := 32 }, cegis_env_eps128_cap512\u27e9\n"
+      "lemma_source": "theorem cegis_env_eps128_cap512 :\n    envelopeValid { epsQ15 := 128, maxSqErrQ15 := 8192, minMarginQ15 := 512, clampAlphaQ15 := 16384, subEpsDriftCapQ15 := 512, maxResyncTicks := 11 } := by\n  unfold envelopeValid Q15_MIN Q15_MAX\n  omega\n",
+      "witness_source": "theorem witness_cegis_env_eps128_cap512 : \u2203 e : ShardEnvelope, envelopeValid e :=\n  \u27e8{ epsQ15 := 128, maxSqErrQ15 := 8192, minMarginQ15 := 512, clampAlphaQ15 := 16384, subEpsDriftCapQ15 := 512, maxResyncTicks := 11 }, cegis_env_eps128_cap512\u27e9\n"
     }
   ],
   "domain_id": "quantum_control",

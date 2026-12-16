@@ -108,7 +108,7 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
       )}
 
       {tab === 'conflicts' && (
-        <div className="mt-3.5 space-y-2">
+        <div className="wb-studio-reveal mt-3.5 space-y-2">
           {graph.contradictions.length === 0 ? (
             <EmptyState
               compact
@@ -117,7 +117,7 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
             />
           ) : (
             graph.contradictions.map((c) => (
-              <div key={c.id} className="rounded-lg border border-rose-500/25 bg-rose-500/[0.06] p-3">
+              <div key={c.id} className="wb-studio-card rounded-lg border border-rose-500/25 bg-rose-500/[0.06] p-3">
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                   <div className="min-w-0 flex-1">
@@ -152,7 +152,7 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
       )}
 
       {tab === 'gaps' && (
-        <div className="mt-3.5 grid grid-cols-1 gap-2 md:grid-cols-2">
+        <div className="wb-studio-reveal mt-3.5 grid grid-cols-1 gap-2 md:grid-cols-2">
           {graph.gaps.length === 0 ? (
             <div className="md:col-span-2">
               <EmptyState compact title="Coverage is even" body="No domain is far behind the rest of the library." />
@@ -161,7 +161,7 @@ export const KnowledgeMapPanel: React.FC<KnowledgeMapPanelProps> = ({
             graph.gaps.map((g) => (
               <div
                 key={g.domain}
-                className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-white/[0.07] bg-[#111319] px-3.5 py-2.5"
+                className="wb-studio-card flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-white/[0.07] bg-[#111319] px-3.5 py-2.5"
               >
                 <div className="min-w-0 flex-1">
                   <div className="text-[12.5px] font-medium text-[#E8E9EF]">{g.label}</div>

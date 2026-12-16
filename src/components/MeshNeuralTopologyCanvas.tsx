@@ -2,9 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Network, RotateCcw, Zap } from 'lucide-react';
+import { Network, Radar, RotateCcw, Zap } from 'lucide-react';
 import { isSoftwareWebGL } from '../lib/webglCapability';
 import { MeshSupercomputerState, SuperQpuPatch } from '../engine/meshSupercomputerEngine';
+import { useModulePolicy } from './JepaModuleShell';
 
 interface MeshNeuralTopologyCanvasProps {
   superState: MeshSupercomputerState;
@@ -55,10 +56,12 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
   onOpenMatchmaker,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const meshPolicy = useModulePolicy('mesh');
   const [webglLost, setWebglLost] = useState(false);
   const [webglUnsupported, setWebglUnsupported] = useState(false);
   const [showCuts, setShowCuts] = useState(true);
   const [showStabilizerRings, setShowStabilizerRings] = useState(true);
+  const [showRadar, setShowRadar] = useState(true);
   const [autoOrbit, setAutoOrbit] = useState(true);
   const [hoveredPatchId, setHoveredPatchId] = useState<string | null>(null);
 
@@ -78,7 +81,9 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
     selectedNodeId,
     showCuts,
     showStabilizerRings,
+    showRadar,
     autoOrbit,
+    reducedMotion: meshPolicy.motionMode === 'reduced',
     onSelectNode,
   });
   liveRef.current = {
@@ -86,7 +91,9 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
     selectedNodeId,
     showCuts,
     showStabilizerRings,
+    showRadar,
     autoOrbit,
+    reducedMotion: meshPolicy.motionMode === 'reduced',
     onSelectNode,
   };
 
@@ -137,9 +144,9 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     canvas.style.display = 'block';
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.12;
     container.appendChild(canvas);
 
     const handleContextLost = (e: Event) => {
@@ -153,13 +160,13 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
     canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x14161b);
-    scene.fog = new THREE.FogExp2(0x14161b, 0.022);
+    scene.background = new THREE.Color(0x0f1218);
+    scene.fog = new THREE.FogExp2(0x0f1218, 0.02);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.72;
+    scene.environmentIntensity = 0.78;
 
     const width = Math.max(320, container.clientWidth);
     const height = Math.max(280, container.clientHeight);
@@ -187,31 +194,31 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
       controls.update();
     };
 
-    // Three-point Studio Lighting
-    const keyLight = new THREE.DirectionalLight(0xfff1e6, 1.45);
+    // Three-point Studio Lighting (warm key + cool slate fill + optical emerald rim)
+    const keyLight = new THREE.DirectionalLight(0xfff1e6, 1.5);
     keyLight.position.set(14, 18, 12);
     scene.add(keyLight);
 
-    const fillLight = new THREE.AmbientLight(0x94a3b8, 0.52);
+    const fillLight = new THREE.AmbientLight(0x94a3b8, 0.56);
     scene.add(fillLight);
 
-    const rimLight = new THREE.DirectionalLight(0x06b6d4, 0.95);
+    const rimLight = new THREE.DirectionalLight(0x34d399, 0.85);
     rimLight.position.set(-16, -8, -14);
     scene.add(rimLight);
 
     // Subtle spatial ground coordinate grid
-    const grid = new THREE.GridHelper(36, 24, 0x2a2f3d, 0x1d212b);
+    const grid = new THREE.GridHelper(36, 24, 0x262e40, 0x181d28);
     grid.position.y = -4.6;
     scene.add(grid);
 
-    // Central JEPA Latent Hub Ring guide
-    const hubRingGeo = new THREE.TorusGeometry(2.6, 0.03, 12, 64);
+    // Central JEPA Latent Hub Ring guide (emerald-slate optical collar)
+    const hubRingGeo = new THREE.TorusGeometry(2.6, 0.032, 12, 64);
     const hubRingMat = new THREE.MeshStandardMaterial({
-      color: 0x06b6d4,
-      emissive: 0x06b6d4,
+      color: 0x34d399,
+      emissive: 0x059669,
       emissiveIntensity: 0.45,
-      roughness: 0.35,
-      metalness: 0.65,
+      roughness: 0.28,
+      metalness: 0.72,
     });
     const hubRingMesh = new THREE.Mesh(hubRingGeo, hubRingMat);
     hubRingMesh.rotation.x = Math.PI / 2;
@@ -220,8 +227,8 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
     // Instanced Meshes
     const qpuGeo = new THREE.IcosahedronGeometry(0.95, 2);
     const qpuMat = new THREE.MeshStandardMaterial({
-      roughness: 0.28,
-      metalness: 0.58,
+      roughness: 0.22,
+      metalness: 0.64,
     });
     const qpuMesh = new THREE.InstancedMesh(qpuGeo, qpuMat, MAX_QPU_INSTANCES);
     qpuMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -229,12 +236,130 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
 
     const haloGeo = new THREE.TorusGeometry(1.55, 0.055, 12, 40);
     const haloMat = new THREE.MeshStandardMaterial({
-      roughness: 0.3,
-      metalness: 0.72,
+      roughness: 0.28,
+      metalness: 0.74,
     });
     const haloMesh = new THREE.InstancedMesh(haloGeo, haloMat, MAX_QPU_INSTANCES);
     haloMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(haloMesh);
+
+    // 1. Rotating Equatorial Radar Sweep Cones (custom instanced GLSL shader)
+    const radarGeo = new THREE.PlaneGeometry(4.8, 4.8);
+    radarGeo.rotateX(-Math.PI / 2);
+    const radarColorArr = new Float32Array(MAX_QPU_INSTANCES * 3);
+    const radarStateArr = new Float32Array(MAX_QPU_INSTANCES * 3); // x: speed, y: phaseOffset, z: opacity
+    const radarColorAttr = new THREE.InstancedBufferAttribute(radarColorArr, 3);
+    const radarStateAttr = new THREE.InstancedBufferAttribute(radarStateArr, 3);
+    radarColorAttr.setUsage(THREE.DynamicDrawUsage);
+    radarStateAttr.setUsage(THREE.DynamicDrawUsage);
+    radarGeo.setAttribute('aRadarColor', radarColorAttr);
+    radarGeo.setAttribute('aRadarState', radarStateAttr);
+
+    const radarUniforms = { uTime: { value: 0 } };
+    const radarMat = new THREE.ShaderMaterial({
+      uniforms: radarUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        attribute vec3 aRadarColor;
+        attribute vec3 aRadarState;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        varying vec3 vState;
+        void main() {
+          vUv = uv;
+          vColor = aRadarColor;
+          vState = aRadarState;
+          vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        varying vec3 vState;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          if (r > 1.0 || vState.z <= 0.01) discard;
+          float angle = atan(p.y, p.x);
+          float sweepAngle = uTime * vState.x + vState.y;
+          float diff = mod(sweepAngle - angle, 6.2831853);
+          float wedge = smoothstep(1.38, 0.0, diff);
+          float leadingEdge = smoothstep(0.09, 0.0, diff);
+          float ringInner = smoothstep(0.025, 0.0, abs(r - 0.56));
+          float ringOuter = smoothstep(0.022, 0.0, abs(r - 0.94));
+          float radialMask = smoothstep(0.24, 0.36, r) * (1.0 - smoothstep(0.92, 1.0, r));
+          float alpha = ((wedge * 0.34 + leadingEdge * 0.65) * radialMask + (ringInner * 0.16 + ringOuter * 0.28)) * vState.z;
+          vec3 col = vColor * (0.9 + leadingEdge * 0.95);
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.78));
+        }
+      `,
+    });
+    const radarMesh = new THREE.InstancedMesh(radarGeo, radarMat, MAX_QPU_INSTANCES);
+    radarMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    radarMesh.frustumCulled = false;
+    scene.add(radarMesh);
+
+    // 2. Telemetry-Triggered Expanding Shockwave Pulse Rings (cubic-out wavefront GLSL)
+    const shockGeo = new THREE.PlaneGeometry(7.2, 7.2);
+    shockGeo.rotateX(-Math.PI / 2);
+    const shockColorArr = new Float32Array(MAX_QPU_INSTANCES * 3);
+    const shockStateArr = new Float32Array(MAX_QPU_INSTANCES * 2); // x: progress [0..1], y: intensity
+    const shockColorAttr = new THREE.InstancedBufferAttribute(shockColorArr, 3);
+    const shockStateAttr = new THREE.InstancedBufferAttribute(shockStateArr, 2);
+    shockColorAttr.setUsage(THREE.DynamicDrawUsage);
+    shockStateAttr.setUsage(THREE.DynamicDrawUsage);
+    shockGeo.setAttribute('aShockColor', shockColorAttr);
+    shockGeo.setAttribute('aShockState', shockStateAttr);
+
+    const shockMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        attribute vec3 aShockColor;
+        attribute vec2 aShockState;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        varying vec2 vState;
+        void main() {
+          vUv = uv;
+          vColor = aShockColor;
+          vState = aShockState;
+          vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vColor;
+        varying vec2 vState;
+        void main() {
+          float prog = vState.x;
+          float intensity = vState.y;
+          if (prog <= 0.001 || prog >= 0.999 || intensity <= 0.01) discard;
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float eased = 1.0 - pow(1.0 - prog, 3.0);
+          float waveR = mix(0.24, 0.97, eased);
+          float ring = exp(-pow((r - waveR) / 0.045, 2.0));
+          float trail = smoothstep(waveR - 0.22, waveR, r) * step(r, waveR) * 0.32;
+          float fade = pow(1.0 - prog, 1.45);
+          float alpha = (ring * 0.82 + trail) * fade * intensity;
+          gl_FragColor = vec4(vColor * (1.0 + ring * 0.55), clamp(alpha, 0.0, 0.85));
+        }
+      `,
+    });
+    const shockMesh = new THREE.InstancedMesh(shockGeo, shockMat, MAX_QPU_INSTANCES);
+    shockMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    shockMesh.frustumCulled = false;
+    scene.add(shockMesh);
 
     const hubNodeGeo = new THREE.OctahedronGeometry(0.42, 0);
     const hubNodeMat = new THREE.MeshStandardMaterial({
@@ -264,11 +389,17 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
 
     // Selection marker torus
     const selectGeo = new THREE.TorusGeometry(1.92, 0.06, 12, 48);
-    const selectMat = new THREE.MeshBasicMaterial({ color: 0xff5516 });
+    const selectMat = new THREE.MeshBasicMaterial({ color: 0xff4d00 });
     const selectRing = new THREE.Mesh(selectGeo, selectMat);
     selectRing.rotation.x = Math.PI / 2;
     selectRing.visible = false;
     scene.add(selectRing);
+
+    // Pre-allocated telemetry delta tracker (zero per-frame allocations)
+    const prevTelemetrySig = new Array<string>(MAX_QPU_INSTANCES).fill('');
+    const lastShockStartSec = new Float32Array(MAX_QPU_INSTANCES).fill(-10);
+    const lastShockIntensity = new Float32Array(MAX_QPU_INSTANCES).fill(0);
+    const SHOCK_DURATION_SEC = 1.55;
 
     let resizeRafId: number | null = null;
     let pendingW = width;
@@ -347,16 +478,20 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
     const animate = () => {
       if (disposed) return;
       rafId = window.requestAnimationFrame(animate);
-      const tSec = prefersReducedMotion ? 0 : (performance.now() - startMs) * 0.001;
       const {
         superState: st,
         selectedNodeId: selId,
         showCuts: drawCuts,
         showStabilizerRings: drawHalos,
+        showRadar: drawRadar,
         autoOrbit: orbitEnabled,
+        reducedMotion: policyReduced,
       } = liveRef.current;
+      const reduced = prefersReducedMotion || policyReduced;
+      const tSec = reduced ? 0 : (performance.now() - startMs) * 0.001;
+      radarUniforms.uTime.value = tSec;
 
-      if (focusStateRef.current.active && !prefersReducedMotion) {
+      if (focusStateRef.current.active && !reduced) {
         _focusTarget.set(focusStateRef.current.x, focusStateRef.current.y, focusStateRef.current.z);
         controls.target.lerp(_focusTarget, 0.12);
         if (controls.target.distanceTo(_focusTarget) < 0.04) {
@@ -364,7 +499,7 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
         }
       }
 
-      controls.autoRotate = orbitEnabled && !prefersReducedMotion;
+      controls.autoRotate = orbitEnabled && !reduced;
       controls.autoRotateSpeed = 0.55;
       controls.update();
 
@@ -390,28 +525,46 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
         _mat4.compose(_vA, _quat, _scale);
         hubNodeMesh.setMatrixAt(h, _mat4);
 
-        if (st.anyThresholdBreached) _color.setHex(0xef4444);
+        if (st.anyThresholdBreached) _color.setHex(0xf43f5e);
         else if (st.anySyndromeDecoding) _color.setHex(0xf59e0b);
-        else if (st.logicalWaveTicksRemaining > 0) _color.setHex(0xff5516);
-        else _color.setHex(0x06b6d4);
+        else if (st.logicalWaveTicksRemaining > 0) _color.setHex(0xff4d00);
+        else _color.setHex(0x34d399);
         hubNodeMesh.setColorAt(h, _color);
       }
       hubNodeMesh.instanceMatrix.needsUpdate = true;
       if (hubNodeMesh.instanceColor) hubNodeMesh.instanceColor.needsUpdate = true;
 
-      // 2. QPU Neural Nodes & Stabilizer Halo Rings
+      // 2. QPU Neural Nodes, Stabilizer Halo Rings, Equatorial Radar Sweeps & Telemetry Shockwaves
       const patches = st.patches;
       const nCount = Math.min(MAX_QPU_INSTANCES, patches.length);
       qpuMesh.count = nCount;
       haloMesh.count = drawHalos ? nCount : 0;
+      radarMesh.count = drawRadar ? nCount : 0;
+      shockMesh.count = drawRadar ? nCount : 0;
       selectRing.visible = false;
 
       for (let i = 0; i < nCount; i++) {
         const p = patches[i];
         const isSel = p.nodeId === selId;
+        const isActiveSynced = p.status === 'synced';
         _vA.set(p.neuralPosition[0], p.neuralPosition[1], p.neuralPosition[2]);
         _sphere.center.copy(_vA);
         const visibleInFrustum = _frustum.intersectsSphere(_sphere);
+
+        // Detect live telemetry update delta per node (plus smooth heartbeat pulse for synced QPUs)
+        const sig = `${p.nodeId}|${p.status}|${p.violatedCount}|${p.logicalParity}|${p.thresholdBreached ? 1 : 0}|${p.recoveringTicks}|${st.tick}`;
+        if (prevTelemetrySig[i] !== sig) {
+          if (prevTelemetrySig[i] !== '' && isActiveSynced) {
+            lastShockStartSec[i] = tSec;
+            lastShockIntensity[i] =
+              p.thresholdBreached || p.violatedCount > 0 || p.logicalParity === 1 ? 1.25 : 0.92;
+          }
+          prevTelemetrySig[i] = sig;
+        } else if (isActiveSynced && !reduced && tSec - lastShockStartSec[i] > 3.2 + (i % 5) * 0.45) {
+          // Gentle staggered heartbeat telemetry pulse on live active QPUs
+          lastShockStartSec[i] = tSec;
+          lastShockIntensity[i] = 0.62;
+        }
 
         if (!visibleInFrustum) {
           _scale.set(0, 0, 0);
@@ -419,6 +572,13 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
           _mat4.compose(_vA, _quat, _scale);
           qpuMesh.setMatrixAt(i, _mat4);
           if (drawHalos) haloMesh.setMatrixAt(i, _mat4);
+          if (drawRadar) {
+            radarMesh.setMatrixAt(i, _mat4);
+            shockMesh.setMatrixAt(i, _mat4);
+            radarStateArr[i * 3 + 2] = 0;
+            shockStateArr[i * 2] = 0;
+            shockStateArr[i * 2 + 1] = 0;
+          }
           continue;
         }
 
@@ -450,11 +610,58 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
           _scale.set(haloS, haloS, haloS);
           _mat4.compose(_vA, _quat, _scale);
           haloMesh.setMatrixAt(i, _mat4);
-          if (p.thresholdBreached) _color.setHex(0xef4444);
+          if (p.thresholdBreached) _color.setHex(0xf43f5e);
           else if (p.violatedCount > 0) _color.setHex(0xf59e0b);
-          else if (p.logicalParity === 1) _color.setHex(0xff5516);
-          else _color.setHex(0x06b6d4);
+          else if (p.logicalParity === 1) _color.setHex(0xff4d00);
+          else _color.setHex(0x34d399);
           haloMesh.setColorAt(i, _color);
+        }
+
+        if (drawRadar) {
+          // Semantic radar & shockwave color (emerald nominal, amber syndrome, orange logical wave, rose breach)
+          if (p.thresholdBreached) _color.setHex(0xf43f5e);
+          else if (p.violatedCount > 0 || p.recoveringTicks > 0) _color.setHex(0xf59e0b);
+          else if (p.logicalParity === 1 || st.logicalWaveTicksRemaining > 0) _color.setHex(0xff4d00);
+          else _color.setHex(0x34d399);
+
+          const cOff = i * 3;
+          radarColorArr[cOff] = _color.r;
+          radarColorArr[cOff + 1] = _color.g;
+          radarColorArr[cOff + 2] = _color.b;
+
+          const sweepSpeed =
+            p.thresholdBreached
+              ? 3.1
+              : p.violatedCount > 0
+                ? 2.35
+                : st.logicalWaveTicksRemaining > 0
+                  ? 2.0
+                  : 1.15;
+          radarStateArr[cOff] = sweepSpeed;
+          radarStateArr[cOff + 1] = i * 1.37;
+          radarStateArr[cOff + 2] = isActiveSynced ? (isSel ? 0.95 : 0.72) : 0.0;
+
+          _quat.identity();
+          const rScale = 0.85 + Math.min(0.42, baseScale * 0.25);
+          _scale.set(rScale, 1, rScale);
+          _mat4.compose(_vA, _quat, _scale);
+          radarMesh.setMatrixAt(i, _mat4);
+
+          // Expanding shockwave ring driven by telemetry delta elapsed time
+          const elapsed = tSec - lastShockStartSec[i];
+          const prog =
+            !reduced && isActiveSynced && elapsed >= 0 && elapsed < SHOCK_DURATION_SEC
+              ? elapsed / SHOCK_DURATION_SEC
+              : 0;
+          shockColorArr[cOff] = _color.r;
+          shockColorArr[cOff + 1] = _color.g;
+          shockColorArr[cOff + 2] = _color.b;
+          shockStateArr[i * 2] = prog;
+          shockStateArr[i * 2 + 1] = prog > 0 ? lastShockIntensity[i] : 0;
+
+          _scale.set(rScale, 1, rScale);
+          _mat4.compose(_vA, _quat, _scale);
+          shockMesh.setMatrixAt(i, _mat4);
         }
       }
       qpuMesh.instanceMatrix.needsUpdate = true;
@@ -462,6 +669,14 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
       if (drawHalos) {
         haloMesh.instanceMatrix.needsUpdate = true;
         if (haloMesh.instanceColor) haloMesh.instanceColor.needsUpdate = true;
+      }
+      if (drawRadar) {
+        radarMesh.instanceMatrix.needsUpdate = true;
+        radarColorAttr.needsUpdate = true;
+        radarStateAttr.needsUpdate = true;
+        shockMesh.instanceMatrix.needsUpdate = true;
+        shockColorAttr.needsUpdate = true;
+        shockStateAttr.needsUpdate = true;
       }
 
       // 3. Synaptic Coupling Filaments (QPU <-> JEPA Hub + Cross-QPU Entanglement Cuts)
@@ -530,9 +745,9 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
             _mat4.compose(_vMid, _quat, _scale);
             linkMesh.setMatrixAt(linkIdx, _mat4);
             if (cut.activeSyndromeAlert) _color.setHex(0xf59e0b);
-            else if (cut.logicalWaveActive) _color.setHex(0xff5516);
-            else if (cut.cutCount > 0) _color.setHex(0x06b6d4);
-            else _color.setHex(0x475569);
+            else if (cut.logicalWaveActive) _color.setHex(0xff4d00);
+            else if (cut.cutCount > 0) _color.setHex(0x64748b);
+            else _color.setHex(0x334155);
             linkMesh.setColorAt(linkIdx, _color);
             linkIdx += 1;
 
@@ -582,6 +797,12 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
       qpuMat.dispose();
       haloGeo.dispose();
       haloMat.dispose();
+      radarGeo.dispose();
+      radarMat.dispose();
+      radarMesh.dispose();
+      shockGeo.dispose();
+      shockMat.dispose();
+      shockMesh.dispose();
       hubNodeGeo.dispose();
       hubNodeMat.dispose();
       hubRingGeo.dispose();
@@ -628,9 +849,21 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
           <div className="flex items-center gap-1">
             <button
               type="button"
+              onClick={() => setShowRadar((v) => !v)}
+              className={`inline-flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded px-2.5 sm:px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                showRadar
+                  ? 'bg-[#ff4d00]/20 text-[#ff8a4c] border border-[#ff4d00]/40'
+                  : 'text-[#8C919F] hover:text-white border border-transparent'
+              }`}
+            >
+              <Radar className="h-3 w-3" />
+              Radar
+            </button>
+            <button
+              type="button"
               onClick={() => setShowCuts((v) => !v)}
               className={`min-h-[34px] sm:min-h-0 rounded px-2.5 sm:px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                showCuts ? 'bg-cyan-500/20 text-cyan-300' : 'text-[#8C919F] hover:text-white'
+                showCuts ? 'bg-white/15 text-white' : 'text-[#8C919F] hover:text-white'
               }`}
             >
               Cuts
@@ -673,7 +906,7 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
             <span aria-hidden="true">·</span>
             <span>d={(hoveredPatch ?? selectedPatch)!.distance}</span>
             <span aria-hidden="true">·</span>
-            <span className="text-cyan-300">|{(hoveredPatch ?? selectedPatch)!.logicalParity}⟩_L</span>
+            <span className="text-emerald-300">|{(hoveredPatch ?? selectedPatch)!.logicalParity}⟩_L</span>
           </div>
         )}
       </div>
@@ -689,7 +922,7 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
         {/* WebGL Unavailable or Context Lost Graceful Fallback */}
         {(webglUnsupported || webglLost) && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#101218]/95 p-6 text-center">
-            <Network className="mb-3 h-8 w-8 text-cyan-400" />
+            <Network className="mb-3 h-8 w-8 text-[#ff6e30]" />
             <div className="text-sm font-semibold text-white">
               {webglLost ? 'WebGL Context Suspended — Recovering Canvas' : '2D Neural Topology Telemetry Mode'}
             </div>
@@ -746,9 +979,9 @@ export const MeshNeuralTopologyCanvas: React.FC<MeshNeuralTopologyCanvasProps> =
       {/* Row 3: Dedicated Topology Legend Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-t border-white/[0.07] bg-[#13161E] px-3.5 py-2 text-[10.5px] font-mono text-[#C8CCD6]">
         <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1">
-          <span className="text-emerald-400">● |0⟩_L Synced</span>
+          <span className="text-emerald-400">● |0⟩_L Synced + Radar</span>
           <span className="text-emphasis">● |1⟩_L Flipped</span>
-          <span className="text-cyan-300">● JEPA Hub &amp; Cuts</span>
+          <span className="text-slate-300">● Entanglement Cuts</span>
           <span className="text-amber-300">▲ Syndrome</span>
           <span className="text-rose-400">✖ Breach</span>
         </div>

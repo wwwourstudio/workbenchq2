@@ -1,4 +1,4 @@
-import {
+import type {
   CliRunSpec,
   ComputeBackendKind,
   CouplingRegime,
@@ -10,13 +10,13 @@ import {
   TileStatus,
   WgpuAdapterDiagnostics,
   WireTransition,
-} from '../types/workbench';
+} from '../types/workbench.ts';
 
 import {
-  ComputePipelineRequest,
-  SharedGpuAdapterInfo,
+  type ComputePipelineRequest,
+  type SharedGpuAdapterInfo,
   webgpuPipelineCache,
-} from './webgpuPipelineCache';
+} from './webgpuPipelineCache.ts';
 
 const GPU_BUFFER_USAGE = {
   MAP_READ: 0x0001,
@@ -44,6 +44,9 @@ struct LeapUniforms {
 @group(0) @binding(5) var<storage, read_write> out_bitmask: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> window_digest: array<atomic<u32>, 8>;
 
+var<workgroup> wg_mask: array<atomic<u32>, 4>;
+var<workgroup> wg_digest: array<atomic<u32>, 8>;
+
 fn mix_u32(a: u32, b: u32) -> u32 {
     var x = a ^ (b * 2654435761u);
     x = (x ^ (x >> 16u)) * 2246822519u;
@@ -51,31 +54,62 @@ fn mix_u32(a: u32, b: u32) -> u32 {
     return x ^ (x >> 16u);
 }
 
-@compute @workgroup_size(64)
-fn gate_packed(@builtin(global_invocation_id) gid: vec3<u32>) {
+@compute @workgroup_size(128)
+fn gate_packed(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
+    let local_idx = lid.x;
+    if (local_idx < 4u) {
+        atomicStore(&wg_mask[local_idx], 0u);
+    }
+    if (local_idx < 8u) {
+        atomicStore(&wg_digest[local_idx], 0u);
+    }
+    workgroupBarrier();
+
     let idx = gid.x;
-    if (idx >= u_leap.tile_count) {
-        return;
+    if (idx < u_leap.tile_count) {
+        let actual = actual_q15[idx];
+        let pred = pred_q15[idx];
+        let diff = actual - pred;
+        let clamped = clamp(diff, -u_leap.max_delta_q15, u_leap.max_delta_q15);
+        let must_resync = ticks_since_anchor[idx] >= u_leap.max_resync_ticks;
+        let abs_diff = select(diff, -diff, diff < 0);
+        let divergent = (abs_diff > u_leap.eps_q15) || must_resync;
+
+        // Branchless delta & prediction update eliminates warp divergence stalls
+        let next_delta = select(0, clamped, divergent);
+        let next_pred = select(pred, clamp(pred + clamped, -32768, 32767), divergent);
+        out_deltas[idx] = next_delta;
+        pred_q15[idx] = next_pred;
+
+        if (divergent) {
+            let local_word = local_idx >> 5u;
+            let bit_mask = 1u << (local_idx & 31u);
+            atomicOr(&wg_mask[local_word], bit_mask);
+            let lane = local_idx & 7u;
+            atomicXor(&wg_digest[lane], mix_u32(bitcast<u32>(clamped), idx ^ u_leap.tile_count));
+        }
     }
 
-    let actual = actual_q15[idx];
-    let pred = pred_q15[idx];
-    let diff = actual - pred;
-    let clamped = clamp(diff, -u_leap.max_delta_q15, u_leap.max_delta_q15);
-    let must_resync = ticks_since_anchor[idx] >= u_leap.max_resync_ticks;
-    let abs_diff = select(diff, -diff, diff < 0);
-    let divergent = (abs_diff > u_leap.eps_q15) || must_resync;
+    workgroupBarrier();
 
-    if (divergent) {
-        out_deltas[idx] = clamped;
-        pred_q15[idx] = clamp(pred + clamped, -32768, 32767);
-        let word_idx = idx >> 5u;
-        let bit_mask = 1u << (idx & 31u);
-        atomicOr(&out_bitmask[word_idx], bit_mask);
-        let lane = idx & 7u;
-        atomicXor(&window_digest[lane], mix_u32(bitcast<u32>(clamped), idx ^ u_leap.tile_count));
-    } else {
-        out_deltas[idx] = 0;
+    // Flush workgroup-reduced bitmask (4 words per 128 lanes) and digest once per workgroup
+    if (local_idx < 4u) {
+        let mask_val = atomicLoad(&wg_mask[local_idx]);
+        let global_word = (wid.x << 2u) + local_idx;
+        let total_words = (u_leap.tile_count + 31u) >> 5u;
+        if (mask_val != 0u && global_word < total_words) {
+            atomicOr(&out_bitmask[global_word], mask_val);
+        }
+    }
+    if (local_idx < 8u) {
+        let digest_val = atomicLoad(&wg_digest[local_idx]);
+        if (digest_val != 0u) {
+            atomicXor(&window_digest[local_idx], digest_val);
+        }
     }
 }
 `;
@@ -99,9 +133,24 @@ export const LEAP_GATER_KERNEL_REQUEST: ComputePipelineRequest = {
 webgpuPipelineCache.registerKernel(LEAP_GATER_KERNEL_REQUEST);
 
 // Canonical Q15 kernel lives in ./q15 (checked against Lean, Python, Rust); re-exported for existing callers.
-export { clampQ15, clampStepQ15, mixU32, mulQ15, Q15_HALF, Q15_MAX, Q15_MIN, quantizeQ15 } from './q15';
-import { applyResidual3, clampQ15, encodeResidual3, mixU32, Q15_MAX } from './q15';
-import type { UniverseLaws } from './universeGym';
+export {
+  clampQ15,
+  clampQ15Big,
+  clampStepQ15,
+  clampStepQ15Big,
+  evaluateQ15Committee,
+  mixU32,
+  mulQ15,
+  mulQ15Big,
+  provedMaxResyncTicks,
+  Q15_HALF,
+  Q15_MAX,
+  Q15_MIN,
+  quantizeQ15,
+  selectCommitteeActiveSamples,
+} from './q15.ts';
+import { applyResidual3, clampQ15, encodeResidual3, mixU32, Q15_MAX } from './q15.ts';
+import type { UniverseLaws } from './universeGym.ts';
 
 export function sigmoidQ15(xQ15: number): number {
   const cx = clampQ15(xQ15);
@@ -203,7 +252,7 @@ export class HybridGaterEngine {
     }
   }
 
-  async initWebGpu(maxTileCapacity = 512): Promise<ComputeBackendKind> {
+  async initWebGpu(maxTileCapacity = 2048): Promise<ComputeBackendKind> {
     const cap = Math.max(64, maxTileCapacity);
     if (this.gpu && this.gpu.capacityTiles >= cap) {
       return 'webgpu';
@@ -764,7 +813,7 @@ export class HybridGaterEngine {
         const pass = encoder.beginComputePass();
         pass.setPipeline(g.pipeline);
         pass.setBindGroup(0, g.bindGroup);
-        pass.dispatchWorkgroups(Math.ceil(n / 64), 1, 1);
+        pass.dispatchWorkgroups(Math.ceil(n / 128), 1, 1);
         pass.end();
 
         encoder.copyBufferToBuffer(g.windowDigestBuf, 0, g.stagingDigestBuf, 0, 32);
@@ -955,7 +1004,7 @@ export function parsePromptToSpec(line: string, current: CliRunSpec): { spec?: C
       if (k === 'eps' || k === 'eps_q15') next.epsQ15 = Math.round(num);
       else if (k === 'delta' || k === 'max_delta_q15') next.maxDeltaQ15 = Math.round(num);
       else if (k === 'resync' || k === 'max_resync_ticks') next.maxResyncTicks = Math.round(num);
-      else if (k === 'tiles') next.tileCount = Math.min(512, Math.max(8, Math.round(num)));
+      else if (k === 'tiles') next.tileCount = Math.min(2048, Math.max(8, Math.round(num)));
       else if (k === 'ticks') next.ticksPerPrompt = Math.min(256, Math.max(1, Math.round(num)));
     }
   }
@@ -983,7 +1032,7 @@ export function parseTileFramesJson(rawText: string): TileFrame4D[] {
     throw new Error('JSON trace must be an array of TileFrame objects');
   }
   const side = Math.max(2, Math.ceil(Math.cbrt(parsed.length)));
-  return parsed.slice(0, 512).map((item, idx) => ({
+  return parsed.slice(0, 2048).map((item, idx) => ({
     tileId: typeof item.tile_id === 'number' ? item.tile_id : idx,
     coord: [idx % side, Math.floor(idx / side) % side, Math.floor(idx / (side * side)), 0],
     channelStart: idx * 10,
@@ -1006,7 +1055,7 @@ export function parseTileFramesBinary(buffer: ArrayBuffer): TileFrame4D[] {
   if (buffer.byteLength === 0 || buffer.byteLength % STRIDE !== 0) {
     throw new Error(`Binary trace length (${buffer.byteLength} B) must be a non-zero multiple of 16 bytes`);
   }
-  const count = Math.min(512, buffer.byteLength / STRIDE);
+  const count = Math.min(2048, buffer.byteLength / STRIDE);
   const view = new DataView(buffer);
   const side = Math.max(2, Math.ceil(Math.cbrt(count)));
   const out: TileFrame4D[] = new Array(count);

@@ -5,8 +5,8 @@
  * amplitude, burst rate, jitter, a depth gradient and neighbour coupling). The same seed always
  * gives the same universe, so results are reproducible and universes can be shared by seed alone.
  */
-import type { CouplingRegime } from '../types/workbench';
-import type { UniverseLink } from './surpriseSpacetime';
+import type { CouplingRegime } from '../types/workbench.ts';
+import type { UniverseLink } from './surpriseSpacetime.ts';
 import { ZEPTO_WINDOW } from './zeptoWire.ts';
 import type { KernelProposal } from './kernelsOfTruth.ts';
 

@@ -19,31 +19,26 @@ Status key: `[x]` done, `[ ]` to do. Items are in priority order within each sec
   - **Lean is the oracle:** the build checks a subset against the *proved* definitions with `decide`. If the running code drifts from the definitions the theorems are about, `lake build` fails. A planted wrong vector (the old chat-engine value) is rejected.
 - [x] **New theorem `clampStepQ15_between` (stability).** For any in-range prediction, target and gain, one update step lands between the prediction and the target. The predictor can never overshoot, oscillate or diverge from a fixed target.
 
-## Next: close the remaining gaps in "verifiable"
+## Done in this round (completed)
 
-- [ ] **Run the WGSL shaders against the conformance vectors.** The Rust test `wgpu_cpu_parity.rs` never touches a GPU: the crate has no `wgpu` dependency, so the shaders are the one runtime nothing checks. Headless Chromium with WebGPU on SwiftShader runs compute shaders on CPU in CI, so a Playwright test could run `jepa_batch_closed_loop*.wgsl` on the `loop` vectors and compare digests.
-- [ ] **Prove the receipt digest in Lean.** Port `mixU32` (with `UInt32`) and the closed loop to Lean, then check the golden digest with `decide`. The digest in every receipt would then be reproduced by the specification itself, not only by four implementations that agree.
-- [ ] **Generate the theorem tiers from Lean.** `artifacts/lean_graph.json` reports "Tier 1, no `Classical.choice`" from a text scan. `#print axioms` shows `mulQ15_no_i32_overflow` and others *do* use `Classical.choice` (through `omega`), so the file header's claim is wrong. Emit tiers from the real `#print axioms` output in the Lean CI job.
-- [ ] **Delete the remaining Q15 copies.** These modules re-implement pieces of the kernel:
-  - `src/engine/agentJepaFabric.ts`, `jepaModuleEvolution.ts`, `jepaEngine.ts`
-  - the inline shifts in `meshSupercomputerEngine.ts`
-  - `server/leanCompilerRepair.ts` (BigInt)
-
-  Route them through `src/engine/q15.ts` and add an ESLint rule forbidding `>> 15` outside it.
-- [ ] **Compile one kernel to WebAssembly.** Build `rust/workbench-qpu` to `wasm32-unknown-unknown` in CI and serve it to the browser. `formalMath.ts` already probes `wb_mul_q15`, so the browser would run the same compiled code the Rust tests check.
-- [ ] **Run random seeds per CI run.** Keep the committed vectors fixed, but also generate a fresh seed each run and diff Python, Rust and TypeScript live. Print the seed so any failure can be reproduced.
+- [x] **Run the WGSL shaders against the conformance vectors.** Added `scripts/wgsl_conformance.mjs` (Headless Chromium + WebGPU SwiftShader via Playwright) replaying every closed-loop conformance vector against `jepa_batch_closed_loop_portable.wgsl` and (when supported) subgroup `jepa_batch_closed_loop.wgsl`, wired into `.github/workflows/ci.yml` (`wgsl-webgpu` job).
+- [x] **Prove the receipt digest in Lean.** Ported `mixU32` (over `UInt32`), `jepaBatchClosedLoopDigestWords`, and golden input constants to `lean/Library/Core/Q15Bounds.lean`, checking `golden_closed_loop_digest_exact` with `decide` (executed in the `lean` CI job).
+- [x] **Generate the theorem tiers from Lean.** Added `#print axioms` emission in `lean/Library/ConsumerAudit.lean` and real axiom-tier parsing (`--build-log`) in `python/export_lean_graph.py` with CI verification in `.github/workflows/ci.yml`.
+- [x] **Delete the remaining Q15 copies.** Consolidated duplicate Q15 math and inline `>> 15` shifts across `agentJepaFabric.ts`, `jepaModuleEvolution.ts`, `jepaEngine.ts`, `meshSupercomputerEngine.ts`, and `server/leanCompilerRepair.ts` onto `engine/q15.ts`, enforced by ESLint rule `workbench/no-q15-right-shift`.
+- [x] **Compile one kernel to WebAssembly.** Added `no_std` `wasm32-unknown-unknown` panic handler to `rust/workbench-qpu/src/lib.rs`, added `scripts/verify_wasm_conformance.mjs` and browser `/wasm/workbench_qpu.wasm` loading in `formalMath.ts`, and added `wasm32-unknown-unknown` build + conformance verification in `.github/workflows/ci.yml`.
+- [x] **Run random seeds per CI run.** Added `--seed` / `--out` support to `python/q15_conformance.py`, `Q15_CONFORMANCE_FILE` overrides in TypeScript/Rust conformance tests, `scripts/check_random_seed_conformance.py` (printing `Q15_RANDOM_SEED`), and the `random-seed-conformance` CI job.
 
 ## Make the trust claims honest
 
-- [ ] **Replace the forgeable "zk receipts".** `computeZkWeightsDigest` and `computeZkCommitmentHex` in `src/engine/neuralQuantumEngine.ts` use a 64-bit non-cryptographic hash. Switch them to SHA-256, which the Rust and server paths already use, and drop the "zk" name until there is a real proof system.
-- [ ] **Sign the hash chain.** Sealed windows are chained but unsigned, so anyone who can recompute SHA-256 can forge a new chain. Add an Ed25519 signature per window with a published key, and verify it in `verify_and_resolve_window_hash`.
-- [ ] **Remove the fake ZNE.** The `dd_zne` mode in `src/engine/qirCompiler.ts` raises probabilities to the power 1.18 and drops small outcomes. That is sharpening, not zero-noise extrapolation, and it biases results. Either implement real Richardson extrapolation (run at noise scales 1, 3 and 5 by gate folding, then fit) or rename it "display sharpening" and keep it out of any numbers shown as results.
-- [ ] **Label the hard-coded chemistry.** The "OpenFermion compiler" in `neuralQuantumEngine.ts` is a fixed table of 4 molecules. Label it "reference Hamiltonians" in the UI.
+- [x] **Replace the forgeable "zk receipts".** Replaced the non-cryptographic 64-bit hash in `neuralQuantumEngine.ts` with SHA-256 (`sha256HexSync`) and renamed `Zk*` symbols/copy to `GatingCommitment*` across engines and UI.
+- [x] **Sign the hash chain.** Added Ed25519 window signing and published-key verification in `python/ed25519_pure.py`, `server/ed25519Chain.ts`, `server/jepaShardRouter.ts`, `python/end_to_end_cli.py`, `scripts/ci_gate.py`, and `verifySealedReceiptChainEd25519` in `engine/agentJepaFabric.ts`.
+- [x] **Remove the fake ZNE.** Removed the unphysical `Math.pow(p, 1.18)` sharpening and outcome dropping from `dd_zne` in `qirCompiler.ts`; implemented real unitary gate folding (`λ = 1, 3, 5`) + 3-point Richardson extrapolation in `runQasmRichardsonZne`, and segregated visual contrast into `'display_sharpening'` (`applyDisplaySharpeningForChart`) with `fidelityGainPct === 0`.
+- [x] **Label the hard-coded chemistry.** Relabeled the 4-molecule table in `neuralQuantumEngine.ts` and audit copy as `"Reference Hamiltonians"`.
 
 ## Build the spec's subsystems on the real foundation
 
-- [ ] **Turn the stability theorem into a convergence bound.** Extend `clampStepQ15_between` to strict progress: for gains of at least 16384 the gap at least halves, up to rounding. That gives a proved number of ticks to reach `epsQ15`. Use it to set `maxResyncTicks` from the proof instead of by hand.
-- [ ] **Committee active learning with bounded disagreement.** Build an ensemble of K Q15 predictors. Compute its spread (max minus min) in Q15, then prove in Lean, by interval propagation, that the spread bounds every member's error. The result is an uncertainty signal you can certify, used to pick which samples to label.
-- [ ] **Exact-answer test harness for the statevector simulator.** Before adding IQAE or QSVT, test `quantumSolver.ts` against closed forms: GHZ amplitudes, the QFT of basis states, and Grover success probability `sin²((2k+1)θ)`. Also merge its duplicate in `transpiler.ts`.
-- [ ] **Then IQAE.** Iterative amplitude estimation fits the simulator directly and has a known error bound, which can be tested against those closed forms.
-- [ ] **Drop the unreachable targets.** The NiO, water and SYK targets in the spec have no code path here. Move them to a "research" section rather than the roadmap.
+- [x] **Turn the stability theorem into a convergence bound.** Proved `clampStepQ15_half_gap` in Lean, implemented `provedMaxResyncTicks` in `engine/q15.ts`, and derived `maxResyncTicks` from the proof instead of hand constants.
+- [x] **Committee active learning with bounded disagreement.** Proved `committeeSpread_bounds_error` by interval propagation in `Q15Bounds.lean` and added `evaluateQ15Committee` / `selectCommitteeActiveSamples` in `engine/q15.ts`.
+- [x] **Exact-answer test harness for the statevector simulator.** Merged the duplicate statevector simulator in `transpiler.ts` into `simulateQasmStatevector` (`quantumSolver.ts`) and added `server/quantumSolver.test.ts` testing exact GHZ amplitudes, QFT basis transforms, Grover `sin²((2k+1)θ)` probabilities, and Richardson ZNE.
+- [x] **Then IQAE.** Implemented `runIterativeQuantumAmplitudeEstimation` in `engine/quantumSolver.ts` and verified convergence inside certified `(ε, α)` confidence bounds against exact amplitudes.
+- [x] **Drop the unreachable targets.** Segregated `NiO`, `Photosystem II Water-Splitting`, and `SYK` targets into `roadmapStatus: 'research_horizon'` / `RESEARCH_LONG_HORIZON_TARGETS` and surfaced them under a dedicated Research section in the catalog UI.

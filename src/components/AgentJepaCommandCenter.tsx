@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Atom,
   Bot,
@@ -18,8 +18,9 @@ import {
   Sparkles,
   Upload,
   Waves,
+  Wrench,
 } from 'lucide-react';
-import { GateEnvelope } from '../types/workbench';
+import { GateEnvelope, WikiDomainId } from '../types/workbench';
 import {
   AgentJepaFabricState,
   encodeQ15WeightBundle,
@@ -27,6 +28,11 @@ import {
   UNIVERSAL_DOMAIN_SPECS,
   UniversalDomainId,
 } from '../engine/agentJepaFabric';
+import {
+  liveSseClient,
+  useLiveSseClient,
+  type LiveServerAgentMission,
+} from '../engine/liveSseClient';
 import {
   Button,
   Disclosure,
@@ -40,9 +46,17 @@ import {
   StatusPill,
 } from './neural/NeuralUi';
 
+export interface FlywheelRoundPoint {
+  round: number;
+  ood: number;
+  hof: number;
+  promoted: boolean;
+}
+
 interface AgentJepaCommandCenterProps {
   fabric: AgentJepaFabricState;
   envelope: GateEnvelope;
+  flywheelHistory?: FlywheelRoundPoint[];
   onRunFlywheelRound: (steps?: number) => void;
   onSelectDomain: (domainId: UniversalDomainId) => void;
   onImportCustomTrajectory: (rawText: string) => void;
@@ -61,6 +75,9 @@ const DOMAIN_ORDER: UniversalDomainId[] = [
   'custom_import',
 ];
 
+const SAMPLE_TRAJECTORY_CSV =
+  '0.12, -0.08, 0.34, 0.05, -0.21, 0.19, 0.04, -0.15\n0.15, -0.05, 0.31, 0.09, -0.18, 0.22, 0.07, -0.11\n0.18, -0.02, 0.28, 0.12, -0.14, 0.25, 0.11, -0.08';
+
 /** Plain-language names for the domain adapters; the technical tag stays visible as a sub-label. */
 const DOMAIN_UI: Record<UniversalDomainId, { name: string; icon: React.ReactNode }> = {
   quantum_control: { name: 'Quantum control', icon: <Atom className="h-4 w-4" /> },
@@ -71,32 +88,17 @@ const DOMAIN_UI: Record<UniversalDomainId, { name: string; icon: React.ReactNode
   custom_import: { name: 'Your own data', icon: <FileUp className="h-4 w-4" /> },
 };
 
+const WIKI_DOMAIN_MAP: Record<UniversalDomainId, WikiDomainId> = {
+  quantum_control: 'quantum_control',
+  dynamical_physics: 'dynamical_physics',
+  robotics_control: 'robotics_control',
+  materials_lattice: 'materials_lattice',
+  openai_math_lean: 'q15_core',
+  custom_import: 'q15_core',
+};
+
 const AUTO_TRAIN_ROUNDS = 20;
 const AUTO_TRAIN_INTERVAL_MS = 900;
-
-/* ------------------------------------------------------------------ */
-/* Session-scoped round history (survives tab switches, not reloads).  */
-/* ------------------------------------------------------------------ */
-type RoundPoint = { round: number; ood: number; hof: number; promoted: boolean };
-let roundHistory: RoundPoint[] = [];
-const historyListeners = new Set<() => void>();
-const historyStore = {
-  subscribe(fn: () => void) {
-    historyListeners.add(fn);
-    return () => historyListeners.delete(fn);
-  },
-  get: () => roundHistory,
-  record(point: RoundPoint) {
-    if (roundHistory.some((p) => p.round === point.round)) return;
-    roundHistory = [...roundHistory, point].slice(-40);
-    historyListeners.forEach((l) => l());
-  },
-  clear() {
-    if (roundHistory.length === 0) return;
-    roundHistory = [];
-    historyListeners.forEach((l) => l());
-  },
-};
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -112,6 +114,7 @@ function downloadBlob(blob: Blob, filename: string) {
 export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
   fabric,
   envelope,
+  flywheelHistory,
   onRunFlywheelRound,
   onSelectDomain,
   onImportCustomTrajectory,
@@ -120,40 +123,29 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
   onResetGenesis,
   onApplyAgentEnvelope,
 }) => {
+  const sse = useLiveSseClient();
   const [shardBusy, setShardBusy] = useState(false);
   const [shardError, setShardError] = useState<string | null>(null);
-  const [customDraft, setCustomDraft] = useState(
-    '0.12, -0.08, 0.34, 0.05, -0.21, 0.19, 0.04, -0.15\n0.15, -0.05, 0.31, 0.09, -0.18, 0.22, 0.07, -0.11\n0.18, -0.02, 0.28, 0.12, -0.14, 0.25, 0.11, -0.08',
-  );
+  const [customDraft, setCustomDraft] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [importOk, setImportOk] = useState(false);
   const [autoRemaining, setAutoRemaining] = useState(0);
   const [envelopeApplied, setEnvelopeApplied] = useState<number | null>(null);
-  const history = useSyncExternalStore(historyStore.subscribe, historyStore.get, historyStore.get);
+  const [diagnoseBusy, setDiagnoseBusy] = useState(false);
+  const [repairMission, setRepairMission] = useState<LiveServerAgentMission | null>(null);
+  const [diagnoseError, setDiagnoseError] = useState<string | null>(null);
 
+  const history = flywheelHistory ?? [];
   const activeSpec = UNIVERSAL_DOMAIN_SPECS[fabric.domainId];
   const league = fabric.lastLeagueReport;
   const cascade = fabric.lastCascadeReport;
   const plan = fabric.lastAgentPlan;
   const latestReceipt = fabric.receiptChain[fabric.receiptChain.length - 1] ?? null;
-  const chaosPassed = fabric.chaosChecks.filter((c) => c.passed).length;
+  const failedChecks = fabric.chaosChecks.filter((c) => !c.passed);
+  const chaosPassed = fabric.chaosChecks.length - failedChecks.length;
+  const hasIntegrityFault =
+    failedChecks.length > 0 || fabric.lastReplayVerified?.valid === false;
   const autoTraining = autoRemaining > 0;
-
-  // Record each finished round for the trend line; clear on genesis reset.
-  useEffect(() => {
-    if (fabric.round === 0) {
-      historyStore.clear();
-      return;
-    }
-    if (league) {
-      historyStore.record({
-        round: fabric.round,
-        ood: league.oodPassRatePct,
-        hof: league.hallOfFamePassRatePct,
-        promoted: league.promoted,
-      });
-    }
-  }, [fabric.round, league]);
 
   // Auto-train: one round per tick until the budget runs out or the user stops it.
   const runRef = useRef(onRunFlywheelRound);
@@ -179,10 +171,42 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
     }
   };
 
+  const handleDiagnoseAndDispatch = async () => {
+    if (diagnoseBusy) return;
+    setDiagnoseBusy(true);
+    setDiagnoseError(null);
+    try {
+      const reasons: string[] = [];
+      if (fabric.lastReplayVerified?.valid === false) {
+        reasons.push(`receipt chain mismatch at nonce #${fabric.lastReplayVerified.brokenAtNonce}`);
+      }
+      for (const chk of failedChecks) {
+        reasons.push(`${chk.label}: ${chk.detail}`);
+      }
+      const mission = await liveSseClient.createServerAgentMission({
+        title: `Repair ${DOMAIN_UI[fabric.domainId].name} Gen-${fabric.generation}`,
+        domain: WIKI_DOMAIN_MAP[fabric.domainId],
+        theoremName: `jepa_flywheel_gen_${fabric.generation}`,
+        prompt: `Diagnose and repair JEPA flywheel integrity check (${reasons.join('; ') || 'self-check failure'}) under epsQ15=${envelope.epsQ15}, maxDeltaQ15=${envelope.maxDeltaQ15}.`,
+        autoRun: true,
+      });
+      if (!mission) {
+        setDiagnoseError('Could not dispatch repair mission to /api/agents/missions.');
+      } else {
+        setRepairMission(mission);
+      }
+    } finally {
+      setDiagnoseBusy(false);
+    }
+  };
+
   const handleImport = () => {
     setImportError(null);
     setImportOk(false);
     try {
+      if (!customDraft.trim()) {
+        throw new Error('Paste CSV/JSON rows or load sample CSV first.');
+      }
       onImportCustomTrajectory(customDraft);
       setImportOk(true);
     } catch (err) {
@@ -195,7 +219,10 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
     const { bytes } = encodeQ15WeightBundle(weights);
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
-    downloadBlob(new Blob([copy.buffer], { type: 'application/octet-stream' }), `q15_i16_le_v1_gen${fabric.generation}.bin`);
+    downloadBlob(
+      new Blob([copy.buffer], { type: 'application/octet-stream' }),
+      `q15_i16_le_v1_gen${fabric.generation}.bin`,
+    );
   };
 
   const handleDownloadAgentPlan = () => {
@@ -220,6 +247,7 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
   const handleReset = () => {
     setAutoRemaining(0);
     setEnvelopeApplied(null);
+    setRepairMission(null);
     onResetGenesis();
   };
 
@@ -228,6 +256,8 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
     for (let i = history.length - 1; i >= 0 && history[i].promoted; i--) n++;
     return n;
   })();
+
+  const minHistoryOod = history.length > 0 ? Math.max(0, Math.min(...history.map((h) => h.ood)) - 5) : 0;
 
   return (
     <div className="space-y-5">
@@ -254,13 +284,13 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
                 aria-checked={active}
                 disabled={autoTraining}
                 onClick={() => onSelectDomain(id)}
-                className={`group flex items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`group flex items-start gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff4d00]/70 disabled:cursor-not-allowed disabled:opacity-60 ${
                   active
-                    ? 'border-line-strong bg-tint'
-                    : 'border-white/[0.07] bg-[#111319] hover:border-accent/50'
+                    ? 'border-[#ff4d00]/50 bg-[#ff4d00]/[0.08]'
+                    : 'border-white/[0.07] bg-[#111319] hover:border-[#ff4d00]/50'
                 }`}
               >
-                <span className={`mt-0.5 ${active ? 'text-white' : 'text-[#8E94A4] group-hover:text-accent'}`}>{ui.icon}</span>
+                <span className={`mt-0.5 ${active ? 'text-[#ff6e30]' : 'text-[#8E94A4] group-hover:text-[#ff4d00]'}`}>{ui.icon}</span>
                 <span className="min-w-0">
                   <span className="flex items-center gap-2">
                     <span className="text-[13px] font-medium text-white">{ui.name}</span>
@@ -284,9 +314,21 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
                   One row per time step, comma-separated numbers (CSV) or a JSON array. Values are clamped into Q15.
                 </div>
               </div>
-              <Button variant="primary" size="sm" icon={<Upload className="h-3.5 w-3.5" />} onClick={handleImport}>
-                Load data
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setCustomDraft(SAMPLE_TRAJECTORY_CSV);
+                    setImportError(null);
+                    setImportOk(false);
+                  }}
+                >
+                  Load sample CSV
+                </Button>
+                <Button variant="primary" size="sm" icon={<Upload className="h-3.5 w-3.5" />} onClick={handleImport}>
+                  Load data
+                </Button>
+              </div>
             </div>
             <textarea
               value={customDraft}
@@ -294,9 +336,10 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
                 setCustomDraft(e.target.value);
                 setImportOk(false);
               }}
+              placeholder="Paste CSV rows (e.g. 0.12, -0.08, 0.34, ...) or a JSON matrix..."
               rows={3}
               aria-label="Custom CSV or JSON trajectory rows"
-              className="mt-2.5 w-full rounded-md border border-white/[0.08] bg-[#0C0E13] p-2.5 font-mono text-[11px] text-[#D4D4DC] focus:border-accent focus:outline-none"
+              className="mt-2.5 w-full rounded-md border border-white/[0.08] bg-[#0C0E13] p-2.5 font-mono text-[11px] text-[#D4D4DC] placeholder-[#5B6070] focus:border-[#ff4d00] focus:outline-none"
             />
             {importError && (
               <div className="mt-2">
@@ -359,7 +402,7 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
           {autoTraining && (
             <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/[0.06] sm:ml-9" aria-hidden="true">
               <div
-                className="h-full bg-accent-muted transition-[width] duration-500"
+                className="h-full bg-[#ff4d00] transition-[width] duration-500"
                 style={{ width: `${((AUTO_TRAIN_ROUNDS - autoRemaining) / AUTO_TRAIN_ROUNDS) * 100}%` }}
               />
             </div>
@@ -454,19 +497,19 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
               </div>
               <div className="lg:col-span-4">
                 <div className="flex items-baseline justify-between text-[11.5px] text-[#8E94A4]">
-                  <span>Held-out pass rate, recent runs</span>
+                  <span>Held-out pass rate, persisted runs</span>
                   <span className="font-mono">{history.length}</span>
                 </div>
                 <div className="mt-2">
                   <HistoryBars
                     values={history.map((h) => h.ood)}
                     wins={history.map((h) => h.promoted)}
-                    min={Math.max(0, Math.min(...history.map((h) => h.ood)) - 5)}
+                    min={minHistoryOod}
                     label="Held-out pass rate per run; solid bars were promoted"
                   />
                 </div>
                 <div className="mt-1 flex items-center gap-3 text-[10.5px] text-[#6E7382]">
-                  <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-accent-muted" />promoted</span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-[#ff4d00]" />promoted</span>
                   <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-white/[0.18]" />held back</span>
                 </div>
               </div>
@@ -474,7 +517,7 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
 
             {/* Agent proposal: the main next action after a round */}
             {plan && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line-strong bg-tint p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#ff4d00]/30 bg-[#ff4d00]/[0.07] p-3.5">
                 <div className="min-w-0">
                   <div className="text-[13px] font-medium text-white">The agents propose a new gate envelope</div>
                   <div className="mt-0.5 font-mono text-[11.5px] tabular-nums text-[#9499A8]">
@@ -598,9 +641,26 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
           description={fabric.lastShardSyncMessage}
           actions={
             <>
+              <StatusPill tone={sse.cryptoReadiness.ed25519KeyId ? 'positive' : 'neutral'}>
+                {sse.cryptoReadiness.ed25519KeyId ? `Ed25519 ${sse.cryptoReadiness.ed25519KeyId}` : 'Ed25519 local'}
+              </StatusPill>
+              <StatusPill tone={sse.cryptoReadiness.groth16Ready ? 'positive' : 'warning'}>
+                {sse.cryptoReadiness.groth16Ready ? 'Groth16 ready' : 'Groth16 standby'}
+              </StatusPill>
               <StatusPill tone={chaosPassed === fabric.chaosChecks.length ? 'positive' : 'danger'}>
                 {chaosPassed}/{fabric.chaosChecks.length} self-checks
               </StatusPill>
+              {hasIntegrityFault && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<Wrench className="h-3.5 w-3.5" />}
+                  busy={diagnoseBusy}
+                  onClick={() => void handleDiagnoseAndDispatch()}
+                >
+                  JEPA Diagnose & Repair
+                </Button>
+              )}
               <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={onVerifyReceiptReplay}>
                 Replay & verify
               </Button>
@@ -611,7 +671,7 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
           }
         />
 
-        {(fabric.lastReplayVerified || shardError) && (
+        {(fabric.lastReplayVerified || shardError || repairMission || diagnoseError) && (
           <div className="mt-3 space-y-2">
             {fabric.lastReplayVerified && (
               <InlineNotice
@@ -621,6 +681,19 @@ export const AgentJepaCommandCenter: React.FC<AgentJepaCommandCenterProps> = ({
                 {fabric.lastReplayVerified.valid
                   ? `Replayed and verified ${fabric.lastReplayVerified.checkedCount} sealed windows.`
                   : `Receipt chain broken at nonce #${fabric.lastReplayVerified.brokenAtNonce}.`}
+              </InlineNotice>
+            )}
+            {repairMission && (
+              <InlineNotice
+                tone={repairMission.status === 'failed' ? 'danger' : 'positive'}
+                icon={<Wrench className="h-3.5 w-3.5" />}
+              >
+                Agent Army Mission #{repairMission.id.slice(0, 8)} ({repairMission.status}): {repairMission.summary}
+              </InlineNotice>
+            )}
+            {diagnoseError && (
+              <InlineNotice tone="danger" icon={<ShieldAlert className="h-3.5 w-3.5" />}>
+                {diagnoseError}
               </InlineNotice>
             )}
             {shardError && (

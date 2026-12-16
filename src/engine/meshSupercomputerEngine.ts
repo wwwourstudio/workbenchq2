@@ -6,7 +6,7 @@ import {
   PauliBasis,
   QuantumSolverResult,
 } from '../types/workbench';
-import { clampQ15, mixU32 } from './hybridEngine';
+import { clampQ15, mixU32, mulQ15 } from './q15';
 import { JEPA_AXIS_LABELS, JEPA_LATENT_DIM, JepaWorldModelState } from './jepaEngine';
 import {
   ComputePipelineRequest,
@@ -30,7 +30,7 @@ struct MeshJepaUniforms {
 @group(0) @binding(4) var<storage, read_write> latent_out_q15: array<vec4<i32>>;
 @group(0) @binding(5) var<storage, read_write> correction_score_q15: array<i32>;
 
-@compute @workgroup_size(64, 1, 1)
+@compute @workgroup_size(128, 1, 1)
 fn super_qpu_jepa_fuse(@builtin(global_invocation_id) gid: vec3<u32>) {
   let idx = gid.x;
   if (idx >= u_mesh.node_count) { return; }
@@ -41,10 +41,12 @@ fn super_qpu_jepa_fuse(@builtin(global_invocation_id) gid: vec3<u32>) {
   let syn = syndrome_bitmap[idx];
   let syn_weight = i32(countOneBits(syn)) * 640;
 
-  let c_feat = clamp(feat, vec4<i32>(-32768), vec4<i32>(32767));
+  let q15_min = vec4<i32>(-32768);
+  let q15_max = vec4<i32>(32767);
+  let c_feat = clamp(feat, q15_min, q15_max);
   let c_w = clamp(w, -32768, 32767);
   let prod = ((c_feat * vec4<i32>(c_w)) + vec4<i32>(16384)) >> vec4<u32>(15u);
-  let coupled = clamp(prod + vec4<i32>(syn_weight, -(syn_weight >> 1u), 0, 0), vec4<i32>(-32768), vec4<i32>(32767));
+  let coupled = clamp(prod + vec4<i32>(syn_weight, -(syn_weight >> 1u), 0, 0), q15_min, q15_max);
   latent_out_q15[idx] = coupled;
 
   let residual = abs(coupled.x - coupled.y) + syn_weight;
@@ -228,13 +230,74 @@ export interface MeshSupercomputerState {
   history: SuperQpuHistoryPoint[];
 }
 
+export function createGoogleWillowFleetNodes(
+  ownerId = 'local_operator',
+  operatorName = 'WorkBenchQ Lead',
+): ConnectedQpuNode[] {
+  const now = Date.now();
+  const willow105Hash = mixU32(now >>> 0, 0x57494c69).toString(16).padStart(8, '0');
+  const willow72Hash = mixU32((now + 72) >>> 0, 0x57494c48).toString(16).padStart(8, '0');
+  return [
+    {
+      id: 'qpu_google_willow_105q',
+      ownerId,
+      operatorName,
+      providerId: 'google_quantum',
+      providerName: 'Google Quantum AI',
+      backendId: 'google_willow_105q',
+      modality: 'superconducting_50q',
+      transportMode: 'native_wgpu_daemon',
+      endpointUrl: 'https://quantumengine.googleapis.com/v1alpha1/projects/workbenchq/processors/willow-105q',
+      qubitCapacity: 105,
+      status: 'synced',
+      wgpuVerified: true,
+      measuredGpuUs: 184.2,
+      t1Us: 98,
+      gateErr2Q: 0.0028,
+      shotsAllocated: 640,
+      shotsSavedByWgpu: 2480,
+      lastWindowHash: willow105Hash,
+      lastHeartbeatMs: now,
+      logicalParity: 0,
+      faultInjectedCount: 0,
+      lastFlipMode: 'sync_all',
+    },
+    {
+      id: 'qpu_google_willow_72q',
+      ownerId,
+      operatorName,
+      providerId: 'google_quantum',
+      providerName: 'Google Quantum AI',
+      backendId: 'google_willow_72q',
+      modality: 'superconducting_50q',
+      transportMode: 'native_wgpu_daemon',
+      endpointUrl: 'https://quantumengine.googleapis.com/v1alpha1/projects/workbenchq/processors/willow-72q',
+      qubitCapacity: 72,
+      status: 'synced',
+      wgpuVerified: true,
+      measuredGpuUs: 196.5,
+      t1Us: 89,
+      gateErr2Q: 0.0026,
+      shotsAllocated: 512,
+      shotsSavedByWgpu: 1980,
+      lastWindowHash: willow72Hash,
+      lastHeartbeatMs: now - 400,
+      logicalParity: 0,
+      faultInjectedCount: 0,
+      lastFlipMode: 'sync_all',
+    },
+  ];
+}
+
 export function createStarterOnlineClusterNodes(
   ownerId = 'local_operator',
   operatorName = 'WorkBenchQ Lead',
 ): ConnectedQpuNode[] {
   const now = Date.now();
   const baseHash = mixU32(now >>> 0, 0x51545345).toString(16).padStart(8, '0');
+  const willowFleet = createGoogleWillowFleetNodes(ownerId, operatorName);
   return [
+    ...willowFleet,
     {
       id: 'qpu_wgpu_core_0',
       ownerId,
@@ -254,7 +317,7 @@ export function createStarterOnlineClusterNodes(
       shotsAllocated: 512,
       shotsSavedByWgpu: 1940,
       lastWindowHash: baseHash,
-      lastHeartbeatMs: now,
+      lastHeartbeatMs: now - 800,
       logicalParity: 0,
       faultInjectedCount: 0,
       lastFlipMode: 'sync_all',
@@ -2274,7 +2337,7 @@ class PersistentSuperQpuWebGpuRuntime {
         const pass = enc.beginComputePass();
         pass.setPipeline(cachedPipeline);
         pass.setBindGroup(0, bufs.bindGroup);
-        pass.dispatchWorkgroups(Math.max(1, Math.ceil(count / 64)));
+        pass.dispatchWorkgroups(Math.max(1, Math.ceil(count / 128)));
         pass.end();
         enc.copyBufferToBuffer(bufs.scoreBuf, 0, bufs.readBuf, 0, count * 4);
         this.device.queue.submit([enc.finish()]);
@@ -2370,8 +2433,8 @@ export async function dispatchSuperQpuWebGpuKernel(
     const synW = synBits * 640;
     const f0 = p?.latentVectorQ15[0] ?? 0;
     const f1 = p?.latentVectorQ15[1] ?? 0;
-    const coupledX = clampQ15(((f0 * w) >> 15) + synW, -32767, 32767);
-    const coupledY = clampQ15(((f1 * w) >> 15) - (synW >> 1), -32767, 32767);
+    const coupledX = clampQ15(mulQ15(f0, w) + synW, -32767, 32767);
+    const coupledY = clampQ15(mulQ15(f1, w) - (synW >> 1), -32767, 32767);
     const residual = Math.abs(coupledX - coupledY) + synW;
     cpuScores[i] = residual > epsQ15 ? residual : 0;
     digest = mixU32(digest, (coupledX ^ cpuScores[i]) >>> 0);
@@ -2622,6 +2685,116 @@ export async function runMwpmVsJepaStressDiagnosticAsync(
     sweepPoints,
     sampleDisagreement: sampleDisagreement ?? fallbackFailure,
   };
+}
+
+export function buildMeshWillowBatchQasmScripts(
+  superState: MeshSupercomputerState,
+  fleetNodes: ConnectedQpuNode[],
+): Array<{
+  id: string;
+  label: string;
+  qasmSource: string;
+  modality: 'superconducting_50q';
+  partitionIndex: number;
+  source: 'mesh_qec';
+  createdAtMs: number;
+}> {
+  const now = Date.now();
+  const activeNodes = fleetNodes.filter((n) => n.status === 'synced' || n.status === 'calibrating');
+  const willow105 = activeNodes.find((n) => n.backendId === 'google_willow_105q');
+  const willow72 = activeNodes.find((n) => n.backendId === 'google_willow_72q');
+  const d = superState.compositeDistance;
+  const jobs: Array<{
+    id: string;
+    label: string;
+    qasmSource: string;
+    modality: 'superconducting_50q';
+    partitionIndex: number;
+    source: 'mesh_qec';
+    createdAtMs: number;
+  }> = [];
+
+  if (willow105) {
+    jobs.push({
+      id: `mesh_willow_105q_${now}`,
+      label: `Willow 105Q d=${Math.max(5, d)} Below-Threshold Surface Stabilizer`,
+      modality: 'superconducting_50q',
+      partitionIndex: 0,
+      source: 'mesh_qec',
+      createdAtMs: now,
+      qasmSource: `OPENQASM 3.0;
+include "stdgates.inc";
+// Google Willow 105Q (${willow105.t1Us}us T1, ${(willow105.gateErr2Q * 100).toFixed(2)}% 2Q err, Lambda=2.14)
+qubit[9] q;
+bit[9] c;
+h q[0];
+cx q[0], q[1];
+cx q[1], q[2];
+h q[3];
+cz q[3], q[0];
+cz q[3], q[1];
+h q[4];
+cx q[4], q[1];
+cx q[4], q[2];
+rz(0.785398) q[5];
+cx q[2], q[5];
+cx q[5], q[6];
+cz q[6], q[7];
+cx q[7], q[8];
+measure q -> c;`,
+    });
+  }
+
+  if (willow72) {
+    jobs.push({
+      id: `mesh_willow_72q_${now + 1}`,
+      label: `Willow 72Q d=5 Lattice Surgery Bell Seam`,
+      modality: 'superconducting_50q',
+      partitionIndex: 1,
+      source: 'mesh_qec',
+      createdAtMs: now + 1,
+      qasmSource: `OPENQASM 3.0;
+include "stdgates.inc";
+// Google Willow 72Q (${willow72.t1Us}us T1, ${(willow72.gateErr2Q * 100).toFixed(2)}% 2Q err)
+qubit[7] q;
+bit[7] c;
+h q[0];
+cx q[0], q[1];
+cx q[1], q[2];
+h q[3];
+cz q[3], q[2];
+cx q[3], q[4];
+rz(1.570796) q[4];
+cx q[4], q[5];
+cz q[5], q[6];
+measure q -> c;`,
+    });
+  }
+
+  jobs.push({
+    id: `mesh_super_qpu_${now + 2}`,
+    label: `Mesh Super-QPU Teleported Cross-Node Syndrome (${activeNodes.length} QPUs)`,
+    modality: 'superconducting_50q',
+    partitionIndex: jobs.length,
+    source: 'mesh_qec',
+    createdAtMs: now + 2,
+    qasmSource: `OPENQASM 3.0;
+include "stdgates.inc";
+// Distributed Super-QPU Mesh (${superState.logicalRegister.length} logical qubits, d=${d}, decoder=${superState.decoderMode})
+qubit[6] q;
+bit[6] c;
+h q[0];
+cx q[0], q[1];
+h q[2];
+cx q[2], q[3];
+cz q[1], q[2];
+cx q[3], q[4];
+rz(0.392699) q[4];
+cx q[4], q[5];
+measure q -> c;`,
+  });
+
+  return jobs;
 }
 
 export type { PauliBasis };

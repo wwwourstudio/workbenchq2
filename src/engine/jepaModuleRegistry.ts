@@ -36,6 +36,7 @@ export function clonePolicy(policy: ModulePolicy): ModulePolicy {
 export const STUDIO_MODULE_IDS: StudioModuleId[] = [
   'chat',
   'research',
+  'qpus',
   'mesh',
   'neural',
   'overview',
@@ -44,6 +45,7 @@ export const STUDIO_MODULE_IDS: StudioModuleId[] = [
   'sweeps',
   'audit',
   'releases',
+  'kernels',
   'account',
 ];
 
@@ -59,6 +61,12 @@ export const BACKEND_API_DOMAIN_IDS: BackendApiDomainId[] = [
   'api_lean',
   'api_qpu',
   'api_jepa_shard',
+  'api_zepto',
+  'api_math',
+  'api_market',
+  'api_payments',
+  'api_auth_integrations',
+  'api_lattice_compiler',
 ];
 
 export const STUDIO_MODULE_REGISTRY: Record<StudioModuleId, StudioModuleDefinition> = {
@@ -82,6 +90,17 @@ export const STUDIO_MODULE_REGISTRY: Record<StudioModuleId, StudioModuleDefiniti
     commitBudgetMs: 18,
     usesWebGpu: false,
     initialWeightsQ15: [1792, 1024, -768, 1280, 512, -384, 896, 256],
+    defaultPolicy: { ...BASE_POLICY },
+  },
+  qpus: {
+    id: 'qpus',
+    label: 'Quantum Hardware & Market',
+    displayName: 'Quantum Hardware & Market',
+    shortLabel: 'Hardware',
+    description: 'Google Willow, Sycamore, IBM, Quantinuum, IonQ, QuEra fleet, Pareto frontier & vendor onboarding',
+    commitBudgetMs: 18,
+    usesWebGpu: false,
+    initialWeightsQ15: [2240, 1152, -768, 1408, 704, -384, 960, 320],
     defaultPolicy: { ...BASE_POLICY },
   },
   mesh: {
@@ -172,6 +191,17 @@ export const STUDIO_MODULE_REGISTRY: Record<StudioModuleId, StudioModuleDefiniti
     initialWeightsQ15: [1536, 640, -384, 896, 384, -192, 640, 128],
     defaultPolicy: { ...BASE_POLICY },
   },
+  kernels: {
+    id: 'kernels',
+    label: 'Kernels of Truth & Arena',
+    displayName: 'Kernels of Truth & Arena',
+    shortLabel: 'Kernels',
+    description: 'Verified frontier quantum breakthroughs, bounties, and kernel discovery leaderboard',
+    commitBudgetMs: 18,
+    usesWebGpu: false,
+    initialWeightsQ15: [1856, -768, 1280, 896, -384, 1024, 576, -192],
+    defaultPolicy: { ...BASE_POLICY },
+  },
   account: {
     id: 'account',
     label: 'Account & System Settings',
@@ -191,11 +221,18 @@ export const BACKEND_DOMAIN_LABELS: Record<BackendApiDomainId, { label: string; 
   api_lean: { label: 'Lean 4 Compiler & Repair', route: '/api/lean-compile-repair' },
   api_qpu: { label: 'QPU Proxy Gateway', route: '/api/qpu/*' },
   api_jepa_shard: { label: 'JEPA Q15 Shard Seal', route: '/api/jepa-shard' },
+  api_zepto: { label: 'Zepto Groth16 & Kernels API', route: '/api/zepto/*, /api/kernels/*' },
+  api_math: { label: 'OpenAI Math Lean Corpus API', route: '/api/openai-math/*' },
+  api_market: { label: 'QPU Spot Market API', route: '/api/qpu/market/*' },
+  api_payments: { label: 'Payments & Billing API', route: '/api/payments/*' },
+  api_auth_integrations: { label: 'Auth, Passkey & GitHub API', route: '/api/me, /api/passkey/*, /api/github/*' },
+  api_lattice_compiler: { label: '4D Lattice Stitch & Batch QIR API', route: '/api/lattice/*, /api/compiler/*' },
 };
 
 export const MODULE_DISPLAY_NAMES: Record<JepaAnyModuleId, string> = {
   chat: STUDIO_MODULE_REGISTRY.chat.displayName,
   research: STUDIO_MODULE_REGISTRY.research.displayName,
+  qpus: STUDIO_MODULE_REGISTRY.qpus.displayName,
   mesh: STUDIO_MODULE_REGISTRY.mesh.displayName,
   neural: STUDIO_MODULE_REGISTRY.neural.displayName,
   overview: STUDIO_MODULE_REGISTRY.overview.displayName,
@@ -204,10 +241,17 @@ export const MODULE_DISPLAY_NAMES: Record<JepaAnyModuleId, string> = {
   sweeps: STUDIO_MODULE_REGISTRY.sweeps.displayName,
   audit: STUDIO_MODULE_REGISTRY.audit.displayName,
   releases: STUDIO_MODULE_REGISTRY.releases.displayName,
+  kernels: STUDIO_MODULE_REGISTRY.kernels.displayName,
   account: STUDIO_MODULE_REGISTRY.account.displayName,
   api_chat: BACKEND_DOMAIN_LABELS.api_chat.label,
   api_research: BACKEND_DOMAIN_LABELS.api_research.label,
   api_lean: BACKEND_DOMAIN_LABELS.api_lean.label,
   api_qpu: BACKEND_DOMAIN_LABELS.api_qpu.label,
   api_jepa_shard: BACKEND_DOMAIN_LABELS.api_jepa_shard.label,
+  api_zepto: BACKEND_DOMAIN_LABELS.api_zepto.label,
+  api_math: BACKEND_DOMAIN_LABELS.api_math.label,
+  api_market: BACKEND_DOMAIN_LABELS.api_market.label,
+  api_payments: BACKEND_DOMAIN_LABELS.api_payments.label,
+  api_auth_integrations: BACKEND_DOMAIN_LABELS.api_auth_integrations.label,
+  api_lattice_compiler: BACKEND_DOMAIN_LABELS.api_lattice_compiler.label,
 };

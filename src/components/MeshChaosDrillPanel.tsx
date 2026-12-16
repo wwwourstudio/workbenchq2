@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CloudLightning, MessageSquare, Play, RotateCcw, Shuffle, Zap } from 'lucide-react';
+import { CloudLightning, Gem, MessageSquare, Play, RotateCcw, ShieldCheck, Shuffle, Zap } from 'lucide-react';
 import {
   CHAOS_INTENSITY_PROFILES,
   type ChaosDrillFault,
   type ChaosDrillResult,
   type ChaosIntensity,
 } from '../engine/meshChaosDrill';
+import { jepaFunctionBus } from '../engine/jepaFunctionBus';
+import { buildApiHeaders } from '../lib/authHeaders';
+import { submitKernelProposal } from '../services/kernelProposals';
 
 interface MeshChaosDrillPanelProps {
   hasOnlineNodes: boolean;
@@ -44,7 +47,62 @@ export const MeshChaosDrillPanel: React.FC<MeshChaosDrillPanelProps> = ({
   const [revealed, setRevealed] = useState(0);
   const [bootstrapping, setBootstrapping] = useState(false);
   const [replaying, setReplaying] = useState(false);
+  const [healing, setHealing] = useState(false);
+  const [mintingKernel, setMintingKernel] = useState(false);
+  const [synergyNote, setSynergyNote] = useState<string | null>(null);
   const rafRef = useRef<number | null>(null);
+
+  const handleMpcAutoHeal = async () => {
+    if (!result || healing) return;
+    setHealing(true);
+    setSynergyNote(null);
+    try {
+      const plan = await jepaFunctionBus.runDeterministicMpcPlan({
+        meshDriftPct: Math.min(45, Math.max(4, Math.round(100 - result.survivalPct + result.meanJepaLogicalErrPct))),
+        crosstalkPct: Math.min(40, Math.round(result.meanMwpmLogicalErrPct * 2)),
+      });
+      const headers = await buildApiHeaders();
+      await fetch('/api/mesh/ftqc-verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          physicalErrorRate: Math.max(0.001, Number((result.meanJepaLogicalErrPct / 1000).toFixed(5))),
+          codeDistance: 7,
+          decoderMode: 'jepa',
+        }),
+      }).catch(() => {});
+      setSynergyNote(
+        `MPC Auto-Heal: ${plan.bestCandidate.label} (−${plan.bestCandidate.energyDropPct}% energy · IBP ${plan.bestCandidate.ibpVerified ? 'verified' : 'clamped'})`,
+      );
+    } finally {
+      setHealing(false);
+    }
+  };
+
+  const handleMintDriftKernel = async () => {
+    if (!result || mintingKernel) return;
+    setMintingKernel(true);
+    setSynergyNote(null);
+    try {
+      const worst = result.rounds.reduce((best, r) => (r.syndromesAfter > best.syndromesAfter ? r : best), result.rounds[0]);
+      const created = await submitKernelProposal('mesh_chaos_drill', {
+        title: `Mesh Chaos Grade ${result.grade} (Seed ${result.seed}) QEC Recovery Bound`.slice(0, 90),
+        statement: `Prove Q15 bounded logical error survival (target >= ${Math.min(99, result.survivalPct + 5)}%) after ${result.totalFaults} correlated faults peaking at ${worst?.syndromesPeak ?? 0} syndromes on ${result.weakestBackendId ?? 'multi-QPU mesh'}.`.slice(0, 580),
+        tags: ['mesh-chaos', 'qec-auto-heal', `grade-${result.grade.toLowerCase()}`],
+        target: {
+          maxEpsQ15: 96,
+          maxDeltaQ15: 1024,
+          minSilentPct: Math.max(50, Math.min(95, Math.round(result.survivalPct))),
+          minLanes: 32,
+        },
+      });
+      setSynergyNote(`Minted open kernel "${created.title}" in Kernels of Truth.`);
+    } catch (err) {
+      setSynergyNote(err instanceof Error ? err.message : 'Unable to mint drift kernel.');
+    } finally {
+      setMintingKernel(false);
+    }
+  };
 
   useEffect(
     () => () => {
@@ -292,6 +350,24 @@ export const MeshChaosDrillPanel: React.FC<MeshChaosDrillPanelProps> = ({
                     {replaying ? 'Injecting…' : `Replay worst fault (R${worstRound.round})`}
                   </button>
                 )}
+                <button
+                  type="button"
+                  disabled={healing}
+                  onClick={() => void handleMpcAutoHeal()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white disabled:opacity-60 whitespace-nowrap"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {healing ? 'Healing…' : 'MPC Auto-Heal'}
+                </button>
+                <button
+                  type="button"
+                  disabled={mintingKernel}
+                  onClick={() => void handleMintDriftKernel()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#151820] px-3 py-1.5 text-xs text-[#D6DAE6] transition-colors hover:border-[#ff4d00]/55 hover:text-white disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Gem className="h-3.5 w-3.5 text-[#ff6e30]" />
+                  {mintingKernel ? 'Minting…' : 'Mint Drift Kernel'}
+                </button>
                 {onShareToChat && (
                   <button
                     type="button"
@@ -301,6 +377,11 @@ export const MeshChaosDrillPanel: React.FC<MeshChaosDrillPanelProps> = ({
                     <MessageSquare className="h-3.5 w-3.5 text-emphasis" />
                     Diagnose Grade {result.grade} in Chat
                   </button>
+                )}
+                {synergyNote && (
+                  <div className="rounded-md border border-white/[0.08] bg-black/30 px-2 py-1.5 font-mono text-[10px] leading-snug text-emerald-300">
+                    {synergyNote}
+                  </div>
                 )}
               </div>
             )}

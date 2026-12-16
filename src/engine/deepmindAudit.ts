@@ -82,10 +82,10 @@ export const DEEPMIND_ECOSYSTEM_REPOS: DeepMindRepoAuditEntry[] = [
     categoryLabel: 'Quantum Chemistry (VMC)',
     primaryStack: 'Python · JAX · Variational Monte Carlo',
     verificationStandard: 'Antisymmetric Slater determinant neural wavefunctions + variational energy bounds',
-    workbenchMapping: 'Couples with OpenFermion molecular Hamiltonians (`H2`, `LiH`, `FeMoco`) & Pauli observable estimation',
+    workbenchMapping: 'Reference Hamiltonians (4 preset tables: H2, LiH, BeH2, Hubbard-2x2) & Pauli observable estimation',
     auditStatus: 'partial_port',
     auditFinding:
-      'WorkBenchQ includes analytical/VQE Hamiltonian compilation in TS; full multi-determinant JAX MCMC sampling remains off-browser.',
+      'WorkBenchQ provides pre-tabulated reference Hamiltonians (4 preset molecules) in TS; full ab-initio fermion integral generation remains off-browser.',
   },
   {
     repo: 'google-deepmind/torax',

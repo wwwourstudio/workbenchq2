@@ -15,7 +15,10 @@ import {
 } from '../src/engine/q15.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const vectorsPath = path.resolve(here, '..', 'artifacts', 'q15_conformance_v1.txt');
+const vectorsPath =
+  process.env.Q15_CONFORMANCE_FILE && process.env.Q15_CONFORMANCE_FILE.trim().length > 0
+    ? path.resolve(process.env.Q15_CONFORMANCE_FILE.trim())
+    : path.resolve(here, '..', 'artifacts', 'q15_conformance_v1.txt');
 const lines = fs
   .readFileSync(vectorsPath, 'utf-8')
   .split('\n')

@@ -1,4 +1,4 @@
-import {
+import type {
   ConnectedChainResult,
   DispatchJournalEntry,
   DispatchRiskAssessment,
@@ -9,9 +9,9 @@ import {
   ReggeCurvatureReport,
   TileFrame4D,
   ZeroFluxReport,
-} from '../types/workbench';
-import { clampQ15, mixU32, mulQ15, Q15_MAX, Q15_MIN, sigmoidQ15 } from './hybridEngine';
-import { computeSurpriseField } from './surpriseSpacetime';
+} from '../types/workbench.ts';
+import { clampQ15, mixU32, mulQ15, Q15_MAX, Q15_MIN, sigmoidQ15 } from './hybridEngine.ts';
+import { computeSurpriseField } from './surpriseSpacetime.ts';
 
 function encodeUleb128(value: number): number[] {
   const out: number[] = [];
@@ -124,13 +124,35 @@ let cachedWasmCheck: {
   magicHex: string;
   clampParity: boolean;
   mulParity: boolean;
+  source?: 'rust_wasm32' | 'embedded_zvm1';
 } | null = null;
+
+async function loadWorkbenchWasmBytes(): Promise<{
+  bytes: Uint8Array;
+  source: 'rust_wasm32' | 'embedded_zvm1';
+}> {
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      const res = await fetch('/wasm/workbench_qpu.wasm');
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength >= 8) {
+          return { bytes: new Uint8Array(buf), source: 'rust_wasm32' };
+        }
+      }
+    } catch {
+      // Fall back to embedded ZVM1 binary if /wasm/workbench_qpu.wasm is not served
+    }
+  }
+  return { bytes: new Uint8Array(WORKBENCH_WASM_BYTES), source: 'embedded_zvm1' };
+}
 
 export async function verifyWasmCoreParity(): Promise<{
   ready: boolean;
   magicHex: string;
   clampParity: boolean;
   mulParity: boolean;
+  source?: 'rust_wasm32' | 'embedded_zvm1';
 }> {
   if (cachedWasmCheck) return cachedWasmCheck;
   try {
@@ -138,8 +160,8 @@ export async function verifyWasmCoreParity(): Promise<{
       cachedWasmCheck = { ready: false, magicHex: '00000000', clampParity: false, mulParity: false };
       return cachedWasmCheck;
     }
-    const wasmBytes = new Uint8Array(WORKBENCH_WASM_BYTES);
-    const wasmModule = await WebAssembly.compile(wasmBytes);
+    const { bytes: wasmBytes, source } = await loadWorkbenchWasmBytes();
+    const wasmModule = await WebAssembly.compile(new Uint8Array(wasmBytes));
     const wasmInstance = await WebAssembly.instantiate(wasmModule);
     const exports = wasmInstance.exports as {
       wb_zvm1_magic?: () => number;
@@ -169,6 +191,7 @@ export async function verifyWasmCoreParity(): Promise<{
       magicHex: `0x${magic.toString(16).toUpperCase().padStart(8, '0')}`,
       clampParity,
       mulParity,
+      source,
     };
     return cachedWasmCheck;
   } catch {

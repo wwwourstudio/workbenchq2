@@ -17,7 +17,10 @@ import type {
   SubscriptionTier,
   TokenPurchaseSettlementReceipt,
 } from '../src/types/workbench.ts';
-import { getFirebaseUser, requireFirebaseUser } from './firebaseAuth.ts';
+import {
+  getFirebaseUser,
+  requireFirebaseUser,
+} from './firebaseAuth.ts';
 import {
   createServerEntitlements,
   EntitlementConflictError,
@@ -160,13 +163,177 @@ interface ServerQpuJob {
   topBitstring: string;
 }
 
+export interface QpuProviderInquiryRecord {
+  receiptId: string;
+  submittedAtIso: string;
+  companyName: string;
+  contactName: string;
+  contactEmail: string;
+  websiteUrl: string;
+  processorName: string;
+  modality: 'superconducting' | 'trapped_ion' | 'neutral_atom' | 'photonic' | 'annealing';
+  availability: 'available_now' | 'private_beta' | 'upcoming';
+  physicalQubits: number;
+  twoQubitErrorPct: number;
+  t1Us: number;
+  nativeGates: string;
+  notes: string;
+  liveBenchmarkSummary: string;
+}
+
+const ONBOARDING_CONTACT_EMAIL = 'wwwourstudio@gmail.com';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALLOWED_INQUIRY_MODALITIES = new Set([
+  'superconducting',
+  'trapped_ion',
+  'neutral_atom',
+  'photonic',
+  'annealing',
+]);
+const ALLOWED_INQUIRY_AVAILABILITIES = new Set(['available_now', 'private_beta', 'upcoming']);
+
+export function buildProviderInquiryMailto(record: QpuProviderInquiryRecord): {
+  mailtoUrl: string;
+  briefText: string;
+} {
+  const subject = `WorkBenchQ Hardware Onboarding: ${record.companyName} — ${record.processorName}`;
+  const briefLines = [
+    `WorkBenchQ QPU Listing Request (Receipt: ${record.receiptId})`,
+    `Submitted: ${record.submittedAtIso}`,
+    '',
+    `Company / Lab: ${record.companyName}`,
+    `Contact: ${record.contactName} <${record.contactEmail}>`,
+    `Website / API Docs: ${record.websiteUrl || 'N/A'}`,
+    '',
+    `Processor: ${record.processorName}`,
+    `Modality: ${record.modality}`,
+    `Availability: ${record.availability}`,
+    `Physical Qubits: ${record.physicalQubits}`,
+    `2Q Gate Error: ${record.twoQubitErrorPct}%`,
+    `T1 Coherence: ${record.t1Us} us`,
+    `Native Gates: ${record.nativeGates || 'N/A'}`,
+    '',
+    `Live JEPA & Pareto Preview: ${record.liveBenchmarkSummary || 'Not attached'}`,
+    '',
+    `Integration Notes:`,
+    record.notes || 'None provided.',
+  ];
+  const briefText = briefLines.join('\n');
+  const mailtoUrl = `mailto:${ONBOARDING_CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(briefText)}`;
+  return { mailtoUrl, briefText };
+}
+
 export function createQpuRouter(
   port: number,
   qpuRateLimiter: express.RequestHandler,
   entitlements: ServerEntitlementsService = createServerEntitlements(),
 ): express.Router {
   const router = express.Router();
-  router.use(requireFirebaseUser({ requireVerifiedEmail: true }));
+  let providerInquiries: QpuProviderInquiryRecord[] = [];
+
+  // Public, rate-limited hardware vendor onboarding inquiry endpoint (accessible to guest hardware labs)
+  router.post('/provider-inquiry', qpuRateLimiter, (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const cleanText = (v: unknown, maxLen: number): string =>
+      typeof v === 'string' ? v.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen) : '';
+    const cleanMultiline = (v: unknown, maxLen: number): string =>
+      typeof v === 'string' ? v.replace(/\r/g, '').trim().slice(0, maxLen) : '';
+
+    const companyName = cleanText(body.companyName, 120);
+    const contactName = cleanText(body.contactName, 120);
+    const contactEmail = cleanText(body.contactEmail, 160);
+    const websiteUrl = cleanText(body.websiteUrl, 240);
+    const processorName = cleanText(body.processorName, 120);
+    const nativeGates = cleanText(body.nativeGates, 160);
+    const notes = cleanMultiline(body.notes, 1500);
+    const liveBenchmarkSummary = cleanText(body.liveBenchmarkSummary, 320);
+
+    const rawModality = cleanText(body.modality, 32);
+    const modality = (
+      ALLOWED_INQUIRY_MODALITIES.has(rawModality) ? rawModality : 'superconducting'
+    ) as QpuProviderInquiryRecord['modality'];
+
+    const rawAvailability = cleanText(body.availability, 32);
+    const availability = (
+      ALLOWED_INQUIRY_AVAILABILITIES.has(rawAvailability) ? rawAvailability : 'available_now'
+    ) as QpuProviderInquiryRecord['availability'];
+
+    const physicalQubits = Math.max(
+      1,
+      Math.min(10_000_000, Math.round(Number(body.physicalQubits) || 0)),
+    );
+    const twoQubitErrorPct = Math.max(
+      0.0001,
+      Math.min(25, Number(body.twoQubitErrorPct) || 0.35),
+    );
+    const t1Us = Math.max(0.1, Math.min(10_000_000, Number(body.t1Us) || 100));
+
+    if (companyName.length < 2) {
+      res.status(400).json({ error: 'Company or lab name is required (min 2 characters).' });
+      return;
+    }
+    if (contactName.length < 2) {
+      res.status(400).json({ error: 'Contact name is required (min 2 characters).' });
+      return;
+    }
+    if (!EMAIL_RE.test(contactEmail)) {
+      res.status(400).json({ error: 'Please enter a valid work email address.' });
+      return;
+    }
+    if (processorName.length < 2) {
+      res.status(400).json({ error: 'Processor name is required.' });
+      return;
+    }
+    if (websiteUrl && !/^https?:\/\//i.test(websiteUrl)) {
+      res.status(400).json({ error: 'Website / API Docs URL must start with http:// or https://.' });
+      return;
+    }
+
+    const receiptId = `qpu_inq_${crypto.randomBytes(5).toString('hex')}`;
+    const submittedAtIso = new Date().toISOString();
+    const record: QpuProviderInquiryRecord = {
+      receiptId,
+      submittedAtIso,
+      companyName,
+      contactName,
+      contactEmail,
+      websiteUrl,
+      processorName,
+      modality,
+      availability,
+      physicalQubits,
+      twoQubitErrorPct: Number(twoQubitErrorPct.toFixed(4)),
+      t1Us: Number(t1Us.toFixed(2)),
+      nativeGates,
+      notes,
+      liveBenchmarkSummary,
+    };
+
+    providerInquiries = [record, ...providerInquiries].slice(0, 100);
+    const { mailtoUrl, briefText } = buildProviderInquiryMailto(record);
+
+    // Optional server-side webhook relay if configured in env
+    const webhookUrl = process.env.QPU_ONBOARDING_WEBHOOK_URL?.trim();
+    if (webhookUrl && /^https:\/\//i.test(webhookUrl)) {
+      void fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'qpu_provider_inquiry', record }),
+      }).catch(() => undefined);
+    }
+
+    res.status(201).json({
+      ok: true,
+      receiptId,
+      submittedAtIso,
+      contactEmailTarget: ONBOARDING_CONTACT_EMAIL,
+      mailtoUrl,
+      briefText,
+      record,
+    });
+  });
+
+  const verifiedAuth = requireFirebaseUser({ requireVerifiedEmail: true });
   const allowlist = buildQpuProviderAllowlist(port);
   let qpuJobQueue: ServerQpuJob[] = [];
   let settlementLedger: Array<{
@@ -252,7 +419,7 @@ export function createQpuRouter(
     return receipt;
   };
 
-  router.post('/mesh-select', qpuRateLimiter, async (req, res) => {
+  router.post('/mesh-select', qpuRateLimiter, verifiedAuth, async (req, res) => {
     const body = req.body as {
       query?: unknown;
       includeUpcoming?: unknown;
@@ -304,7 +471,7 @@ export function createQpuRouter(
     });
   });
 
-  router.post('/purchase-tokens', qpuRateLimiter, async (req, res) => {
+  router.post('/purchase-tokens', qpuRateLimiter, verifiedAuth, async (req, res) => {
     const body = req.body as {
       packId?: unknown;
       selectedSystemIds?: unknown;
@@ -398,7 +565,7 @@ export function createQpuRouter(
     }
   });
 
-  router.post('/sell-tokens', qpuRateLimiter, async (req, res) => {
+  router.post('/sell-tokens', qpuRateLimiter, verifiedAuth, async (req, res) => {
     const body = req.body as {
       systemId?: unknown;
       shotThousands?: unknown;
@@ -454,7 +621,7 @@ export function createQpuRouter(
     });
   });
 
-  router.get('/ledger', qpuRateLimiter, (_req, res) => {
+  router.get('/ledger', qpuRateLimiter, verifiedAuth, (req, res) => {
     const uid = getFirebaseUser(res)!.uid;
     const receipts = settlementLedger
       .filter((entry) => entry.ownerUid === uid)
@@ -478,7 +645,7 @@ export function createQpuRouter(
     });
   });
 
-  router.get('/providers', qpuRateLimiter, (_req, res) => {
+  router.get('/providers', qpuRateLimiter, verifiedAuth, (_req, res) => {
     const providers = (Object.keys(allowlist) as QpuProviderId[]).map((providerId) => {
       const cfg = allowlist[providerId];
       return {
@@ -492,7 +659,7 @@ export function createQpuRouter(
     res.json({ providers });
   });
 
-  router.post('/probe', qpuRateLimiter, async (req, res) => {
+  router.post('/probe', qpuRateLimiter, verifiedAuth, async (req, res) => {
     const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
     if (!isQpuProviderId(providerId)) {
       res.status(400).json({ error: 'Unsupported cloud provider identifier.' });
@@ -538,7 +705,7 @@ export function createQpuRouter(
     }
   });
 
-  router.post('/submit', qpuRateLimiter, async (req, res) => {
+  router.post('/submit', qpuRateLimiter, verifiedAuth, async (req, res) => {
     const body = req.body as {
       providerId?: unknown;
       backendId?: unknown;
@@ -713,7 +880,7 @@ export function createQpuRouter(
     });
   });
 
-  router.get('/jobs', qpuRateLimiter, (_req, res) => {
+  router.get('/jobs', qpuRateLimiter, verifiedAuth, (_req, res) => {
     const uid = getFirebaseUser(res)!.uid;
     const now = Date.now();
     const jobs = qpuJobQueue

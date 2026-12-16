@@ -1,4 +1,5 @@
 import type { CouplingRegime, ModalityKind } from '../types/workbench.ts';
+import { provedMaxResyncTicks } from './q15.ts';
 
 export type QuantumMasteryDomainId =
   | 'chemistry_molecular'
@@ -13,6 +14,7 @@ export type QuantumMasteryDomainId =
   | 'ftqc_2050_horizon';
 
 export type QuantumMasteryEra = 'near_term_hybrid' | 'ftqc_2050';
+export type QuantumMasteryRoadmapStatus = 'active_roadmap' | 'research_horizon';
 
 export type QasmArchetype =
   | 'vqe_uccsd'
@@ -47,6 +49,8 @@ export interface QuantumMasteryCapability {
   number: number; // 1..100
   domainId: QuantumMasteryDomainId;
   era: QuantumMasteryEra;
+  roadmapStatus: QuantumMasteryRoadmapStatus;
+  noLiveCodePathReason?: string;
   title: string;
   summary: string;
   algorithm: string;
@@ -63,6 +67,39 @@ export interface QuantumMasteryCapability {
   defaultQubits: number;
   keywords: string[];
 }
+
+export interface ResearchLongHorizonTarget {
+  id: string;
+  catalogCapabilityNumber?: number;
+  title: string;
+  domain: string;
+  reason: string;
+}
+
+export const RESEARCH_ONLY_CAPABILITY_NUMBERS = new Set<number>([5, 22]);
+
+export const RESEARCH_LONG_HORIZON_TARGETS: ResearchLongHorizonTarget[] = [
+  {
+    id: 'research_nio_dmet',
+    catalogCapabilityNumber: 22,
+    title: 'Strongly Correlated Transition Metal Oxide (NiO)',
+    domain: 'Materials / DMET Impurity Solver',
+    reason: 'No live DMET/3d-orbital integral solver code path in WorkBenchQ; moved from active roadmap to Research.',
+  },
+  {
+    id: 'research_water_splitting_psii',
+    catalogCapabilityNumber: 5,
+    title: 'Photosystem II Water-Splitting Catalysis (Mn4CaO5)',
+    domain: 'Chemistry / Multi-Reference Active Space',
+    reason: 'No live 64-112 orbital multi-reference integral or Kok-cycle solver path; moved from active roadmap to Research.',
+  },
+  {
+    id: 'research_syk_holographic',
+    title: 'Sachdev-Ye-Kitaev (SYK) Non-Fermi Liquid & Scrambling',
+    domain: 'Quantum Gravity / Strongly Coupled Fermions',
+    reason: 'No live O(N^4) Majorana random-coupling simulator code path; tracked as Research only.',
+  },
+];
 
 export const QUANTUM_MASTERY_DOMAINS: QuantumMasteryDomainMeta[] = [
   {
@@ -1936,13 +1973,27 @@ export const QUANTUM_MASTERY_CAPABILITIES: QuantumMasteryCapability[] = RAW_CAPA
   (seed) => {
     const domain = QUANTUM_MASTERY_DOMAINS.find((d) => d.id === seed.domainId);
     const id = `cap_${String(seed.number).padStart(3, '0')}`;
-    const maxResyncTicks = seed.epsQ15 <= 48 ? 12 : seed.epsQ15 <= 80 ? 18 : 24;
+    const era: QuantumMasteryEra = domain?.era ?? 'near_term_hybrid';
+    const isUnreachableResearch =
+      era === 'ftqc_2050' || RESEARCH_ONLY_CAPABILITY_NUMBERS.has(seed.number);
+    const roadmapStatus: QuantumMasteryRoadmapStatus = isUnreachableResearch
+      ? 'research_horizon'
+      : 'active_roadmap';
+    const noLiveCodePathReason = RESEARCH_ONLY_CAPABILITY_NUMBERS.has(seed.number)
+      ? 'Moved to Research: no live domain solver code path for full active-space embedding.'
+      : era === 'ftqc_2050'
+        ? '2050 FTQC horizon target: tracked in Research rather than active near-term roadmap.'
+        : undefined;
+    const maxDeltaQ15 = seed.epsQ15 * 4;
+    const maxResyncTicks = provedMaxResyncTicks(seed.epsQ15, 16384);
     return {
       ...seed,
       id,
-      era: domain?.era ?? 'near_term_hybrid',
+      era,
+      roadmapStatus,
+      noLiveCodePathReason,
       hardwareLabel: MODALITY_HARDWARE_LABELS[seed.modality],
-      maxDeltaQ15: seed.epsQ15 * 4,
+      maxDeltaQ15,
       maxResyncTicks,
     };
   },

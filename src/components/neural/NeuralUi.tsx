@@ -36,7 +36,7 @@ export const Panel: React.FC<{
   return (
     <Tag
       ref={innerRef as React.Ref<HTMLElement>}
-      className={`rounded-xl border border-white/[0.08] bg-[#161820]/94 p-4 ${className}`}
+      className={`wb-studio-panel p-4 ${className}`}
     >
       {children}
     </Tag>
@@ -195,35 +195,116 @@ export const StatusPill: React.FC<{ tone: Tone; children: React.ReactNode; class
 export const Disclosure: React.FC<{
   title: React.ReactNode;
   summary?: React.ReactNode;
+  badge?: React.ReactNode;
+  actions?: React.ReactNode;
   defaultOpen?: boolean;
   children: React.ReactNode;
   className?: string;
-}> = ({ title, summary, defaultOpen = false, children, className = '' }) => {
+}> = ({ title, summary, badge, actions, defaultOpen = false, children, className = '' }) => {
   const [open, setOpen] = useState(defaultOpen);
   const id = useId();
   return (
     <div className={`border-t border-white/[0.07] ${className}`}>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
-        className={`group flex w-full items-center justify-between gap-3 py-2.5 text-left ${FOCUS} rounded-md`}
-      >
-        <span className="flex items-center gap-2 text-[12.5px] font-medium text-[#D6DAE4] group-hover:text-white">
-          <ChevronDown
-            className={`h-3.5 w-3.5 text-[#7E8494] transition-transform duration-150 group-hover:text-[#ff4d00] ${open ? '' : '-rotate-90'}`}
-          />
-          {title}
-        </span>
-        {summary && <span className="truncate font-mono text-[11px] text-[#7E8494]">{summary}</span>}
-      </button>
+      <div className="flex items-center justify-between gap-2 py-2.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((o) => !o)}
+          className={`group flex min-w-0 flex-1 items-center justify-between gap-3 text-left ${FOCUS} rounded-md`}
+        >
+          <span className="flex min-w-0 items-center gap-2 text-[12.5px] font-medium text-[#D6DAE4] group-hover:text-white">
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 text-[#7E8494] transition-transform duration-150 group-hover:text-[#ff4d00] ${open ? '' : '-rotate-90'}`}
+            />
+            <span className="truncate">{title}</span>
+            {badge && <span className="shrink-0">{badge}</span>}
+          </span>
+          {summary && <span className="hidden sm:inline truncate font-mono text-[11px] text-[#7E8494]">{summary}</span>}
+        </button>
+        {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
+      </div>
       <div id={id} className={`wb-disclosure-grid ${open ? 'wb-disclosure-grid--open' : ''}`}>
         <div>
           <div className="pb-3">{children}</div>
         </div>
       </div>
     </div>
+  );
+};
+
+/** Unified sleek glassmorphic accordion section used across Neural, Proofs, and Releases. */
+export const SleekAccordion: React.FC<{
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  meta?: React.ReactNode;
+  icon?: React.ReactNode;
+  actions?: React.ReactNode;
+  defaultOpen?: boolean;
+  open?: boolean;
+  onToggle?: (nextOpen: boolean) => void;
+  children: React.ReactNode;
+  className?: string;
+}> = ({
+  title,
+  subtitle,
+  meta,
+  icon,
+  actions,
+  defaultOpen = false,
+  open: controlledOpen,
+  onToggle,
+  children,
+  className = '',
+}) => {
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const id = useId();
+  const handleToggle = () => {
+    const next = !isOpen;
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onToggle?.(next);
+  };
+  return (
+    <section className={`wb-accordion ${isOpen ? 'wb-accordion--open' : ''} ${className}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={id}
+          onClick={handleToggle}
+          className={`group flex min-w-0 flex-1 items-center gap-3 text-left ${FOCUS} rounded-md`}
+        >
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-[#7E8494] transition-transform duration-150 group-hover:text-[#ff4d00] ${
+              isOpen ? 'rotate-0 text-[#ff6e30]' : '-rotate-90'
+            }`}
+          />
+          {icon && <span className="shrink-0 text-[#ff4d00]">{icon}</span>}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-display text-[13.5px] sm:text-[14px] font-semibold tracking-tight text-white">
+              {title}
+            </span>
+            {subtitle && (
+              <span className="mt-0.5 block truncate text-[11.5px] text-[#8E94A4]">
+                {subtitle}
+              </span>
+            )}
+          </span>
+          {meta && (
+            <span className="hidden md:inline-flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums text-[#8E94A4]">
+              {meta}
+            </span>
+          )}
+        </button>
+        {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
+      </div>
+      <div id={id} className={`wb-disclosure-grid ${isOpen ? 'wb-disclosure-grid--open' : ''}`}>
+        <div>
+          <div className="border-t border-white/[0.07] px-4 py-4 sm:px-5">{children}</div>
+        </div>
+      </div>
+    </section>
   );
 };
 

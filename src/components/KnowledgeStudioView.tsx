@@ -113,8 +113,10 @@ import {
   wikiPaperToAttachment,
 } from '../engine/knowledgeBridge';
 import { AgentArmyMissionControl } from './AgentArmyMissionControl';
+import { KnowledgeChipLabView, type ChipDesignHandoff } from './KnowledgeChipLabView';
 import { KnowledgeRnaLabView } from './KnowledgeRnaLabView';
 import { KnowledgeMapPanel } from './KnowledgeMapPanel';
+import { buildJepaPreBrief, matchJepaLeanDraftSuggestion } from '../engine/jepaPreBriefEngine';
 import {
   agentArmyRunner,
   useAgentArmyRunner,
@@ -144,6 +146,8 @@ import type { LocalChatMessage } from './ChatFirstView';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { WikiAgentArmyPanel } from './WikiAgentArmyPanel';
 import { MobileBottomSheet } from './mobile/MobilePrimitives';
+import { QuantumHeroHeader } from './QuantumHeroHeader';
+import { StudioExpandableGuide } from './StudioExpandableGuide';
 
 import { verificationLabel } from '../lib/verificationLabel';
 
@@ -268,6 +272,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
     rawStage === 'article' ||
     rawStage === 'compiler' ||
     rawStage === 'army' ||
+    rawStage === 'chip' ||
     rawStage === 'rna'
       ? rawStage
       : 'article';
@@ -352,6 +357,10 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
     seq: number;
   } | null>(null);
   const [rnaDesignLabel, setRnaDesignLabel] = useState<string | null>(null);
+
+  // Chip Design Lab state
+  const [chipCertifying, setChipCertifying] = useState(false);
+  const [chipHandoff, setChipHandoff] = useState<ChipDesignHandoff | null>(null);
 
   // Living knowledge graph / re-verification
   const [envelopeRecords, setEnvelopeRecords] = useState<Record<string, string>>(() =>
@@ -516,6 +525,53 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
     () => buildDigest({ papers, reports: savedReports, graph: knowledgeGraph, staleness }),
     [papers, savedReports, knowledgeGraph, staleness],
   );
+
+  // Live 0-token JEPA Pre-Flight Brief for Deep Research queries
+  const researchJepaBrief = useMemo(() => {
+    const q = research.question.trim();
+    if (q.length < 8) return null;
+    return buildJepaPreBrief({
+      query: q,
+      papers,
+      savedReports,
+      knowledgeGraph,
+      fabric,
+      jepaState,
+      envelope,
+    });
+  }, [research.question, papers, savedReports, knowledgeGraph, fabric, jepaState, envelope]);
+
+  // Highest-leverage JEPA Auto-Target for Agent Army
+  const armyJepaRecommendation = useMemo(() => {
+    const contradiction = knowledgeGraph.contradictions[0];
+    if (contradiction) {
+      return {
+        title: contradiction.title,
+        reason: contradiction.detail,
+        topic: contradiction.suggestedTopic,
+        domain: selectWeakestWikiDomain(papers).domain,
+        kind: 'contradiction' as const,
+      };
+    }
+    const gap = knowledgeGraph.gaps[0];
+    if (gap) {
+      return {
+        title: `Expand ${gap.label} proof coverage`,
+        reason: gap.reason,
+        topic: gap.suggestedTopic,
+        domain: gap.domain,
+        kind: 'gap' as const,
+      };
+    }
+    const weakest = selectWeakestWikiDomain(papers);
+    return {
+      title: `Strengthen ${WIKI_DOMAIN_META[weakest.domain].label}`,
+      reason: `Lowest theorem density (${weakest.paperCount} verified) · high expected JEPA OOD reduction.`,
+      topic: `Derive tighter Q15 stability bounds for ${WIKI_DOMAIN_META[weakest.domain].label}`,
+      domain: weakest.domain,
+      kind: 'weakest' as const,
+    };
+  }, [knowledgeGraph, papers]);
 
   const activeClaims = useMemo(
     () => (activePaper ? scoreClaims(activePaper, research.session?.citations ?? []) : []),
@@ -969,6 +1025,98 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
       );
     },
     [onOpenChatWithAttachment],
+  );
+
+  // --- Chip Design Lab hand-offs ---
+  const handleResearchChip = useCallback(
+    (prompt: string) => {
+      knowledgeResearchStore.resetForNewResearch(prompt);
+      onChangeStage('research');
+      onShowToast('Chip architecture brief loaded into Deep Research — review or run.');
+    },
+    [onChangeStage, onShowToast],
+  );
+
+  const handleCertifyChip = useCallback(
+    async (name: string, markdown: string) => {
+      if (chipCertifying) return;
+      setChipCertifying(true);
+      try {
+        const result = await formalizeSourceToWikiPaper({
+          ownerId: userProfile?.uid ?? 'local_lean_wiki',
+          title: `${name} — certified chip blueprint`,
+          prompt: `Formal Lean 4 Q15 verification record for quantum/cryo chip architecture ${name}`,
+          markdown,
+          citations: [],
+          codeSteps: [],
+          envelope,
+          jepaState,
+          fabric,
+          latestReport,
+          existingPaperCount: papers.length,
+          onTeachJepa,
+        });
+
+        if (!result.paper) {
+          onShowToast('Lean 4 gate quarantined this chip blueprint. Opening Lean Studio to inspect.');
+          setStudioTitle(`${name} — certified chip blueprint`);
+          setStudioLeanSource(result.compileResult.repairedLeanSource || BROKEN_REPAIRABLE_LEAN);
+          setStudioWitnessSource(result.compileResult.repairedWitnessSource || '');
+          setStudioResult(result.compileResult);
+          onChangeStage('compiler');
+          return;
+        }
+
+        await onPublishPaper(result.paper);
+        markCertified(result.paper.id);
+        onSelectPaperId(result.paper.id);
+        onChangeStage('article');
+        onShowToast(`Certified chip "${name}" into Verified Wiki (Gen #${result.paper.jepaGeneration})`);
+      } catch {
+        onShowToast('Unable to certify this chip blueprint.');
+      } finally {
+        setChipCertifying(false);
+      }
+    },
+    [
+      chipCertifying,
+      userProfile?.uid,
+      envelope,
+      jepaState,
+      fabric,
+      latestReport,
+      papers.length,
+      onTeachJepa,
+      onPublishPaper,
+      markCertified,
+      onSelectPaperId,
+      onChangeStage,
+      onShowToast,
+    ],
+  );
+
+  const handleDiscussChip = useCallback(
+    (name: string, markdown: string) => {
+      onOpenChatWithAttachment(
+        {
+          kind: 'report',
+          id: `chip_${Date.now().toString(36)}`,
+          title: name,
+          summary: markdown.slice(0, 1800),
+        } satisfies ChatKnowledgeAttachment,
+        `Audit this quantum chip floorplan for crosstalk collisions, thermal ceiling headroom, and Q15 decoder margins.`,
+      );
+    },
+    [onOpenChatWithAttachment],
+  );
+
+  const handleCompileChipQasm = useCallback(
+    (qasm: string) => {
+      onLoadQasmToComposer(qasm);
+      onNavigate('compiler');
+      onShowToast('Loaded topology-aware OpenQASM 3.0 benchmark into Compiler & QIR Studio.');
+    },
+    [onLoadQasmToComposer, onNavigate, onShowToast],
   );
 
   // --- Side effects (all hooks unconditionally at top level before handlers) ---
@@ -1652,7 +1800,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   <div title={qa.question} className="truncate text-[12px] font-medium text-white">
                     {qa.question}
                   </div>
-                  <div title={qa.citedTheorem} className="mt-1 truncate font-mono text-[10.5px] text-cyan-300">
+                  <div title={qa.citedTheorem} className="mt-1 truncate font-mono text-[10.5px] text-[#C4CCE0]">
                     {qa.citedTheorem}
                   </div>
                 </button>
@@ -1943,7 +2091,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                                   onChangeStage('article');
                                   if (isMobileDrawer) setMobileDockOpen(false);
                                 }}
-                                className="max-w-full truncate text-left font-mono text-[10.5px] text-cyan-300 underline-offset-2 hover:underline"
+                                className="max-w-full truncate text-left font-mono text-[10.5px] text-[#C4CCE0] underline-offset-2 hover:underline"
                               >
                                 {refP.theoremName}
                               </button>
@@ -2038,7 +2186,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       : 'Ready for Tier-1 Lean Certification'}
                   </div>
                   {activeReportThm && (
-                    <div className="break-all font-mono text-[11px] text-cyan-300">{activeReportThm}</div>
+                    <div className="break-all font-mono text-[11px] text-[#C4CCE0]">{activeReportThm}</div>
                   )}
                   {activeReportSha && (
                     <div className="truncate font-mono text-[10px] text-[#7D8291]">
@@ -2077,7 +2225,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       }}
                       className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-2 text-xs font-medium text-[#D4D6DF] hover:border-white/25 hover:text-white"
                     >
-                      <Cpu className="h-3.5 w-3.5 text-cyan-300" />
+                      <Cpu className="h-3.5 w-3.5 text-[#C4CCE0]" />
                       <span>Load QASM into Compiler</span>
                     </button>
                   )}
@@ -2148,7 +2296,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                     </div>
                     <div className="rounded-lg border border-white/[0.07] bg-[#161922] p-2">
                       <div className="text-[10px] text-[#7D8291]">Freivalds 64-rd</div>
-                      <div className="mt-0.5 font-semibold text-cyan-300">
+                      <div className="mt-0.5 font-semibold text-[#C4CCE0]">
                         {activePaper.freivaldsPassed ? 'PASS (2^-64)' : 'HOLD'}
                       </div>
                     </div>
@@ -2255,7 +2403,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       onClick={() => handleSendPaperToCompiler(activePaper)}
                       className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11.5px] font-medium text-[#D4D6DF] hover:border-white/25 hover:text-white"
                     >
-                      <Cpu className="h-3.5 w-3.5 text-cyan-300" />
+                      <Cpu className="h-3.5 w-3.5 text-[#C4CCE0]" />
                       <span>Compiler</span>
                     </button>
                     <button
@@ -2332,23 +2480,23 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
   return (
     <div className="flex h-full min-h-0 md:h-[calc(100vh-58px)] w-full min-w-0 flex-col overflow-hidden text-[#F4F5F7]">
       {/* Unified Knowledge Studio Top Stage Header */}
-      <div className="flex shrink-0 items-center justify-between gap-1.5 sm:gap-2 border-b border-white/[0.08] bg-[#13151B]/85 px-2.5 py-1.5 backdrop-blur-sm sm:px-4 sm:py-2">
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-1.5 sm:gap-2 border-b border-white/[0.08] bg-[#12141B] px-2.5 py-1.5 sm:px-4 sm:py-2">
+        <div className="flex min-w-0 flex-1 sm:flex-none items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setMobileLibraryOpen(true)}
-            className="flex min-h-[40px] sm:h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181B24] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap shrink-0 hover:text-white xl:hidden"
+            className="flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181B24] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap shrink-0 hover:text-white xl:hidden"
             aria-label="Open Knowledge Studio index"
           >
-            <PanelLeftOpen className="h-3.5 w-3.5 text-emphasis" />
-            <span className="hidden xs:inline sm:inline">Index</span>
+            <PanelLeftOpen className="h-3.5 w-3.5 text-[#ff6e30]" />
+            <span className="hidden sm:inline">Index</span>
           </button>
 
-          {/* Single-row Stage Switcher */}
+          {/* Single-row Stage Switcher (matches Kernels Hub header) */}
           <div
             role="tablist"
             aria-label="Knowledge Studio stages"
-            className="no-scrollbar flex items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5"
+            className="no-scrollbar flex min-w-0 flex-1 sm:flex-none items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5"
           >
             {(
               [
@@ -2356,6 +2504,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                 { id: 'article', label: 'Verified Wiki', short: 'Wiki', icon: BookOpen },
                 { id: 'compiler', label: 'Lean Studio', short: 'Lean', icon: Wrench },
                 { id: 'army', label: 'Agent Army', short: 'Army', icon: Swords },
+                { id: 'chip', label: 'Chip Design', short: 'Chip', icon: Cpu },
                 { id: 'rna', label: 'RNA Lab', short: 'RNA', icon: FlaskConical },
               ] as const
             ).map((item) => {
@@ -2368,13 +2517,13 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onChangeStage(item.id)}
-                  className={`flex min-h-[36px] sm:h-8 items-center gap-1 sm:gap-1.5 rounded-md px-2 sm:px-2.5 text-[11.5px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`flex h-8 items-center gap-1 sm:gap-1.5 rounded-md px-2 sm:px-2.5 text-[11.5px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                     active
-                      ? 'bg-[#ff4d00] text-white shadow-[0_0_16px_-4px_rgba(255,77,0,0.65)]'
-                      : 'text-[#9BA1B0] hover:bg-white/[0.04] hover:text-white'
+                      ? 'bg-[#1F232E] text-white'
+                      : 'text-[#8E94A4] hover:bg-white/[0.04] hover:text-white'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#ff6e30]' : ''}`} />
                   <span className="hidden sm:inline">{item.label}</span>
                   <span className="sm:hidden">{item.short}</span>
                 </button>
@@ -2383,9 +2532,9 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <div className="hidden lg:flex items-center gap-2 font-mono text-[11px] text-[#8C919F] tabular-nums whitespace-nowrap">
-            <span className="text-cyan-300">JEPA Gen {fabric.generation}</span>
+            <span className="text-[#ff6e30]">JEPA Gen {fabric.generation}</span>
           </div>
 
           <button
@@ -2399,7 +2548,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
             }}
             className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               rightDockOpen
-                ? 'border-line-strong bg-tint text-emphasis'
+                ? 'border-[#ff4d00]/45 bg-[#1F232E] text-white'
                 : 'border-white/[0.09] bg-[#181B24] text-[#D4D6DF] hover:text-white'
             }`}
             title="Toggle Copilot & Inspector panel"
@@ -2409,7 +2558,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
             ) : (
               <PanelRightOpen className="h-3.5 w-3.5" />
             )}
-            <span className="hidden min-[430px]:inline">Copilot</span>
+            <span className="hidden sm:inline">Copilot</span>
           </button>
         </div>
       </div>
@@ -2436,33 +2585,123 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
         {/* Center Main Stage Canvas */}
         <div className="min-w-0 flex-1 overflow-y-auto px-3 pt-2.5 pb-24 sm:px-5 sm:py-4 lg:px-6">
+          <div key={stage} className="wb-studio-stage-enter">
           {/* STAGE 1: DEEP RESEARCH */}
           {stage === 'research' && (
-            <div className="mx-auto w-full max-w-5xl space-y-5">
-              {/* Header + Prompt Composer */}
-              <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h1 className="font-display text-lg font-semibold tracking-tight text-white sm:text-xl">
-                      Deep Research &amp; Formal Synthesis
-                    </h1>
-                    <p className="mt-0.5 text-xs text-[#9BA1B0]">
-                      Ask a hard technical question. The studio researches it, then turns the answer into a
-                      Lean-verified Wiki article in one click.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowResearchOptions((v) => !v)}
-                    className="inline-flex min-h-[36px] w-fit shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0F1117] px-3 text-xs font-medium text-[#C8CDD8] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    <span>Options</span>
-                  </button>
-                </div>
+            <div className="mx-auto w-full max-w-5xl space-y-4">
+              {/* Bold Editorial Glassmorphic Hero Header */}
+              <QuantumHeroHeader
+                accent="copper"
+                meta={
+                  <>
+                    <span className="inline-flex items-center gap-1.5 font-mono text-white">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+                      JEPA Gen #{fabric.generation}
+                    </span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span className="font-mono text-[#D6DAE6]">
+                      {savedReports.length} saved report{savedReports.length === 1 ? '' : 's'}
+                    </span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span className="font-mono text-[#A5ACBC]">
+                      {research.agentModel === 'deep-research-max-preview-04-2026' ? 'Max' : 'Standard'} · {TOKEN_FEE_SCHEDULE.research_launch.tokens}t
+                    </span>
+                  </>
+                }
+                title="Deep Research & Formal Synthesis"
+                subtitle="Investigate hard technical questions with JEPA pre-flight priors, then certify reports into Lean-verified Wiki articles in one click."
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowResearchOptions((v) => !v)}
+                      className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                        showResearchOptions
+                          ? 'border-[#ff4d00]/50 bg-[#ff4d00]/12 text-white'
+                          : 'border-white/[0.11] bg-[#0D0F16]/85 text-[#C8CDD8] hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[#ff6e30]" />
+                      <span>Options</span>
+                    </button>
+                    {isResearchRunning ? (
+                      <button
+                        type="button"
+                        onClick={knowledgeResearchStore.cancelResearch}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 text-xs font-semibold text-rose-200 whitespace-nowrap hover:bg-rose-500/25"
+                      >
+                        <Square className="h-3 w-3 fill-current" />
+                        <span>Stop ({research.elapsedSec}s)</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!research.question.trim()}
+                        onClick={() => void handleRunDeepResearch()}
+                        className="wb-orange-cta inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-45"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Run Deep Research</span>
+                      </button>
+                    )}
+                  </>
+                }
+              />
 
+              {/* Compact Glassmorphic Expandable Workflow Guide */}
+              <StudioExpandableGuide
+                storageKey="wb_guide_ks_research_v1"
+                title="How to use Deep Research"
+                subtitle="4-step synthesis, JEPA pre-flight & starter prompts"
+                icon={<Compass className="h-3.5 w-3.5" />}
+                steps={[
+                  {
+                    step: '01',
+                    title: 'Pose Question',
+                    summary: 'Describe a hardware, QEC, math, or proof problem to investigate.',
+                    accentClass: 'text-[#ff6e30]',
+                  },
+                  {
+                    step: '02',
+                    title: 'JEPA Pre-Flight',
+                    summary: 'Zero-token latent scan pulls verified Wiki priors and OOD gain.',
+                    accentClass: 'text-amber-300',
+                  },
+                  {
+                    step: '03',
+                    title: 'Follow-Up & Cite',
+                    summary: 'Drill deeper inline or attach findings straight into Studio Chat.',
+                    accentClass: 'text-emerald-400',
+                  },
+                  {
+                    step: '04',
+                    title: 'Certify to Wiki',
+                    summary: 'Compile extracted claims through Tier-1 Lean 4 into Verified Wiki.',
+                    accentClass: 'text-[#C4CCE0]',
+                    onClick: () => onChangeStage('article'),
+                  },
+                ]}
+                footer={
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[10.5px] text-[#8E95A6] mr-1">Starter Prompts:</span>
+                    {KNOWLEDGE_RESEARCH_PRESETS.slice(0, 3).map((preset) => (
+                      <button
+                        key={preset.title}
+                        type="button"
+                        onClick={() => void handleRunDeepResearch(preset.prompt)}
+                        className="rounded-md border border-white/[0.09] bg-[#0D1017]/80 px-2.5 py-1 text-[11px] font-medium text-[#D6DAE6] transition-colors hover:border-[#ff4d00]/50 hover:text-white"
+                      >
+                        {preset.title}
+                      </button>
+                    ))}
+                  </div>
+                }
+              />
+
+              {/* Glassmorphic Prompt Composer */}
+              <div className="wb-studio-panel p-4 sm:p-5">
                 {/* Research Prompt Textarea */}
-                <div className="mt-3.5 rounded-xl border border-white/[0.1] bg-[#0D0F14] p-2.5 focus-within:border-accent/60">
+                <div className="rounded-xl border border-white/[0.1] bg-[#0B0D13]/90 p-3 focus-within:border-[#ff4d00]/60">
                   <textarea
                     rows={3}
                     value={research.question}
@@ -2581,6 +2820,110 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   </div>
                 )}
 
+                {/* Live JEPA Pre-Flight Intelligence Brief (0 tokens, instant Q15 latent analysis) */}
+                {researchJepaBrief && !isResearchRunning && (
+                  <div className="wb-studio-reveal mt-3 rounded-xl border border-[#ff4d00]/26 bg-[#111319] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#ff7a3d]">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                          JEPA Pre-Flight · {researchJepaBrief.strategyLabel}
+                        </span>
+                        <span aria-hidden="true" className="text-white/20">·</span>
+                        <span className="font-mono text-[10.5px] text-[#C8CDD8]">
+                          {researchJepaBrief.domainLabel}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5 font-mono text-[10.5px] text-[#8E94A4] tabular-nums">
+                        <span>
+                          Align <strong className="text-white">{researchJepaBrief.latentAlignmentPct}%</strong>
+                        </span>
+                        <span aria-hidden="true" className="text-white/20">·</span>
+                        <span>
+                          Coverage <strong className="text-white">{researchJepaBrief.coveragePct}%</strong>
+                        </span>
+                        <span aria-hidden="true" className="text-white/20">·</span>
+                        <span className="text-emerald-400">
+                          −{researchJepaBrief.expectedOodGainQ15} OOD Q15
+                        </span>
+                      </div>
+                    </div>
+
+                    {researchJepaBrief.matchedPapers.length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="font-mono text-[10px] text-[#7E8494]">Verified priors:</span>
+                        {researchJepaBrief.matchedPapers.slice(0, 3).map((m) => (
+                          <button
+                            key={m.paper.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectPaperId(m.paper.id);
+                              onChangeStage('article');
+                            }}
+                            className="inline-flex max-w-[230px] items-center gap-1 truncate rounded-md border border-white/[0.08] bg-[#161922] px-2 py-0.5 text-[11px] text-[#D6DAE4] transition-colors hover:border-[#ff4d00]/45 hover:text-white"
+                            title={`${m.paper.title} (${m.reason})`}
+                          >
+                            <BookOpen className="h-3 w-3 shrink-0 text-emerald-400" />
+                            <span className="truncate">{m.paper.theoremName}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
+                      <span className="truncate text-[11px] text-[#8E94A4]">
+                        {researchJepaBrief.keyConstraints[0]}
+                      </span>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleRunDeepResearch(researchJepaBrief.enrichedPrompt)}
+                          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#ff4d00] px-2.5 text-[11px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#ff621f]"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>Run w/ JEPA Priors</span>
+                        </button>
+                        {researchJepaBrief.attachments.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenChatWithAttachment(
+                                researchJepaBrief.attachments[0],
+                                researchJepaBrief.query,
+                              )
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#161922] px-2.5 text-[11px] font-medium text-[#D6DAE4] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                          >
+                            <MessageSquare className="h-3 w-3 text-[#ff6e30]" />
+                            <span>Chat w/ Citations</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const draft = matchJepaLeanDraftSuggestion({
+                              papers,
+                              knowledgeGraph,
+                              envelope,
+                            });
+                            setStudioTitle(draft.title);
+                            setStudioDomain(researchJepaBrief.primaryDomain);
+                            setStudioLeanSource(draft.leanSource);
+                            setStudioWitnessSource('');
+                            setStudioResult(null);
+                            onChangeStage('compiler');
+                            onShowToast(`JEPA drafted Lean 4 theorem: ${draft.reason}`);
+                          }}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#161922] px-2.5 text-[11px] font-medium text-[#D6DAE4] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                        >
+                          <Wrench className="h-3 w-3" />
+                          <span>Draft Lean Proof</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <LocalResearchFilesBar />
 
                 {/* Preset Starters when Idle */}
@@ -2591,7 +2934,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         key={preset.title}
                         type="button"
                         onClick={() => void handleRunDeepResearch(preset.prompt)}
-                        className="rounded-lg border border-white/[0.08] bg-[#101218] p-3 text-left transition-colors hover:border-accent/50 hover:bg-[#181B24]"
+                        className="wb-studio-card rounded-lg border border-white/[0.08] bg-[#101218] p-3 text-left transition-colors hover:border-accent/50 hover:bg-[#181B24]"
                       >
                         <div className="text-[12.5px] font-medium text-white">{preset.title}</div>
                         <div className="mt-0.5 text-[11.5px] text-[#8C919F]">{preset.subtitle}</div>
@@ -2618,7 +2961,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
               {/* Live Progress Banner */}
               {isResearchRunning && (
-                <div className="rounded-xl border border-line-strong bg-[#151821]/92 p-4">
+                <div className="wb-studio-panel border-[#ff4d00]/35 p-4">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-medium text-emphasis">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -2646,7 +2989,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
               {/* Collaborative Plan Approval Card */}
               {research.phase === 'awaiting_plan_approval' && research.session && (
-                <div className="rounded-xl border border-line-strong bg-[#151821]/92 p-5 space-y-4">
+                <div className="wb-studio-panel border-[#ff4d00]/35 p-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-white">Review Research Plan</h2>
                     <span className="font-mono text-[11px] text-amber-400">Awaiting Approval</span>
@@ -2672,7 +3015,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void knowledgeResearchStore.continuePlan(true)}
-                        className="h-9 rounded-lg bg-control px-4 text-xs font-medium text-white hover:bg-accent"
+                        className="wb-orange-cta h-9 rounded-lg px-4 text-xs font-semibold text-white"
                       >
                         Approve & Run Research
                       </button>
@@ -2685,7 +3028,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
               {research.session &&
                 research.session.reportMarkdown &&
                 research.phase !== 'awaiting_plan_approval' && (
-                  <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92">
+                  <div className="wb-studio-panel">
                     {/* Sticky Report Action Ribbon */}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3 sm:px-5">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#8C919F] tabular-nums">
@@ -2786,7 +3129,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                             ) : (
                               <ChevronRight className="h-3.5 w-3.5" />
                             )}
-                            <Terminal className="h-3.5 w-3.5 text-cyan-300" />
+                            <Terminal className="h-3.5 w-3.5 text-[#C4CCE0]" />
                             <span>
                               Executed Lean & QIR Verification Steps ({research.session.codeSteps.length})
                             </span>
@@ -2894,199 +3237,266 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
           {/* STAGE 2: VERIFIED WIKI ARTICLE READER */}
           {stage === 'article' && (
-            <div className="mx-auto w-full max-w-5xl space-y-5">
+            <div className="mx-auto w-full max-w-5xl space-y-4">
               {activePaper ? (
                 <>
-                  {/* Article Header */}
-                  <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-5 sm:p-6">
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#8C919F] tabular-nums">
-                      <span className="text-emerald-400" title={verificationLabel(activePaper.compilerMode).detail}>
-                        {verificationLabel(activePaper.compilerMode).short}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{WIKI_DOMAIN_META[activePaper.domain].label}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Gen {activePaper.jepaGeneration}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        OOD {activePaper.jepaOodBeforeQ15}→{activePaper.jepaOodAfterQ15} Q15
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{activePaper.citationsCount} citations</span>
-                      {sourceReportForActivePaper && (
-                        <>
-                          <span aria-hidden="true">·</span>
+                  {/* Bold Editorial Glassmorphic Article Hero Header */}
+                  <QuantumHeroHeader
+                    accent="emerald"
+                    meta={
+                      <>
+                        <span
+                          className="inline-flex items-center gap-1.5 font-mono text-emerald-400"
+                          title={verificationLabel(activePaper.compilerMode).detail}
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                          {verificationLabel(activePaper.compilerMode).short}
+                        </span>
+                        <span aria-hidden="true" className="text-white/20">·</span>
+                        <span className="font-mono text-[#D6DAE6]">{WIKI_DOMAIN_META[activePaper.domain].label}</span>
+                        <span aria-hidden="true" className="text-white/20">·</span>
+                        <span className="font-mono">Gen {activePaper.jepaGeneration}</span>
+                        <span aria-hidden="true" className="text-white/20">·</span>
+                        <span className="font-mono text-[#DCE2EE]">
+                          OOD {activePaper.jepaOodBeforeQ15}→{activePaper.jepaOodAfterQ15} Q15
+                        </span>
+                        <span aria-hidden="true" className="text-white/20">·</span>
+                        <span className="font-mono">{activePaper.citationsCount} citations</span>
+                        {sourceReportForActivePaper && (
+                          <>
+                            <span aria-hidden="true" className="text-white/20">·</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                knowledgeResearchStore.loadSavedReport(sourceReportForActivePaper);
+                                onChangeStage('research');
+                              }}
+                              className="font-sans text-[11px] font-medium text-[#ff8652] hover:text-white"
+                            >
+                              Source Report →
+                            </button>
+                          </>
+                        )}
+                      </>
+                    }
+                    title={activePaper.title}
+                    subtitle={activePaper.abstract}
+                    actions={
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleOpenProofInLeanStudio({
+                              title: activePaper.title,
+                              lean: activePaper.leanSource,
+                              witness: activePaper.witnessSource,
+                              domain: activePaper.domain,
+                            })
+                          }
+                          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#0D0F16]/85 px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-[#ff4d00]/45 hover:text-white"
+                          title="Open theorem and witness in Lean 4 Studio"
+                        >
+                          <Wrench className="h-3.5 w-3.5 text-[#ff6e30]" />
+                          <span>Open Lean</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenChatWithAttachment(wikiPaperToAttachment(activePaper))}
+                          className="wb-orange-cta inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold text-white whitespace-nowrap"
+                          title="Cite this verified paper in Studio Chat"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          <span>Cite in Chat</span>
+                        </button>
+                      </>
+                    }
+                    footer={
+                      <div className="flex w-full flex-col gap-2">
+                        {/* Primary Utility & Export Row */}
+                        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto">
                           <button
                             type="button"
                             onClick={() => {
-                              knowledgeResearchStore.loadSavedReport(sourceReportForActivePaper);
+                              knowledgeResearchStore.resetForNewResearch(
+                                `Investigate extensions, hardware benchmarks, and adversarial bounds for: ${activePaper.title} (${activePaper.theoremName})`,
+                              );
                               onChangeStage('research');
                             }}
-                            className="font-sans text-[11px] font-medium text-cyan-300 hover:text-white"
+                            className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] font-medium text-[#D4D6DF] whitespace-nowrap hover:border-[#ff4d00]/45 hover:text-white"
+                            title="Launch Deep Research seeded with this theorem"
                           >
-                            Source Report →
+                            <Compass className="h-3.5 w-3.5 text-emphasis" />
+                            <span>Research</span>
                           </button>
-                        </>
-                      )}
-                    </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText('wiki_md', formatPaperMarkdown(activePaper), 'article Markdown')}
+                            className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
+                            title="Copy formatted Markdown article"
+                          >
+                            {copiedKey === 'wiki_md' ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                            <span>MD</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyText('wiki_bib', formatPaperBibTeX(activePaper), 'BibTeX citation')}
+                            className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
+                            title="Copy BibTeX citation"
+                          >
+                            {copiedKey === 'wiki_bib' ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            ) : (
+                              <FileText className="h-3.5 w-3.5" />
+                            )}
+                            <span>BibTeX</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadPaperLean(activePaper)}
+                            className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
+                            title="Download Lean 4 theorem and witness source"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>.lean</span>
+                          </button>
 
-                    <h1 className="mt-2 font-display text-xl font-semibold leading-snug tracking-tight text-white sm:text-2xl [text-wrap:balance]">
-                      {activePaper.title}
-                    </h1>
+                          <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-white/[0.08]" />
+                          <span className="shrink-0 font-mono text-[10.5px] text-[#7D8291] whitespace-nowrap">
+                            Send to:
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleSendPaperToCompiler(activePaper)}
+                            className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                            title="Load or synthesize OpenQASM 3.0 benchmark for the Quantum Compiler"
+                          >
+                            <Cpu className="h-3.5 w-3.5" />
+                            <span>Compiler</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onTeachJepa(
+                                WIKI_DOMAIN_META[activePaper.domain].fabricDomain,
+                                activePaper.leanSource,
+                              );
+                              onNavigate('neural');
+                              onShowToast('Distilled this proof into JEPA and opened the Neural Engine.');
+                            }}
+                            className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                            title="Distill theorem bounds into live JEPA weights and open Neural Engine"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>Neural</span>
+                          </button>
+                          {activePaperWitnessEnvelope && onApplyEnvelope && (
+                            <button
+                              type="button"
+                              onClick={() => handleApplyPaperEnvelope(activePaper)}
+                              className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-emerald-400/50 hover:text-white"
+                              title={`Apply witness bounds (epsQ15=${activePaperWitnessEnvelope.epsQ15}, alpha=${activePaperWitnessEnvelope.clampAlphaQ15}) to live simulator`}
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                              <span>Envelope</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleHardenPaper(activePaper)}
+                            className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                            title="Queue Agent Army campaign to harden and extend this theorem"
+                          >
+                            <Swords className="h-3.5 w-3.5 text-emphasis" />
+                            <span>Harden</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setChipHandoff({
+                                name: activePaper.title.slice(0, 72),
+                                architecture:
+                                  activePaper.domain === 'q15_core'
+                                    ? 'q15_systolic'
+                                    : 'heavy_hex',
+                                seq: Date.now(),
+                              });
+                              onChangeStage('chip');
+                            }}
+                            className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                            title="Open Chip Design Lab seeded from this verified theorem"
+                          >
+                            <Cpu className="h-3.5 w-3.5" />
+                            <span>Chip</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRnaDesignLabel(activePaper.title.slice(0, 80));
+                              setRnaHandoff({
+                                name: activePaper.title.slice(0, 80),
+                                protein: '',
+                                organism: 'human',
+                                seq: Date.now(),
+                              });
+                              onChangeStage('rna');
+                            }}
+                            className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                            title="Open RNA Lab seeded with this study"
+                          >
+                            <FlaskConical className="h-3.5 w-3.5" />
+                            <span>RNA</span>
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  />
 
-                    {/* Single-Line Primary Action Bar */}
-                    <div className="no-scrollbar mt-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-white/[0.07] pt-3.5">
-                      <button
-                        type="button"
-                        onClick={() => onOpenChatWithAttachment(wikiPaperToAttachment(activePaper))}
-                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-control px-2.5 text-xs font-medium text-white whitespace-nowrap hover:bg-accent"
-                        title="Cite this verified paper in Studio Chat"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" />
-                        <span>Chat</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
+                  {/* Compact Glassmorphic Expandable Wiki Workflow Guide */}
+                  <StudioExpandableGuide
+                    storageKey="wb_guide_ks_wiki_v1"
+                    title="Verified Wiki & Cross-Lab Routing"
+                    subtitle="Inspect Lean 4 proofs, harden theorems & export to hardware"
+                    icon={<BookOpen className="h-3.5 w-3.5" />}
+                    steps={[
+                      {
+                        step: '01',
+                        title: 'Audit Proof',
+                        summary: 'Expand the Lean 4 theorem & non-vacuity witness or edit in Lean Studio.',
+                        accentClass: 'text-[#ff6e30]',
+                        onClick: () => setShowProofCode(true),
+                      },
+                      {
+                        step: '02',
+                        title: 'Stress-Test',
+                        summary: 'Seed a follow-up Deep Research study directly from this theorem.',
+                        accentClass: 'text-amber-300',
+                        onClick: () => {
                           knowledgeResearchStore.resetForNewResearch(
                             `Investigate extensions, hardware benchmarks, and adversarial bounds for: ${activePaper.title} (${activePaper.theoremName})`,
                           );
                           onChangeStage('research');
-                        }}
-                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap hover:border-white/25 hover:text-white"
-                        title="Launch Deep Research seeded with this theorem"
-                      >
-                        <Compass className="h-3.5 w-3.5 text-emphasis" />
-                        <span>Research</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleOpenProofInLeanStudio({
-                            title: activePaper.title,
-                            lean: activePaper.leanSource,
-                            witness: activePaper.witnessSource,
-                            domain: activePaper.domain,
-                          })
-                        }
-                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
-                        title="Open theorem and witness in Lean 4 Studio"
-                      >
-                        <Wrench className="h-3.5 w-3.5" />
-                        <span>Lean</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => copyText('wiki_md', formatPaperMarkdown(activePaper), 'article Markdown')}
-                        className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
-                        title="Copy formatted Markdown article"
-                      >
-                        {copiedKey === 'wiki_md' ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        <span>MD</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => copyText('wiki_bib', formatPaperBibTeX(activePaper), 'BibTeX citation')}
-                        className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
-                        title="Copy BibTeX citation"
-                      >
-                        {copiedKey === 'wiki_bib' ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <FileText className="h-3.5 w-3.5" />
-                        )}
-                        <span>BibTeX</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadPaperLean(activePaper)}
-                        className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
-                        title="Download Lean 4 theorem and witness source"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        <span>.lean</span>
-                      </button>
-                    </div>
-
-                    {/* Single-Line Cross-Lab Hand-offs */}
-                    <div className="no-scrollbar mt-2.5 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-white/[0.07] pt-2.5">
-                      <span className="shrink-0 font-mono text-[10.5px] text-[#7D8291] whitespace-nowrap">
-                        Send to:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleSendPaperToCompiler(activePaper)}
-                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
-                        title="Load or synthesize OpenQASM 3.0 benchmark for the Quantum Compiler"
-                      >
-                        <Cpu className="h-3.5 w-3.5" />
-                        <span>Compiler</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onTeachJepa(
-                            WIKI_DOMAIN_META[activePaper.domain].fabricDomain,
-                            activePaper.leanSource,
-                          );
-                          onNavigate('neural');
-                          onShowToast('Distilled this proof into JEPA and opened the Neural Engine.');
-                        }}
-                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
-                        title="Distill theorem bounds into live JEPA weights and open Neural Engine"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>Neural</span>
-                      </button>
-                      {activePaperWitnessEnvelope && onApplyEnvelope && (
-                        <button
-                          type="button"
-                          onClick={() => handleApplyPaperEnvelope(activePaper)}
-                          className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-emerald-400/50 hover:text-white"
-                          title={`Apply witness bounds (epsQ15=${activePaperWitnessEnvelope.epsQ15}, alpha=${activePaperWitnessEnvelope.clampAlphaQ15}) to live simulator`}
-                        >
-                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                          <span>Envelope</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleHardenPaper(activePaper)}
-                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
-                        title="Queue Agent Army campaign to harden and extend this theorem"
-                      >
-                        <Swords className="h-3.5 w-3.5 text-emphasis" />
-                        <span>Harden</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRnaDesignLabel(activePaper.title.slice(0, 80));
-                          setRnaHandoff({
-                            name: activePaper.title.slice(0, 80),
-                            protein: '',
-                            organism: 'human',
-                            seq: Date.now(),
-                          });
-                          onChangeStage('rna');
-                        }}
-                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
-                        title="Open RNA Lab seeded with this study"
-                      >
-                        <FlaskConical className="h-3.5 w-3.5" />
-                        <span>RNA</span>
-                      </button>
-                    </div>
-                  </div>
+                        },
+                      },
+                      {
+                        step: '03',
+                        title: 'Harden w/ Army',
+                        summary: 'Queue a 0-token Agent Army campaign to eliminate gaps & contradictions.',
+                        accentClass: 'text-emerald-400',
+                        onClick: () => handleHardenPaper(activePaper),
+                      },
+                      {
+                        step: '04',
+                        title: 'Compile QASM',
+                        summary: 'Synthesize an OpenQASM 3.0 benchmark and jump to the QPU Compiler.',
+                        accentClass: 'text-[#C4CCE0]',
+                        onClick: () => handleSendPaperToCompiler(activePaper),
+                      },
+                    ]}
+                  />
 
                   {activePaperStale && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3">
@@ -3116,7 +3526,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   )}
 
                   {/* Abstract, Takeaways, Methodology & Telemetry */}
-                  <div className="space-y-5 rounded-xl border border-white/[0.08] bg-[#151821]/92 p-5 sm:p-6">
+                  <div className="wb-studio-panel space-y-5 p-5 sm:p-6">
                     <section>
                       <h2 className="text-sm font-semibold text-white">Abstract</h2>
                       <p className="mt-2 text-[14px] leading-relaxed text-[#D4D6DF]">
@@ -3191,7 +3601,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   </div>
 
                   {/* Pure Lean 4 Core Proof, Witness & CEGIS Repair Log */}
-                  <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-5 sm:p-6">
+                  <div className="wb-studio-panel p-5 sm:p-6">
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
@@ -3203,7 +3613,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         ) : (
                           <ChevronRight className="h-4 w-4 shrink-0 text-[#8C919F]" />
                         )}
-                        <Code2 className="h-4 w-4 shrink-0 text-cyan-300" />
+                        <Code2 className="h-4 w-4 shrink-0 text-[#C4CCE0]" />
                         <span className="truncate">Pure Lean 4 Core Proof · {activePaper.theoremName}</span>
                       </button>
                       <div className="flex shrink-0 items-center gap-3 font-mono text-[11px]">
@@ -3298,7 +3708,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   </div>
 
                   {/* Interactive Verified Q&A Section */}
-                  <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-5 sm:p-6">
+                  <div className="wb-studio-panel p-5 sm:p-6">
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-white">
                         Verified Proof Q&A ({activePaper.qaPairs.length})
@@ -3352,7 +3762,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                               <div className="mt-2 space-y-1.5 text-[13px] leading-relaxed text-[#B6BCCB]">
                                 <p>{qa.answer}</p>
                                 <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px]">
-                                  <span className="text-cyan-300">Cited: {qa.citedTheorem}</span>
+                                  <span className="text-[#C4CCE0]">Cited: {qa.citedTheorem}</span>
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -3377,7 +3787,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
                   {/* Related Verified Proofs & Cross-References */}
                   {relatedPapers.length > 0 && (
-                    <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-5 sm:p-6">
+                    <div className="wb-studio-panel p-5 sm:p-6">
                       <div className="flex items-center justify-between gap-2">
                         <h2 className="text-sm font-semibold text-white">
                           Related Proofs &amp; Cross-References ({relatedPapers.length})
@@ -3418,12 +3828,12 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   )}
                 </>
               ) : (
-                <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-10 text-center">
+                <div className="wb-studio-panel p-10 text-center">
                   <p className="text-sm text-[#9BA1B0]">Select a verified paper from the library or publish one from Deep Research.</p>
                   <button
                     type="button"
                     onClick={() => onChangeStage('research')}
-                    className="mt-3 h-9 rounded-lg bg-control px-4 text-xs font-medium text-white hover:bg-accent"
+                    className="wb-orange-cta mt-3 h-9 rounded-lg px-4 text-xs font-semibold text-white"
                   >
                     Launch Deep Research
                   </button>
@@ -3434,20 +3844,73 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
           {/* STAGE 3: LEAN 4 COMPILER & SELF-REPAIR STUDIO */}
           {stage === 'compiler' && (
-            <div className="mx-auto w-full max-w-5xl space-y-5">
-              <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h1 className="font-display text-lg font-semibold text-white">
-                      Lean 4 Compiler & CEGIS Auto-Repair Studio
-                    </h1>
-                    <p className="mt-0.5 text-xs text-[#9BA1B0]">
-                      Write a theorem, let CEGIS repair it, and publish it once it passes the Tier-1 gate.
-                      Nothing with a `sorry` can be published.
-                    </p>
-                  </div>
+            <div className="mx-auto w-full max-w-5xl space-y-4">
+              {/* Bold Editorial Glassmorphic Hero Header */}
+              <QuantumHeroHeader
+                accent="copper"
+                meta={
+                  <>
+                    <span className="inline-flex items-center gap-1.5 font-mono text-white">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+                      Tier-1 Pure Lean 4 Core
+                    </span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span className="font-mono text-emerald-400">Zero-sorry gate</span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span className="font-mono text-[#D6DAE6]">JEPA Gen #{fabric.generation}</span>
+                  </>
+                }
+                title="Lean 4 & CEGIS Auto-Repair Studio"
+                subtitle="Draft formal theorems, auto-repair broken proofs with CEGIS, distill bounds into JEPA weights, and certify straight to the Verified Wiki."
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      disabled={studioRunning || !studioLeanSource.trim()}
+                      onClick={() => void handleRunLeanStudio(false)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#0D0F16]/85 px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-[#ff4d00]/45 hover:text-white disabled:opacity-45"
+                    >
+                      {studioRunning ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#ff6e30]" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5 text-[#ff6e30]" />
+                      )}
+                      <span>Compile Only</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={studioRunning || !studioLeanSource.trim()}
+                      onClick={() => void handleRunLeanStudio(true)}
+                      className="wb-orange-cta inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-45"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>Certify &amp; Publish</span>
+                    </button>
+                  </>
+                }
+                footer={
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-[10.5px] text-[#7D8291]">Samples:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draft = matchJepaLeanDraftSuggestion({
+                          papers,
+                          knowledgeGraph,
+                          envelope,
+                        });
+                        setStudioTitle(draft.title);
+                        setStudioDomain(draft.domain);
+                        setStudioLeanSource(draft.leanSource);
+                        setStudioWitnessSource('');
+                        setStudioResult(null);
+                        onShowToast(`JEPA Gap Auto-Draft: ${draft.reason}`);
+                      }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#ff4d00]/40 bg-[#ff4d00]/14 px-3 text-xs font-medium text-[#ff935e] whitespace-nowrap transition-colors hover:bg-[#ff4d00]/22 hover:text-white"
+                      title="Synthesize a Lean 4 theorem targeting the highest-priority JEPA graph gap or contradiction"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>JEPA Gap Draft</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -3456,7 +3919,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         setStudioWitnessSource('');
                         setStudioResult(null);
                       }}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/[0.08] px-3 text-xs font-medium text-amber-200 whitespace-nowrap transition-colors hover:border-amber-400/50 hover:bg-amber-500/15"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/[0.08] px-3 text-xs font-medium text-amber-200 whitespace-nowrap transition-colors hover:border-amber-400/50 hover:bg-amber-500/15"
                     >
                       Repairable draft
                     </button>
@@ -3468,12 +3931,71 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         setStudioWitnessSource('');
                         setStudioResult(null);
                       }}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0D0F14] px-3 text-xs font-medium text-[#D4D6DF] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0D14]/85 px-3 text-xs font-medium text-[#D4D6DF] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                     >
                       Unsound probe
                     </button>
                   </div>
-                </div>
+                }
+              />
+
+              {/* Compact Glassmorphic Expandable Workflow Guide */}
+              <StudioExpandableGuide
+                storageKey="wb_guide_ks_lean_v1"
+                title="How to use Lean 4 Studio"
+                subtitle="CEGIS auto-repair, non-vacuity witnesses & quarantine gate"
+                icon={<Wrench className="h-3.5 w-3.5" />}
+                steps={[
+                  {
+                    step: '01',
+                    title: 'Seed Theorem',
+                    summary: 'Write Lean 4 directly or auto-draft the highest-priority JEPA gap.',
+                    accentClass: 'text-[#ff6e30]',
+                    onClick: () => {
+                      const draft = matchJepaLeanDraftSuggestion({ papers, knowledgeGraph, envelope });
+                      setStudioTitle(draft.title);
+                      setStudioDomain(draft.domain);
+                      setStudioLeanSource(draft.leanSource);
+                      setStudioWitnessSource('');
+                      setStudioResult(null);
+                      onShowToast(`JEPA Gap Auto-Draft: ${draft.reason}`);
+                    },
+                  },
+                  {
+                    step: '02',
+                    title: 'CEGIS Repair',
+                    summary: 'Broken tactics and missing witnesses are iteratively repaired.',
+                    accentClass: 'text-amber-300',
+                    onClick: () => {
+                      setStudioTitle('Auto-Repaired Q15 Envelope Bound Certification');
+                      setStudioLeanSource(BROKEN_REPAIRABLE_LEAN);
+                      setStudioWitnessSource('');
+                      setStudioResult(null);
+                    },
+                  },
+                  {
+                    step: '03',
+                    title: 'Quarantine Probe',
+                    summary: 'Unsound statements or sorry placeholders are strictly rejected.',
+                    accentClass: 'text-emerald-400',
+                    onClick: () => {
+                      setStudioTitle('Unsound Contradiction Quarantine Probe');
+                      setStudioLeanSource(UNSOUND_QUARANTINE_LEAN);
+                      setStudioWitnessSource('');
+                      setStudioResult(null);
+                    },
+                  },
+                  {
+                    step: '04',
+                    title: 'Teach & Publish',
+                    summary: 'Passing proofs distill into JEPA Q15 weights and enter Verified Wiki.',
+                    accentClass: 'text-[#C4CCE0]',
+                    onClick: () => onChangeStage('article'),
+                  },
+                ]}
+              />
+
+              <div className="wb-studio-panel p-5 space-y-4">
 
                 {/* Full-Room Title & Domain Fields */}
                 <div className="grid grid-cols-1 gap-3.5 md:grid-cols-12">
@@ -3597,38 +4119,114 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
           {/* STAGE 4: AGI AGENT ARMY */}
           {stage === 'army' && (
-            <div className="mx-auto max-w-5xl space-y-4">
-              <KnowledgeMapPanel
-                graph={knowledgeGraph}
-                staleness={staleness}
-                digest={digest}
-                reverifying={reverifying}
-                onQueueMission={(topic, domain) => {
-                  queueMission(topic, domain, 'Sent from the 3D knowledge map', 'high', 'manual');
-                }}
-                onOpenNode={(nodeId) => {
-                  const [kind, id] = nodeId.split(':');
-                  if (kind === 'paper') {
-                    onSelectPaperId(id);
-                    onChangeStage('article');
-                  } else if (kind === 'report') {
-                    const report = savedReports.find((r) => r.id === id);
-                    if (report) {
-                      knowledgeResearchStore.loadSavedReport(report);
-                      onChangeStage('research');
-                    }
-                  } else if (kind === 'domain') {
-                    const domainId = id as WikiDomainId;
-                    setDomainFilter(domainId);
-                    setLibraryFilter('wiki');
-                    setIndexMode('library');
-                    applyArmyUpdate((prev) => ({ ...prev, campaignFocus: domainId }));
-                    onShowToast(`Library & Mission Control focused on ${WIKI_DOMAIN_META[domainId].label}.`);
-                  }
-                }}
-                onReverifyStale={() => void handleReverifyStale()}
+            <div className="mx-auto max-w-6xl space-y-4">
+              {/* Bold Editorial Glassmorphic Hero Header */}
+              <QuantumHeroHeader
+                accent="copper"
+                meta={
+                  <>
+                    <span className="inline-flex items-center gap-1.5 font-mono text-white">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+                      {army.totalUnitsDeployed} Units Deployed
+                    </span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span className="font-mono text-[#ff7a3d]">JEPA Gen #{fabric.generation}</span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span className="font-mono text-emerald-400">{army.freivaldsStreak} verified streak</span>
+                    <span aria-hidden="true" className="text-white/20">·</span>
+                    <span className="font-mono text-[#D6DAE6]">
+                      {schedule.queued} queued ·{' '}
+                      <span
+                        className={
+                          knowledgeGraph.contradictions.length + knowledgeGraph.gaps.length > 0
+                            ? 'text-amber-300'
+                            : 'text-emerald-400'
+                        }
+                      >
+                        {knowledgeGraph.contradictions.length + knowledgeGraph.gaps.length} issues
+                      </span>
+                    </span>
+                  </>
+                }
+                title="Autonomous Agent Army"
+                subtitle="Local 0-token Lean 4 proof drafting, JEPA weight distillation, and automated knowledge-graph hardening across every studio domain."
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoEvolve((v) => !v);
+                        setSecondsToNextWrite(CADENCE_SECONDS[army.cadence]);
+                      }}
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                        autoEvolve
+                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20'
+                          : 'border-white/[0.11] bg-[#0D0F16]/85 text-[#D6DAE6] hover:border-[#ff4d00]/45 hover:text-white'
+                      }`}
+                    >
+                      {autoEvolve ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 text-[#ff6e30]" />}
+                      <span>{autoEvolve ? `Auto · ${secondsToNextWrite}s` : 'Auto Off'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={missionRunning}
+                      onClick={() =>
+                        void runMission({
+                          mode: 'weakest',
+                          domain: army.campaignFocus === 'auto_weakest' ? undefined : army.campaignFocus,
+                        })
+                      }
+                      className="wb-orange-cta inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-45"
+                    >
+                      <Swords className="h-3.5 w-3.5" />
+                      <span>{missionRunning ? 'Deploying…' : 'Deploy Campaign'}</span>
+                    </button>
+                  </>
+                }
               />
 
+              {/* Compact Glassmorphic Expandable Workflow Guide */}
+              <StudioExpandableGuide
+                storageKey="wb_guide_ks_army_v1"
+                title="How Agent Army Works"
+                subtitle="6-stage 0-token verification loop, constellation map & bounty queue"
+                icon={<Swords className="h-3.5 w-3.5" />}
+                steps={[
+                  {
+                    step: '01',
+                    title: 'Select Target',
+                    summary: 'Auto-pick the weakest Wiki domain, a JEPA contradiction, or custom topic.',
+                    accentClass: 'text-[#ff6e30]',
+                  },
+                  {
+                    step: '02',
+                    title: 'Draft & Verify',
+                    summary: 'Units draft Pure Lean 4 proofs and pass Tier-1 + Freivalds checks locally.',
+                    accentClass: 'text-amber-300',
+                    onClick: () =>
+                      void runMission({
+                        mode: 'weakest',
+                        domain: army.campaignFocus === 'auto_weakest' ? undefined : army.campaignFocus,
+                      }),
+                  },
+                  {
+                    step: '03',
+                    title: 'Pull Bounties',
+                    summary: 'Import live Kernels of Truth & Mastery 100 targets into the standing queue.',
+                    accentClass: 'text-emerald-400',
+                    onClick: () => void pullBountyMissions(),
+                  },
+                  {
+                    step: '04',
+                    title: 'Distill to JEPA',
+                    summary: 'Verified proofs update Q15 weights and publish straight into Verified Wiki.',
+                    accentClass: 'text-[#C4CCE0]',
+                    onClick: () => onChangeStage('article'),
+                  },
+                ]}
+              />
+
+              {/* Mission Control first, directly above the fold */}
               <AgentArmyMissionControl
                 running={missionRunning}
                 cancelling={runner.cancelling}
@@ -3662,11 +4260,13 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   onChangeStage('article');
                 }}
                 onOpenRnaLab={() => onChangeStage('rna')}
+                onOpenChipLab={() => onChangeStage('chip')}
                 onResearchTopic={(topic) => {
                   knowledgeResearchStore.resetForNewResearch(topic);
                   onChangeStage('research');
                 }}
                 rnaHandoffLabel={rnaDesignLabel}
+                jepaRecommendation={armyJepaRecommendation}
                 reports={savedReports.map((r) => ({
                   id: r.id,
                   title: r.title,
@@ -3674,39 +4274,76 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                 }))}
               />
 
-              <MissionQueuePanel
-                queue={queue}
-                schedule={schedule}
-                running={missionRunning}
-                onSetCadence={(cadence) => {
-                  agentArmyRunner.setCadence(cadence);
-                  onShowToast(
-                    cadence === 'off'
-                      ? 'Standing work list paused.'
-                      : `Army will pick up queued work: ${MISSION_CADENCE_LABEL[cadence].toLowerCase()}.`,
-                  );
-                }}
-                onToggleAutoRefill={() => agentArmyRunner.toggleAutoRefill()}
-                onRefillFromDigest={() => {
-                  const added = agentArmyRunner.refillFromDigest(digest);
-                  onShowToast(
-                    added > 0
-                      ? `Queued ${added} mission${added === 1 ? '' : 's'} from the digest.`
-                      : 'Nothing new to queue \u2014 the digest is already covered.',
-                  );
-                }}
-                onPullBounties={() => void pullBountyMissions()}
-                onRunNext={() => void runNextQueuedMission()}
-                onPromote={(id) => agentArmyRunner.promote(id)}
-                onRemove={(id) => agentArmyRunner.remove(id)}
-                onClearFinished={() => agentArmyRunner.clearFinished()}
-                onOpenPaper={(paperId) => {
-                  onSelectPaperId(paperId);
-                  onChangeStage('article');
-                }}
-              />
+              {/* 3D Knowledge Constellation + Standing Work List */}
+              <div className="grid grid-cols-1 gap-4 2xl:grid-cols-12">
+                <div className="2xl:col-span-7">
+                  <KnowledgeMapPanel
+                    graph={knowledgeGraph}
+                    staleness={staleness}
+                    digest={digest}
+                    reverifying={reverifying}
+                    onQueueMission={(topic, domain) => {
+                      queueMission(topic, domain, 'Sent from the 3D knowledge map', 'high', 'manual');
+                    }}
+                    onOpenNode={(nodeId) => {
+                      const [kind, id] = nodeId.split(':');
+                      if (kind === 'paper') {
+                        onSelectPaperId(id);
+                        onChangeStage('article');
+                      } else if (kind === 'report') {
+                        const report = savedReports.find((r) => r.id === id);
+                        if (report) {
+                          knowledgeResearchStore.loadSavedReport(report);
+                          onChangeStage('research');
+                        }
+                      } else if (kind === 'domain') {
+                        const domainId = id as WikiDomainId;
+                        setDomainFilter(domainId);
+                        setLibraryFilter('wiki');
+                        setIndexMode('library');
+                        applyArmyUpdate((prev) => ({ ...prev, campaignFocus: domainId }));
+                        onShowToast(`Library & Mission Control focused on ${WIKI_DOMAIN_META[domainId].label}.`);
+                      }
+                    }}
+                    onReverifyStale={() => void handleReverifyStale()}
+                  />
+                </div>
+                <div className="2xl:col-span-5">
+                  <MissionQueuePanel
+                    queue={queue}
+                    schedule={schedule}
+                    running={missionRunning}
+                    onSetCadence={(cadence) => {
+                      agentArmyRunner.setCadence(cadence);
+                      onShowToast(
+                        cadence === 'off'
+                          ? 'Standing work list paused.'
+                          : `Army will pick up queued work: ${MISSION_CADENCE_LABEL[cadence].toLowerCase()}.`,
+                      );
+                    }}
+                    onToggleAutoRefill={() => agentArmyRunner.toggleAutoRefill()}
+                    onRefillFromDigest={() => {
+                      const added = agentArmyRunner.refillFromDigest(digest);
+                      onShowToast(
+                        added > 0
+                          ? `Queued ${added} mission${added === 1 ? '' : 's'} from the digest.`
+                          : 'Nothing new to queue \u2014 the digest is already covered.',
+                      );
+                    }}
+                    onPullBounties={() => void pullBountyMissions()}
+                    onRunNext={() => void runNextQueuedMission()}
+                    onPromote={(id) => agentArmyRunner.promote(id)}
+                    onRemove={(id) => agentArmyRunner.remove(id)}
+                    onClearFinished={() => agentArmyRunner.clearFinished()}
+                    onOpenPaper={(paperId) => {
+                      onSelectPaperId(paperId);
+                      onChangeStage('article');
+                    }}
+                  />
+                </div>
+              </div>
 
-              <div className="rounded-xl border border-white/[0.08] bg-[#161820]/94 px-4">
+              <div className="wb-studio-panel px-4">
                 <Disclosure
                   title="Full army roster, divisions & telemetry"
                   summary={`${army.divisions.filter((d) => d.active).length}/5 divisions active · ${army.totalUnitsDeployed} units`}
@@ -3758,7 +4395,33 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
             </div>
           )}
 
-          {/* STAGE 5: SYNTHETIC RNA LAB */}
+          {/* STAGE 5: QUANTUM & Q15 CHIP DESIGN LAB */}
+          {stage === 'chip' && (
+            <KnowledgeChipLabView
+              envelope={envelope}
+              fabric={fabric}
+              jepaState={jepaState}
+              papers={papers}
+              certifying={chipCertifying}
+              incomingHandoff={chipHandoff}
+              onShowToast={onShowToast}
+              onCompileQasm={handleCompileChipQasm}
+              onResearchChip={handleResearchChip}
+              onCertifyChip={handleCertifyChip}
+              onDiscussChip={handleDiscussChip}
+              onQueueArmyMission={(topic, domain) => {
+                queueMission(topic, domain, 'Queued from Chip Design Lab', 'high', 'manual');
+                onShowToast('Chip architecture verification mission queued for Agent Army.');
+              }}
+              onApplyRecommendedEnvelope={onApplyEnvelope}
+              onOpenPaper={(paperId) => {
+                onSelectPaperId(paperId);
+                onChangeStage('article');
+              }}
+            />
+          )}
+
+          {/* STAGE 6: SYNTHETIC RNA LAB */}
           {stage === 'rna' && (
             <KnowledgeRnaLabView
               onShowToast={onShowToast}
@@ -3769,6 +4432,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
               incomingDesign={rnaHandoff}
             />
           )}
+          </div>
         </div>
 
         {/* Desktop Collapsible Right Copilot & Inspector Dock */}

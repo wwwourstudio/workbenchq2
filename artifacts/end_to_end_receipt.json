@@ -8,7 +8,7 @@
   "envelope": {
     "clamp_alpha_q15": 16384,
     "eps_q15": 128,
-    "max_resync_ticks": 32,
+    "max_resync_ticks": 11,
     "max_sq_err_q15": 8192,
     "min_margin_q15": 512,
     "sub_eps_drift_cap_q15": 512
@@ -38,6 +38,7 @@
   "schema_version": "end_to_end_receipt_v1",
   "sealed_window_hash": "735ec21b6d73c9ff851e4ece7b9ec1000bf848b3fb10f38f23e3de03fa7977a3",
   "seed_id": 1337,
+  "signer_pubkey_hex": "93dd44b91a93e8e9c2f4e775f4dbdd77d9577144c8eb37580f19df673ce219d0",
   "sq_err_q15": [
     48,
     21,
@@ -79,5 +80,6 @@
     28928,
     29184
   ],
-  "window_nonce": 1
+  "window_nonce": 1,
+  "window_sig_hex": "f22388ba33d8894c80486389081e8c79d523311d28abeb6b9b931262f73d6b8335bf21326a088808dcaff7479352ac79ecebf85777f10ba64915242a58e10508"
 }

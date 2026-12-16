@@ -7,6 +7,7 @@ import type {
   PulseWaveformSample,
   TranspiledProgram,
 } from '../types/workbench.ts';
+import { simulateQasmStatevector } from './quantumSolver.ts';
 
 const TWO_QUBIT_GATES = new Set<CircuitGateKind>(['CX', 'CZ', 'SWAP', 'CP', 'Rxx', 'Ryy', 'Rzz']);
 const THREE_QUBIT_GATES = new Set<CircuitGateKind>(['CCX', 'CSWAP']);
@@ -536,98 +537,7 @@ export function transpileCircuitDialect(
  * computed deterministically from the first two active qubits' circuit statevector.
  */
 export function computeTwoQubitDensitySummary(qasmSource: string): DensityMatrixSummary {
-  const { numQubits, ops } = parseQasmToGrid(qasmSource);
-  const dim = 1 << numQubits;
-  const re = new Float64Array(dim);
-  const im = new Float64Array(dim);
-  re[0] = 1;
-
-  const invS2 = Math.SQRT1_2;
-  const apply1Q = (
-    t: number,
-    u00r: number,
-    u00i: number,
-    u01r: number,
-    u01i: number,
-    u10r: number,
-    u10i: number,
-    u11r: number,
-    u11i: number,
-  ) => {
-    const bit = 1 << (numQubits - 1 - t);
-    for (let i = 0; i < dim; i++) {
-      if ((i & bit) !== 0) continue;
-      const j = i | bit;
-      const ar = re[i];
-      const ai = im[i];
-      const br = re[j];
-      const bi = im[j];
-      re[i] = u00r * ar - u00i * ai + (u01r * br - u01i * bi);
-      im[i] = u00r * ai + u00i * ar + (u01r * bi + u01i * br);
-      re[j] = u10r * ar - u10i * ai + (u11r * br - u11i * bi);
-      im[j] = u10r * ai + u10i * ar + (u11r * bi + u11i * br);
-    }
-  };
-
-  for (const op of ops) {
-    const q0 = op.qubit;
-    const q1 = op.targetQubit;
-    if (op.gate === 'H') apply1Q(q0, invS2, 0, invS2, 0, invS2, 0, -invS2, 0);
-    else if (op.gate === 'X') apply1Q(q0, 0, 0, 1, 0, 1, 0, 0, 0);
-    else if (op.gate === 'Y') apply1Q(q0, 0, 0, 0, -1, 0, 1, 0, 0);
-    else if (op.gate === 'Z') apply1Q(q0, 1, 0, 0, 0, 0, 0, -1, 0);
-    else if (op.gate === 'S') apply1Q(q0, 1, 0, 0, 0, 0, 0, 0, 1);
-    else if (op.gate === 'T') apply1Q(q0, 1, 0, 0, 0, 0, 0, Math.cos(Math.PI / 4), Math.sin(Math.PI / 4));
-    else if (op.gate === 'Rx') {
-      const a = (op.angleRad ?? Math.PI / 2) / 2;
-      apply1Q(q0, Math.cos(a), 0, 0, -Math.sin(a), 0, -Math.sin(a), Math.cos(a), 0);
-    } else if (op.gate === 'Ry') {
-      const a = (op.angleRad ?? Math.PI / 2) / 2;
-      apply1Q(q0, Math.cos(a), 0, -Math.sin(a), 0, Math.sin(a), 0, Math.cos(a), 0);
-    } else if (op.gate === 'Rz') {
-      const a = (op.angleRad ?? Math.PI / 2) / 2;
-      apply1Q(q0, Math.cos(a), -Math.sin(a), 0, 0, 0, 0, Math.cos(a), Math.sin(a));
-    } else if (op.gate === 'CX' && q1 !== undefined && q1 !== q0) {
-      const cBit = 1 << (numQubits - 1 - q0);
-      const tBit = 1 << (numQubits - 1 - q1);
-      for (let i = 0; i < dim; i++) {
-        if ((i & cBit) !== 0 && (i & tBit) === 0) {
-          const j = i | tBit;
-          const tr = re[i];
-          const ti = im[i];
-          re[i] = re[j];
-          im[i] = im[j];
-          re[j] = tr;
-          im[j] = ti;
-        }
-      }
-    } else if (op.gate === 'CZ' && q1 !== undefined && q1 !== q0) {
-      const cBit = 1 << (numQubits - 1 - q0);
-      const tBit = 1 << (numQubits - 1 - q1);
-      for (let i = 0; i < dim; i++) {
-        if ((i & cBit) !== 0 && (i & tBit) !== 0) {
-          re[i] = -re[i];
-          im[i] = -im[i];
-        }
-      }
-    } else if (op.gate === 'SWAP' && q1 !== undefined && q1 !== q0) {
-      const bitA = 1 << (numQubits - 1 - q0);
-      const bitB = 1 << (numQubits - 1 - q1);
-      for (let i = 0; i < dim; i++) {
-        const aOn = (i & bitA) !== 0;
-        const bOn = (i & bitB) !== 0;
-        if (aOn && !bOn) {
-          const j = (i & ~bitA) | bitB;
-          const tr = re[i];
-          const ti = im[i];
-          re[i] = re[j];
-          im[i] = im[j];
-          re[j] = tr;
-          im[j] = ti;
-        }
-      }
-    }
-  }
+  const { numQubits, re, im } = simulateQasmStatevector(qasmSource);
 
   // Trace out q[2..n-1] to get 4x4 reduced density matrix on (q0, q1)
   const rhoRe = Array.from({ length: 4 }, () => [0, 0, 0, 0]);

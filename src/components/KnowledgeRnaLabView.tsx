@@ -25,6 +25,8 @@ import {
   StatRow,
   StatusPill,
 } from './neural/NeuralUi';
+import { QuantumHeroHeader } from './QuantumHeroHeader';
+import { StudioExpandableGuide } from './StudioExpandableGuide';
 import {
   assembleConstruct,
   cleanProtein,
@@ -282,19 +284,138 @@ export const KnowledgeRnaLabView: React.FC<KnowledgeRnaLabViewProps> = ({
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4">
-      <Panel>
-        <PanelHeader
-          icon={<FlaskConical className="h-4 w-4" />}
-          title="Synthetic RNA Lab"
-          description="Design an mRNA construct from a protein or an existing sequence, check how it folds, then send it to Deep Research or certify it into the Verified Wiki."
-          actions={
-            <StatusPill tone={riskCount === 0 ? 'positive' : riskCount > 2 ? 'warning' : 'neutral'}>
+      <QuantumHeroHeader
+        accent="emerald"
+        meta={
+          <>
+            <span className="inline-flex items-center gap-1.5 font-mono text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+              {RNA_ORGANISM_META[organism].shortLabel} Codon Table
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className="font-mono text-[#D6DAE6]">
+              {construct.lengthNt} nt · CAI {cai.toFixed(3)} · GC {(gcContent(cds) * 100).toFixed(1)}%
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className={riskCount === 0 ? 'font-mono text-emerald-400' : 'font-mono text-amber-300'}>
               {riskCount === 0 ? 'All checks clear' : `${riskCount} design flag${riskCount === 1 ? '' : 's'}`}
-            </StatusPill>
-          }
-        />
+            </span>
+          </>
+        }
+        title="Synthetic RNA Lab"
+        subtitle="Design mRNA constructs from protein or nucleotide sequences, inspect secondary folding, and certify verified specs into the Wiki."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={handleSaveDesign}
+              disabled={proteinTooShort}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#0D0F16]/85 px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-[#ff4d00]/45 hover:text-white disabled:opacity-45"
+            >
+              <Save className="h-3.5 w-3.5 text-[#ff6e30]" />
+              <span>Save Design</span>
+            </button>
+            <button
+              type="button"
+              disabled={proteinTooShort}
+              onClick={() => {
+                setOptimized(`opt_${Date.now()}`);
+                onShowToast('Codon-optimized against the selected organism');
+              }}
+              className="wb-orange-cta inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-45"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{optimization ? 'Re-optimize Codons' : 'Optimize Codons'}</span>
+            </button>
+          </>
+        }
+        footer={
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented
+                ariaLabel="Input type"
+                value={inputMode}
+                onChange={(v) => setInputMode(v)}
+                options={[
+                  { value: 'protein' as RnaInputMode, label: 'Protein' },
+                  { value: 'rna' as RnaInputMode, label: 'RNA / DNA' },
+                ]}
+              />
+              <select
+                value={organism}
+                onChange={(e) => setOrganism(e.target.value as RnaOrganismId)}
+                aria-label="Target organism for codon usage"
+                className="h-[32px] rounded-lg border border-white/[0.1] bg-[#0D0F14]/90 px-2.5 text-xs text-[#D6DAE6] focus:border-[#ff4d00]/60 focus:outline-none"
+              >
+                {RNA_ORGANISMS.map((o) => (
+                  <option key={o} value={o}>
+                    {RNA_ORGANISM_META[o].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="hidden font-mono text-[11px] tabular-nums text-[#8E95A6] sm:inline">
+              {designs.length} saved · {(molecularWeight(construct.full) / 1000).toFixed(1)} kDa
+            </span>
+          </>
+        }
+      />
 
-        <div className="mt-4 space-y-5">
+      <StudioExpandableGuide
+        storageKey="wb_guide_ks_rna_v1"
+        title="How to use Synthetic RNA Lab"
+        subtitle="4-step mRNA engineering, folding & Wiki certification"
+        icon={<FlaskConical className="h-3.5 w-3.5" />}
+        steps={[
+          {
+            step: '01',
+            title: 'Load Sequence',
+            summary: 'Paste a protein or RNA/DNA string — or load the spike example.',
+            accentClass: 'text-[#ff6e30]',
+            onClick: () => {
+              if (inputMode === 'protein') setProteinInput(EXAMPLE_PROTEIN.slice(0, 180));
+              else setRnaInput(EXAMPLE_RNA);
+              setOptimized(null);
+            },
+          },
+          {
+            step: '02',
+            title: 'Optimize Codons',
+            summary: 'Match organism CAI, balance GC content, and strip restriction motifs.',
+            accentClass: 'text-amber-300',
+            onClick: () => {
+              if (!proteinTooShort) {
+                setOptimized(`opt_${Date.now()}`);
+                onShowToast('Codon-optimized against the selected organism');
+              }
+            },
+          },
+          {
+            step: '03',
+            title: 'Deep Research',
+            summary: 'Launch a grounded literature review seeded with this construct.',
+            accentClass: 'text-emerald-400',
+            onClick: () =>
+              onResearchConstruct(
+                `Evaluate translational efficiency, immunogenicity, and secondary-structure stability of mRNA construct "${designName}" (${construct.lengthNt} nt, CAI ${cai.toFixed(3)}, GC ${(gcContent(cds) * 100).toFixed(1)}%) for ${RNA_ORGANISM_META[organism].label}.`,
+              ),
+          },
+          {
+            step: '04',
+            title: 'Certify to Wiki',
+            summary: 'Seal the construct specification through the Tier-1 Lean verification gate.',
+            accentClass: 'text-[#C4CCE0]',
+            onClick: () => {
+              if (!certifying && !proteinTooShort) {
+                void onCertifyConstruct(designName.trim() || 'Untitled RNA construct', markdown);
+              }
+            },
+          },
+        ]}
+      />
+
+      <Panel>
+        <div className="space-y-5">
           {/* ---------------- Step 1: the sequence ---------------- */}
           <section>
             <PanelHeader

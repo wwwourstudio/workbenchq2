@@ -21,6 +21,7 @@ from q15_core import (
     mul_q15,
     neural_dispatch_risk_q15,
     ibp_dispatch_risk_q15,
+    proved_max_resync_ticks,
 )
 from semigroup_jepa import MultiHorizonJEPA
 
@@ -62,7 +63,7 @@ class EnvelopeState:
     min_margin_q15: int = 512
     clamp_alpha_q15: int = 8192
     sub_eps_drift_cap_q15: int = 512
-    max_resync_ticks: int = 32
+    max_resync_ticks: int = field(default_factory=lambda: proved_max_resync_ticks(128, 16384))
 
 
 class LocalAgentFleet:

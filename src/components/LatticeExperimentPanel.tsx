@@ -88,7 +88,7 @@ export const LatticeExperimentPanel: React.FC<LatticeExperimentPanelProps> = ({
           <div
             role="group"
             aria-label="Ticks per arm"
-            className="inline-flex rounded-lg border border-white/[0.08] bg-[#090D1A] p-0.5 font-mono"
+            className="inline-flex rounded-lg border border-white/[0.08] bg-[#111319] p-0.5 font-mono"
           >
             {TICK_OPTIONS.map((n) => (
               <button
@@ -130,7 +130,7 @@ export const LatticeExperimentPanel: React.FC<LatticeExperimentPanelProps> = ({
             className={`rounded-lg border px-2.5 py-1.5 text-xs whitespace-nowrap transition-colors ${
               lever === l.id
                 ? 'border-[#ff4d00]/60 bg-[#ff4d00]/16 font-medium text-white'
-                : 'border-white/[0.08] bg-[#090D1A] text-[#9BA1B0] hover:border-white/25 hover:text-white'
+                : 'border-white/[0.08] bg-[#111319] text-[#9BA1B0] hover:border-white/25 hover:text-white'
             }`}
           >
             {l.label}
@@ -145,7 +145,7 @@ export const LatticeExperimentPanel: React.FC<LatticeExperimentPanelProps> = ({
         <div className="mt-3.5 grid grid-cols-1 gap-3.5 lg:grid-cols-[minmax(0,1.55fr)_minmax(240px,1fr)]">
           <div className="wb-lattice-subcard overflow-x-auto">
             <table className="w-full min-w-[360px] font-mono text-[11.5px] tabular-nums">
-              <thead className="border-b border-white/[0.07] bg-[#0C1223] text-[11px] text-[#8E98B0]">
+              <thead className="border-b border-white/[0.07] bg-[#14161E] text-[11px] text-[#8E98B0]">
                 <tr>
                   <th className="px-3 py-2 text-left font-sans font-medium">
                     {LATTICE_LEVERS.find((l) => l.id === latest.lever)?.label}
@@ -196,7 +196,7 @@ export const LatticeExperimentPanel: React.FC<LatticeExperimentPanelProps> = ({
                   onApplyLever(latest.lever);
                   setAppliedAt(Date.now());
                 }}
-                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#11172B] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-[#ff4d00]/60 hover:text-white disabled:opacity-50"
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-[#ff4d00]/60 hover:text-white disabled:opacity-50"
               >
                 {appliedAt !== null ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : null}
                 {latest.lever === 'anomaly_spike'

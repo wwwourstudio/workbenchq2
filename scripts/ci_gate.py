@@ -187,9 +187,13 @@ def main() -> int:
         "resync_mask": shard_res["resync_mask"],
         "digest_hex": shard_res["digest_hex"],
         "sealed_window_hash": shard_res["sealed_window_hash"],
+        "signer_pubkey_hex": shard_res["signer_pubkey_hex"],
+        "window_sig_hex": shard_res["window_sig_hex"],
         "lean_host_status": lean_host_status,
     }
-    replay_check = verify_and_resolve_window_hash(receipt)
+    replay_check = verify_and_resolve_window_hash(
+        receipt, expected_pubkey_hex=str(shard_res["signer_pubkey_hex"])
+    )
     if not replay_check["valid"]:
         print(f"STAGE 4 FAILED: Time-travel receipt verification failed: {replay_check}", file=sys.stderr)
         return 4
@@ -218,6 +222,7 @@ def main() -> int:
     manifest_lock = {
         "schema_version": "manifest_lock_v1",
         "zero_external_ai": True,
+        "published_window_signer_pubkey_hex": shard_res["signer_pubkey_hex"],
         "stage1_lean_statement_hashes": lean_graph["statement_hashes"],
         "stage2_wgsl_and_q15_hashes": {
             "jepa_batch_closed_loop.wgsl": file_hashes["rust/workbench-qpu/shaders/jepa_batch_closed_loop.wgsl"],

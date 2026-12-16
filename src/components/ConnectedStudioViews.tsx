@@ -480,6 +480,14 @@ export const ConnectedViewportTab: React.FC<{
         onNavigateTab={onNavigateTab}
         onDiscussInChat={onDiscussInChat}
         onShowToast={onShowToast}
+        onSyncStitchedToMesh={(plan) =>
+          simulationStore.syncStitchedHilbertToMesh({
+            axis: plan.config.axis,
+            partitionCount: plan.config.partitionCount,
+            bondChi: plan.config.bondChi,
+            globalFidelityPct: plan.globalFidelityPct,
+          })
+        }
         connectingWebGpuNode={slice.connectingWebGpuNode}
         universeModel={{
           universe: slice.universe,
@@ -539,6 +547,9 @@ export const ConnectedQuantumHardwareTab: React.FC<{
   onDiscussInChat?: (attachment: ChatKnowledgeAttachment, prefillPrompt?: string) => void;
   onNavigateTab: (tab: NavTab) => void;
   onShowToast: (msg: string) => void;
+  requestedVendorFilter?: { vendor: string; seq: number } | null;
+  openListQpuSeq?: number;
+  onPreviewCustomSystemInMesh?: (previewSystem: QpuCatalogSystem) => void;
 }> = ({
   userProfile,
   isSignedIn,
@@ -554,6 +565,9 @@ export const ConnectedQuantumHardwareTab: React.FC<{
   onDiscussInChat,
   onNavigateTab,
   onShowToast,
+  requestedVendorFilter,
+  openListQpuSeq,
+  onPreviewCustomSystemInMesh,
 }) => {
   const localFleetNodes = useSimSelector((s) => s.localFleetNodes);
   const composerQasm = useSimSelector((s) => s.qasmSource);
@@ -745,6 +759,9 @@ export const ConnectedQuantumHardwareTab: React.FC<{
         onShowToast={onShowToast}
         composerQasm={composerQasm}
         composerShots={composerShots}
+        requestedVendorFilter={requestedVendorFilter}
+        openListQpuSeq={openListQpuSeq}
+        onPreviewCustomSystemInMesh={onPreviewCustomSystemInMesh}
       />
     </Suspense>
   );
@@ -937,6 +954,9 @@ export const ConnectedAgentsProofStudio: React.FC<{
           testPassed={kernelTests.passed}
           testTotal={kernelTests.total}
           jepaGeneration={slice.jepaGeneration}
+          envelope={slice.envelope}
+          onRunMpcSteer={simulationStore.runFlywheelMpcSteer}
+          onApplyEnvelope={simulationStore.updateEnvelope}
           onSelectTab={onSelectTab}
           onOpenKernelTests={() => {
             requestNeuralWorkspace('guardrails');
@@ -977,6 +997,7 @@ export const ConnectedNeuralTab: React.FC<{
       jepaState: s.jepaState,
       agentJepaFabric: s.agentJepaFabric,
       openAiMathCorpus: s.openAiMathCorpus,
+      flywheelHistory: s.flywheelHistory,
     }),
     shallowEqualObject,
   );
@@ -1002,6 +1023,8 @@ export const ConnectedNeuralTab: React.FC<{
         jepaState={slice.jepaState}
         agentJepaFabric={slice.agentJepaFabric}
         openAiMathCorpus={slice.openAiMathCorpus}
+        flywheelHistory={slice.flywheelHistory}
+        onCatalogMeta={simulationStore.setOpenAiMathCatalogMeta}
         onIngestOpenAiMath={simulationStore.ingestOpenAiMathBatch}
         onUpdateJepaConfig={simulationStore.updateJepaConfig}
         onStepJepaRollout={simulationStore.stepJepaRollout}
@@ -1065,6 +1088,10 @@ export const ConnectedMeshTab: React.FC<{
       superQpuState: s.superQpuState,
       envelope: s.envelope,
       solverResult: s.solverResult,
+      weightsQ15: s.weightsQ15,
+      mcStressResult: s.stressResult,
+      mcStressRunning: s.stressRunning,
+      mcStressProgress: s.stressProgress,
       meshStressResult: s.meshStressResult,
       meshStressRunning: s.meshStressRunning,
       meshStressProgress: s.meshStressProgress,
@@ -1100,6 +1127,7 @@ export const ConnectedMeshTab: React.FC<{
         meshOps={ops}
         superState={slice.superQpuState}
         envelope={slice.envelope}
+        weightsQ15={slice.weightsQ15}
         solverResult={slice.solverResult}
         onChangeBitFlipMode={simulationStore.setMeshBitFlipMode}
         onChangePauliBasis={simulationStore.setMeshPauliBasis}
@@ -1107,6 +1135,7 @@ export const ConnectedMeshTab: React.FC<{
         onStepDecodeNow={(nodeId) => simulationStore.stepDecodePatchNow(nodeId, fleetNodes)}
         onSelectNode={simulationStore.selectMeshNode}
         onSyncAllOnline={() => simulationStore.syncAllOnlineSuperQpu(fleetNodes, ctx)}
+        onDeployWillowFleet={() => simulationStore.deployGoogleWillowFleet(fleetNodes, ctx)}
         onTriggerBitFlip={(nodeId, flipOpts) =>
           simulationStore.triggerMeshBitFlip(fleetNodes, nodeId, ctx, flipOpts)
         }
@@ -1120,6 +1149,10 @@ export const ConnectedMeshTab: React.FC<{
         stressRunning={slice.meshStressRunning}
         stressProgress={slice.meshStressProgress}
         onRunDecoderStress={simulationStore.runMeshDecoderStress}
+        mcStressResult={slice.mcStressResult}
+        mcStressRunning={slice.mcStressRunning}
+        mcStressProgress={slice.mcStressProgress}
+        onRunMonteCarlo200k={() => simulationStore.runStressTest(undefined, true)}
         onRewarmShaderCache={simulationStore.rewarmMeshWebGpu}
         webgpuPrecompileStatus={slice.webgpuPrecompileStatus}
         webgpuPrecompileReport={slice.webgpuPrecompileReport}
@@ -1246,6 +1279,7 @@ export const ConnectedAuditTab: React.FC<{
       numQubits: s.solverResult.numQubits,
       gateCount: s.solverResult.gateCount,
       depth: s.solverResult.depth,
+      lastNonVacuityCertificate: s.lastNonVacuityCertificate,
     }),
     shallowEqualObject,
   );
@@ -1295,6 +1329,7 @@ export const ConnectedAuditTab: React.FC<{
         onResetTrace={simulationStore.resetStream}
         requestedSubTab={requestedSubTab}
         onOpenCompiler={onOpenCompiler}
+        lastNonVacuityCertificate={slice.lastNonVacuityCertificate}
       />
     </Suspense>
   );

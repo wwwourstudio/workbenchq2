@@ -3,8 +3,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { webgpuPipelineCache } from '../engine/webgpuPipelineCache';
+import type { StitchedHilbertPlan } from '../engine/stitchedHilbertEngine';
 import { isSoftwareWebGL } from '../lib/webglCapability';
 import { TileFrame4D, TileStatus } from '../types/workbench';
+import { useModulePolicy } from './JepaModuleShell';
 
 export type CameraPreset = 'perspective' | 'top' | 'front' | 'focus' | 'reset';
 
@@ -27,6 +29,8 @@ interface ConstellationCanvasProps {
   externalCameraCommand?: { preset: CameraPreset; seq: number } | null;
   externalRicciOverlay?: boolean;
   heightClass?: string;
+  stitchedPlan?: StitchedHilbertPlan | null;
+  showSchmidtSeams?: boolean;
 }
 
 const STATUS_LIST: readonly TileStatus[] = [
@@ -92,8 +96,8 @@ function packCoordKey(x: number, y: number, z: number, t: number): number {
 
 /**
  * Unified 3-stop Ricci / surprise thermal ramp in sRGB [0..1]:
- * 0.00 -> #38BDF8 (sky cyan, flat)
- * 0.45 -> #818CF8 (indigo, rising curvature)
+ * 0.00 -> #475569 (deep optical slate, flat)
+ * 0.45 -> #94A3B8 (silver-slate, rising curvature)
  * 1.00 -> #FF4D00 (WorkBenchQ molten orange, peak deficit)
  */
 function sampleRicciSrgb(heatRaw: number): [number, number, number] {
@@ -101,16 +105,16 @@ function sampleRicciSrgb(heatRaw: number): [number, number, number] {
   if (h < 0.45) {
     const u = h / 0.45;
     return [
-      0.22 + u * (0.506 - 0.22),
-      0.741 + u * (0.549 - 0.741),
-      0.973 + u * (0.973 - 0.973),
+      0.278 + u * (0.58 - 0.278),
+      0.333 + u * (0.639 - 0.333),
+      0.412 + u * (0.722 - 0.412),
     ];
   }
   const u = (h - 0.45) / 0.55;
   return [
-    0.506 + u * (1.0 - 0.506),
-    0.549 + u * (0.302 - 0.549),
-    0.973 + u * (0.0 - 0.973),
+    0.58 + u * (1.0 - 0.58),
+    0.639 + u * (0.302 - 0.639),
+    0.722 + u * (0.0 - 0.722),
   ];
 }
 
@@ -139,12 +143,19 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
   externalCameraCommand = null,
   externalRicciOverlay,
   heightClass = 'h-[420px]',
+  stitchedPlan = null,
+  showSchmidtSeams = true,
 }) => {
+  const viewportPolicy = useModulePolicy('viewport');
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvas2DRef = useRef<HTMLCanvasElement | null>(null);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('perspective');
   const [showRicciOverlay, setShowRicciOverlay] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [perfHud, setPerfHud] = useState<{ fps: number; lod: 'crystal' | 'fast-60' | 'ultra-60' }>({
+    fps: 60,
+    lod: 'crystal',
+  });
   const [hoveredInfo, setHoveredInfo] = useState<{
     tileId: number;
     coord: [number, number, number, number];
@@ -180,6 +191,9 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     autoOrbit,
     heroMode,
     showRicciOverlay: effectiveRicciOverlay,
+    stitchedPlan,
+    showSchmidtSeams,
+    reducedMotion: viewportPolicy.motionMode === 'reduced',
     onSelectTile,
     onSnapshotReady,
     onUserInteract,
@@ -193,6 +207,9 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     autoOrbit,
     heroMode,
     showRicciOverlay: effectiveRicciOverlay,
+    stitchedPlan,
+    showSchmidtSeams,
+    reducedMotion: viewportPolicy.motionMode === 'reduced',
     onSelectTile,
     onSnapshotReady,
     onUserInteract,
@@ -239,7 +256,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     container.replaceChildren(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const bgHex = dataRef.current.heroMode ? 0x050812 : 0x080d1a;
+    const bgHex = dataRef.current.heroMode ? 0x0d0f14 : 0x0f1117;
     scene.background = new THREE.Color(bgHex);
     scene.fog = new THREE.FogExp2(bgHex, 0.056);
 
@@ -262,26 +279,62 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     controls.autoRotate = (dataRef.current.heroMode || dataRef.current.autoOrbit) && !isSoftwareGl;
     controls.autoRotateSpeed = 0.65;
 
-    // Midnight studio key + cool sky fill + WorkBenchQ orange rim accent
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0a1126, 0.68);
+    // Optical-Crystal Dark Studio Lighting (warm key + slate bounce + molten orange rim)
+    const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x0b0e16, 0.85);
     scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight(0xfff1e0, 1.45);
-    keyLight.position.set(4.5, 6.2, 4.2);
+    const keyLight = new THREE.DirectionalLight(0xfff4e6, 1.85);
+    keyLight.position.set(4.8, 6.6, 4.4);
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0x38bdf8, 0.42);
-    fillLight.position.set(-3.2, 3.5, 3.8);
+    const fillLight = new THREE.DirectionalLight(0x94a3b8, 0.55);
+    fillLight.position.set(-3.8, 3.2, 4.0);
     scene.add(fillLight);
-    const rimLight = new THREE.DirectionalLight(0xff5514, 0.85);
-    rimLight.position.set(-4.2, -1.8, -3.8);
+    const rimLight = new THREE.DirectionalLight(0xff4d00, 1.35);
+    rimLight.position.set(-4.4, -1.6, -4.0);
     scene.add(rimLight);
+    const emeraldAccentLight = new THREE.PointLight(0x34d399, 0.9, 10, 1.6);
+    emeraldAccentLight.position.set(2.4, -0.8, -2.6);
+    scene.add(emeraldAccentLight);
 
-    // Subtle midnight blueprint pedestal disc + coordinate grid (polygonOffset prevents z-fighting)
-    const groundDiscGeo = new THREE.PlaneGeometry(5.8, 5.8);
-    const groundDiscMat = new THREE.MeshBasicMaterial({
-      color: 0x0c152c,
+    // Custom GLSL Quantum Phase-Wave Optical Pedestal Disc
+    const groundUniforms = {
+      uTime: { value: 0 },
+      uPulseEnergy: { value: 0.35 },
+    };
+    const groundDiscGeo = new THREE.CircleGeometry(3.45, 72);
+    const groundDiscMat = new THREE.ShaderMaterial({
+      uniforms: groundUniforms,
       transparent: true,
-      opacity: 0.42,
       depthWrite: false,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uPulseEnergy;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float radialFade = smoothstep(1.0, 0.18, r);
+          float ring1 = smoothstep(0.018, 0.0, abs(fract(r * 4.0 - uTime * 0.16) - 0.5));
+          float ring2 = smoothstep(0.012, 0.0, abs(r - 0.72));
+          float ring3 = smoothstep(0.010, 0.0, abs(r - 0.96));
+          float wave = 0.5 + 0.5 * sin(r * 22.0 - uTime * 2.4);
+          vec3 baseNavy = vec3(0.055, 0.070, 0.112);
+          vec3 slateGlow = vec3(0.24, 0.33, 0.50);
+          vec3 orangeGlow = vec3(1.0, 0.34, 0.05);
+          vec3 col = baseNavy;
+          col += slateGlow * (ring1 * 0.28 + ring2 * 0.34 + ring3 * 0.45);
+          col += orangeGlow * (ring1 * wave * 0.24 * uPulseEnergy);
+          float alpha = (0.42 + ring1 * 0.22 + ring2 * 0.24 + ring3 * 0.35) * radialFade;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
     });
     const groundDisc = new THREE.Mesh(groundDiscGeo, groundDiscMat);
     groundDisc.rotation.x = -Math.PI / 2;
@@ -289,14 +342,14 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     groundDisc.visible = !dataRef.current.heroMode;
     scene.add(groundDisc);
 
-    const gridHelper = new THREE.GridHelper(5.6, 16, 0x2a406e, 0x13203b);
+    const gridHelper = new THREE.GridHelper(5.4, 16, 0x263147, 0x151a27);
     gridHelper.position.y = -1.62;
     gridHelper.visible = !dataRef.current.heroMode;
     const applyGridMat = (m: THREE.Material) => {
       m.polygonOffset = true;
       m.polygonOffsetFactor = 1;
       m.transparent = true;
-      m.opacity = 0.72;
+      m.opacity = 0.48;
     };
     if (Array.isArray(gridHelper.material)) {
       gridHelper.material.forEach(applyGridMat);
@@ -305,19 +358,22 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     }
     scene.add(gridHelper);
 
-    // Pre-allocated 4D Temporal Slab reference frames & frosted glass plates (shown when slabExplode > 0.05)
-    const slabFrameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.74, 0.012, 2.74));
+    // Stratified Smoked-Glass 4D Temporal Slab Frames & Plates (slate-navy + subtle beveled edge)
+    const slabFrameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.76, 0.016, 2.76));
     const slabFrameMat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
+      color: 0x4b6085,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.45,
       depthWrite: false,
     });
-    const slabPlateGeo = new THREE.PlaneGeometry(2.72, 2.72);
-    const slabPlateMat = new THREE.MeshBasicMaterial({
-      color: 0x1e3a8a,
+    const slabPlateGeo = new THREE.PlaneGeometry(2.74, 2.74);
+    const slabPlateMat = new THREE.MeshPhysicalMaterial({
+      color: 0x111829,
+      roughness: 0.14,
+      metalness: 0.15,
+      clearcoat: 0.9,
       transparent: true,
-      opacity: 0.055,
+      opacity: 0.14,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -336,51 +392,118 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       slabPlates.push(plate);
     }
 
-    // Shared GPU geometries & materials for hardware-instanced nodes, anchor rings, and lattice struts
-    const nodeGeo = new THREE.IcosahedronGeometry(0.058, 1);
+    // Volumetric Schmidt Entanglement Seam Membranes (Stitched Hilbert Space)
+    const MAX_SCHMIDT_SEAMS = 7;
+    const seamPlaneGeo = new THREE.PlaneGeometry(2.86, 2.55);
+    const seamUniformsList: Array<{ uTime: { value: number }; uColor: { value: THREE.Color }; uEntropy: { value: number } }> = [];
+    const seamMeshes: THREE.Mesh[] = [];
+    for (let s = 0; s < MAX_SCHMIDT_SEAMS; s++) {
+      const uniforms = {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(0x34d399) },
+        uEntropy: { value: 0.4 },
+      };
+      const seamMat = new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform vec3 uColor;
+          uniform float uEntropy;
+          varying vec2 vUv;
+          void main() {
+            vec2 edgeDist = min(vUv, 1.0 - vUv);
+            float border = smoothstep(0.055, 0.0, min(edgeDist.x, edgeDist.y));
+            float scan = 0.5 + 0.5 * sin((vUv.y * 28.0) - uTime * (1.8 + uEntropy * 2.0));
+            float gridX = smoothstep(0.02, 0.0, abs(fract(vUv.x * 8.0) - 0.5));
+            float gridY = smoothstep(0.02, 0.0, abs(fract(vUv.y * 8.0) - 0.5));
+            float interior = (0.045 + scan * 0.055 + (gridX + gridY) * 0.045) * (0.65 + uEntropy * 0.5);
+            float alpha = clamp(interior + border * 0.52, 0.0, 0.72);
+            vec3 col = uColor * (0.85 + border * 0.75 + scan * 0.25);
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+      });
+      const seamMesh = new THREE.Mesh(seamPlaneGeo, seamMat);
+      seamMesh.visible = false;
+      scene.add(seamMesh);
+      seamUniformsList.push(uniforms);
+      seamMeshes.push(seamMesh);
+    }
+
+    // Composite Multi-Part Optical-Crystal Qubits:
+    // 1. Outer Faceted Optical-Crystal Glass Prism (PBR MeshPhysicalMaterial)
+    const nodeGeo = new THREE.OctahedronGeometry(0.072, 1);
     const nodeMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.2,
-      metalness: 0.48,
-      clearcoat: 0.74,
-      clearcoatRoughness: 0.16,
-      envMapIntensity: 1.25,
+      roughness: 0.08,
+      metalness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      ior: 1.52,
+      thickness: isSoftwareGl ? 0 : 0.45,
+      transmission: isSoftwareGl ? 0 : 0.62,
+      transparent: true,
+      opacity: isSoftwareGl ? 0.86 : 0.94,
+      envMapIntensity: 1.85,
     });
 
-    // Dedicated metallic octagonal collar for 50Q physical anchors
-    const anchorRingGeo = new THREE.TorusGeometry(0.102, 0.009, 6, 8);
+    // 2. Incandescent Inner Quantum Phase Core (faceted octahedron inside crystal prism)
+    const coreGeo = new THREE.OctahedronGeometry(0.036, 0);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+    });
+
+    // 3. Dedicated metallic octagonal collar for 50Q physical anchors
+    const anchorRingGeo = new THREE.TorusGeometry(0.114, 0.0095, 8, 8);
     const anchorRingMat = new THREE.MeshStandardMaterial({
       color: 0x34d399,
-      roughness: 0.18,
-      metalness: 0.82,
+      emissive: 0x064e3b,
+      emissiveIntensity: 0.65,
+      roughness: 0.16,
+      metalness: 0.86,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.94,
     });
 
-    const strutGeo = new THREE.CylinderGeometry(0.0046, 0.0046, 1, 4, 1, true);
+    const strutGeo = new THREE.CylinderGeometry(0.0052, 0.0052, 1, 5, 1, true);
     const regStrutMat = new THREE.MeshBasicMaterial({
-      color: 0x3b588c,
+      color: 0x314366,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.36,
       depthWrite: false,
     });
     const wormStrutMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
 
-    // Selection reticle assembly (inner crisp white core + outer WorkBenchQ orange precision ring)
+    // Selection reticle assembly (precision dual optical ring + WorkBenchQ orange beacon)
     const haloGroup = new THREE.Group();
-    const haloGeo = new THREE.TorusGeometry(0.118, 0.011, 10, 32);
+    const haloGeo = new THREE.TorusGeometry(0.132, 0.011, 10, 36);
     const haloMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const haloInner = new THREE.Mesh(haloGeo, haloMat);
-    const haloOuterGeo = new THREE.TorusGeometry(0.17, 0.0055, 8, 36);
+    const haloOuterGeo = new THREE.TorusGeometry(0.192, 0.006, 8, 40);
     const haloOuterMat = new THREE.MeshBasicMaterial({
       color: 0xff4d00,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
     });
     const haloOuter = new THREE.Mesh(haloOuterGeo, haloOuterMat);
     haloGroup.add(haloInner, haloOuter);
@@ -393,6 +516,16 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
 
     const createNodeInstanced = (cap: number): THREE.InstancedMesh => {
       const mesh = new THREE.InstancedMesh(nodeGeo, nodeMat, cap);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.setColorAt(0, _color.setHex(0xffffff));
+      if (mesh.instanceColor) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.frustumCulled = true;
+      return mesh;
+    };
+
+    const createCoreInstanced = (cap: number): THREE.InstancedMesh => {
+      const mesh = new THREE.InstancedMesh(coreGeo, coreMat, cap);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.setColorAt(0, _color.setHex(0xffffff));
       if (mesh.instanceColor) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -425,8 +558,10 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     anchorInstanced.frustumCulled = false;
 
     let nodeInstanced = createNodeInstanced(nodeCapacity);
+    let coreInstanced = createCoreInstanced(nodeCapacity);
     let regStrutInstanced = createRegStrutInstanced(strutCapacity);
     let wormStrutInstanced = createWormStrutInstanced(strutCapacity);
+    scene.add(coreInstanced);
     scene.add(nodeInstanced);
     scene.add(anchorInstanced);
     scene.add(regStrutInstanced);
@@ -471,6 +606,11 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       nodeInstanced.dispose();
       nodeInstanced = createNodeInstanced(nodeCapacity);
       scene.add(nodeInstanced);
+
+      scene.remove(coreInstanced);
+      coreInstanced.dispose();
+      coreInstanced = createCoreInstanced(nodeCapacity);
+      scene.add(coreInstanced);
 
       nodePosX = new Float32Array(nodeCapacity);
       nodePosY = new Float32Array(nodeCapacity);
@@ -526,6 +666,47 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     const selectedPos = new THREE.Vector3();
     const latticeSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2.5);
 
+    // Adaptive 60 FPS High-Density LOD state: eliminates extra PBR transmission refraction pass
+    // above 384 tiles or when frame delta exceeds 18.5 ms, and collapses duplicate inner-core pass >1024 tiles.
+    let activeLod: 'crystal' | 'fast-60' | 'ultra-60' = isSoftwareGl ? 'fast-60' : 'crystal';
+    let useCorePass = true;
+    let ewmaFrameMs = 16.6;
+    let lastPerfReportMs = performance.now();
+
+    const applyDensityLod = (nodeCount: number, frameMs: number) => {
+      let nextLod: 'crystal' | 'fast-60' | 'ultra-60' = 'crystal';
+      if (isSoftwareGl) {
+        nextLod = nodeCount > 1024 ? 'ultra-60' : 'fast-60';
+      } else if (nodeCount > 1024 || frameMs > 22.0) {
+        nextLod = 'ultra-60';
+      } else if (nodeCount > 384 || frameMs > 18.5) {
+        nextLod = 'fast-60';
+      }
+
+      if (nextLod === activeLod) return;
+      activeLod = nextLod;
+      const wantTransmission = nextLod === 'crystal' && !isSoftwareGl;
+      nodeMat.transmission = wantTransmission ? 0.62 : 0;
+      nodeMat.thickness = wantTransmission ? 0.45 : 0;
+      nodeMat.opacity = wantTransmission ? 0.94 : 0.90;
+      nodeMat.needsUpdate = true;
+
+      useCorePass = nextLod !== 'ultra-60';
+      if (!useCorePass) {
+        coreInstanced.visible = false;
+        coreInstanced.count = 0;
+      }
+
+      const maxDpr = isSoftwareGl ? 1 : nextLod === 'ultra-60' ? 1.5 : 2;
+      const clampedDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      if (clampedDpr !== currentDpr) {
+        currentDpr = clampedDpr;
+        renderer.setPixelRatio(currentDpr);
+        renderer.setSize(currentWidth, currentHeight, false);
+      }
+      dataDirty = true;
+    };
+
     let dataDirty = true;
     let fullUploadActive = false;
     const lastViewProj = new Float32Array(16);
@@ -579,8 +760,8 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           wormColorsSrc[colOff + 1] = _color.g;
           wormColorsSrc[colOff + 2] = _color.b;
         } else if (isTemporalLink && nodeIsHot[aIdx] === 0 && nodeIsHot[bIdx] === 0) {
-          // Calm vertical temporal tether: crisp sapphire cyan
-          _color.setRGB(0.22, 0.58, 0.92, THREE.SRGBColorSpace);
+          // Calm vertical temporal tether: refined optical slate-silver
+          _color.setRGB(0.45, 0.56, 0.74, THREE.SRGBColorSpace);
           wormColorsSrc[colOff] = _color.r;
           wormColorsSrc[colOff + 1] = _color.g;
           wormColorsSrc[colOff + 2] = _color.b;
@@ -662,6 +843,43 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       } else {
         gridHelper.position.y = -1.62;
         groundDisc.position.y = -1.625;
+      }
+
+      // Update Volumetric Schmidt Entanglement Seam Membranes for Stitched Hilbert Space
+      const plan = dataRef.current.stitchedPlan;
+      const showSeams = !hero && dataRef.current.showSchmidtSeams && Boolean(plan?.config.enabled);
+      for (let s = 0; s < MAX_SCHMIDT_SEAMS; s++) {
+        const seam = showSeams && plan ? plan.seams[s] : undefined;
+        const mesh = seamMeshes[s];
+        if (!seam) {
+          mesh.visible = false;
+          continue;
+        }
+        mesh.visible = true;
+        const offset = seam.planeOffsetNorm * 1.18;
+        if (seam.axis === 'x') {
+          mesh.position.set(offset, 0, 0);
+          mesh.rotation.set(0, Math.PI / 2, 0);
+        } else if (seam.axis === 'z') {
+          mesh.position.set(0, 0, offset);
+          mesh.rotation.set(0, 0, 0);
+        } else if (seam.axis === 'y' || seam.axis === 't') {
+          mesh.position.set(0, offset * 0.85, 0);
+          mesh.rotation.set(-Math.PI / 2, 0, 0);
+        } else {
+          // Spectral diagonal min-cut membrane
+          mesh.position.set(offset * 0.72, 0, offset * 0.72);
+          mesh.rotation.set(0, Math.PI / 4, 0);
+        }
+        const u = seamUniformsList[s];
+        u.uEntropy.value = Math.min(1.8, seam.entropyBits);
+        if (seam.seamFidelityPct < 90) {
+          u.uColor.value.setHex(0xff4d00);
+        } else if (seam.truncationError > 0.03) {
+          u.uColor.value.setHex(0xf59e0b);
+        } else {
+          u.uColor.value.setHex(0x34d399);
+        }
       }
 
       let minX = Infinity;
@@ -800,8 +1018,9 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       }
 
       // Build clean 4D spatial lattice neighbor struts (+x, +y, +z) + cross-slab causal t-filaments (+t)
+      applyDensityLod(count, ewmaFrameMs);
       if (count > 1) {
-        const stride = count > 768 ? Math.ceil(count / 768) : 1;
+        const stride = count > 512 ? Math.ceil(count / 512) : 1;
         let linkedSpatial = 0;
         for (let i = 0; i < count; i += stride) {
           const c = filtered[i].coord;
@@ -875,6 +1094,8 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       if (totalNodes === 0) {
         nodeInstanced.count = 0;
         nodeInstanced.visible = false;
+        coreInstanced.count = 0;
+        coreInstanced.visible = false;
         regStrutInstanced.count = 0;
         regStrutInstanced.visible = false;
         wormStrutInstanced.count = 0;
@@ -893,6 +1114,8 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         if (d < -latticeSphere.radius) {
           nodeInstanced.count = 0;
           nodeInstanced.visible = false;
+          coreInstanced.count = 0;
+          coreInstanced.visible = false;
           regStrutInstanced.count = 0;
           regStrutInstanced.visible = false;
           wormStrutInstanced.count = 0;
@@ -913,12 +1136,28 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           nodeInstanced.instanceMatrix.addUpdateRange(0, totalNodes * 16);
           nodeInstanced.instanceMatrix.needsUpdate = true;
 
+          const coreDstMat = coreInstanced.instanceMatrix.array as Float32Array;
+          if (useCorePass) {
+            coreDstMat.set(nodeMatricesSrc.subarray(0, totalNodes * 16));
+            coreInstanced.instanceMatrix.clearUpdateRanges();
+            coreInstanced.instanceMatrix.addUpdateRange(0, totalNodes * 16);
+            coreInstanced.instanceMatrix.needsUpdate = true;
+          }
+
           if (nodeInstanced.instanceColor) {
             const nodeDstCol = nodeInstanced.instanceColor.array as Float32Array;
             nodeDstCol.set(nodeColorsSrc.subarray(0, totalNodes * 3));
             nodeInstanced.instanceColor.clearUpdateRanges();
             nodeInstanced.instanceColor.addUpdateRange(0, totalNodes * 3);
             nodeInstanced.instanceColor.needsUpdate = true;
+          }
+
+          if (useCorePass && coreInstanced.instanceColor) {
+            const coreDstCol = coreInstanced.instanceColor.array as Float32Array;
+            coreDstCol.set(nodeColorsSrc.subarray(0, totalNodes * 3));
+            coreInstanced.instanceColor.clearUpdateRanges();
+            coreInstanced.instanceColor.addUpdateRange(0, totalNodes * 3);
+            coreInstanced.instanceColor.needsUpdate = true;
           }
 
           for (let i = 0; i < totalNodes; i++) {
@@ -930,6 +1169,15 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
             nodeInstanced.boundingSphere = new THREE.Sphere();
           }
           nodeInstanced.boundingSphere.copy(latticeSphere);
+
+          coreInstanced.count = useCorePass ? totalNodes : 0;
+          coreInstanced.visible = useCorePass;
+          if (useCorePass) {
+            if (!coreInstanced.boundingSphere) {
+              coreInstanced.boundingSphere = new THREE.Sphere();
+            }
+            coreInstanced.boundingSphere.copy(latticeSphere);
+          }
 
           if (totalRegStruts > 0) {
             const regDstMat = regStrutInstanced.instanceMatrix.array as Float32Array;
@@ -986,6 +1234,10 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       const nodeDstCol = nodeInstanced.instanceColor
         ? (nodeInstanced.instanceColor.array as Float32Array)
         : null;
+      const coreDstMat = coreInstanced.instanceMatrix.array as Float32Array;
+      const coreDstCol = coreInstanced.instanceColor
+        ? (coreInstanced.instanceColor.array as Float32Array)
+        : null;
       let visNodes = 0;
       for (let i = 0; i < totalNodes; i++) {
         _sphere.center.set(nodePosX[i], nodePosY[i], nodePosZ[i]);
@@ -994,13 +1246,33 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
 
         const srcMatOff = i * 16;
         const dstMatOff = visNodes * 16;
-        nodeDstMat.set(nodeMatricesSrc.subarray(srcMatOff, srcMatOff + 16), dstMatOff);
-        if (nodeDstCol) {
+        if (useCorePass) {
+          for (let m = 0; m < 16; m++) {
+            const v = nodeMatricesSrc[srcMatOff + m];
+            nodeDstMat[dstMatOff + m] = v;
+            coreDstMat[dstMatOff + m] = v;
+          }
+        } else {
+          for (let m = 0; m < 16; m++) {
+            nodeDstMat[dstMatOff + m] = nodeMatricesSrc[srcMatOff + m];
+          }
+        }
+        if (nodeDstCol || (useCorePass && coreDstCol)) {
           const srcColOff = i * 3;
           const dstColOff = visNodes * 3;
-          nodeDstCol[dstColOff] = nodeColorsSrc[srcColOff];
-          nodeDstCol[dstColOff + 1] = nodeColorsSrc[srcColOff + 1];
-          nodeDstCol[dstColOff + 2] = nodeColorsSrc[srcColOff + 2];
+          const r = nodeColorsSrc[srcColOff];
+          const g = nodeColorsSrc[srcColOff + 1];
+          const b = nodeColorsSrc[srcColOff + 2];
+          if (nodeDstCol) {
+            nodeDstCol[dstColOff] = r;
+            nodeDstCol[dstColOff + 1] = g;
+            nodeDstCol[dstColOff + 2] = b;
+          }
+          if (useCorePass && coreDstCol) {
+            coreDstCol[dstColOff] = r;
+            coreDstCol[dstColOff + 1] = g;
+            coreDstCol[dstColOff + 2] = b;
+          }
         }
         visibleNodeMap[visNodes] = i;
         visNodes += 1;
@@ -1008,6 +1280,8 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
 
       nodeInstanced.count = visNodes;
       nodeInstanced.visible = visNodes > 0;
+      coreInstanced.count = useCorePass ? visNodes : 0;
+      coreInstanced.visible = useCorePass && visNodes > 0;
       if (visNodes > 0) {
         nodeInstanced.instanceMatrix.clearUpdateRanges();
         nodeInstanced.instanceMatrix.addUpdateRange(0, visNodes * 16);
@@ -1017,7 +1291,21 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           nodeInstanced.instanceColor.addUpdateRange(0, visNodes * 3);
           nodeInstanced.instanceColor.needsUpdate = true;
         }
-        nodeInstanced.computeBoundingSphere();
+        if (!nodeInstanced.boundingSphere) nodeInstanced.boundingSphere = new THREE.Sphere();
+        nodeInstanced.boundingSphere.copy(latticeSphere);
+
+        if (useCorePass) {
+          coreInstanced.instanceMatrix.clearUpdateRanges();
+          coreInstanced.instanceMatrix.addUpdateRange(0, visNodes * 16);
+          coreInstanced.instanceMatrix.needsUpdate = true;
+          if (coreInstanced.instanceColor) {
+            coreInstanced.instanceColor.clearUpdateRanges();
+            coreInstanced.instanceColor.addUpdateRange(0, visNodes * 3);
+            coreInstanced.instanceColor.needsUpdate = true;
+          }
+          if (!coreInstanced.boundingSphere) coreInstanced.boundingSphere = new THREE.Sphere();
+          coreInstanced.boundingSphere.copy(latticeSphere);
+        }
       }
 
       const regDstMat = regStrutInstanced.instanceMatrix.array as Float32Array;
@@ -1028,7 +1316,10 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         if (!_frustum.intersectsSphere(_sphere)) continue;
 
         const srcOff = i * 16;
-        regDstMat.set(regMatricesSrc.subarray(srcOff, srcOff + 16), visReg * 16);
+        const dstOff = visReg * 16;
+        for (let m = 0; m < 16; m++) {
+          regDstMat[dstOff + m] = regMatricesSrc[srcOff + m];
+        }
         visReg += 1;
       }
       regStrutInstanced.count = visReg;
@@ -1037,7 +1328,8 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         regStrutInstanced.instanceMatrix.clearUpdateRanges();
         regStrutInstanced.instanceMatrix.addUpdateRange(0, visReg * 16);
         regStrutInstanced.instanceMatrix.needsUpdate = true;
-        regStrutInstanced.computeBoundingSphere();
+        if (!regStrutInstanced.boundingSphere) regStrutInstanced.boundingSphere = new THREE.Sphere();
+        regStrutInstanced.boundingSphere.copy(latticeSphere);
       }
 
       const wormDstMat = wormStrutInstanced.instanceMatrix.array as Float32Array;
@@ -1051,7 +1343,10 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         if (!_frustum.intersectsSphere(_sphere)) continue;
 
         const srcMatOff = i * 16;
-        wormDstMat.set(wormMatricesSrc.subarray(srcMatOff, srcMatOff + 16), visWorm * 16);
+        const dstMatOff = visWorm * 16;
+        for (let m = 0; m < 16; m++) {
+          wormDstMat[dstMatOff + m] = wormMatricesSrc[srcMatOff + m];
+        }
         if (wormDstCol) {
           const srcColOff = i * 3;
           const dstColOff = visWorm * 3;
@@ -1072,7 +1367,8 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           wormStrutInstanced.instanceColor.addUpdateRange(0, visWorm * 3);
           wormStrutInstanced.instanceColor.needsUpdate = true;
         }
-        wormStrutInstanced.computeBoundingSphere();
+        if (!wormStrutInstanced.boundingSphere) wormStrutInstanced.boundingSphere = new THREE.Sphere();
+        wormStrutInstanced.boundingSphere.copy(latticeSphere);
       }
 
       if (hasSelectedHalo) {
@@ -1158,8 +1454,18 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         }
         renderDirty = false;
         const now = performance.now();
-        const delta = Math.min(0.05, (now - lastTime) / 1000);
+        const rawDeltaMs = Math.max(4, Math.min(120, now - lastTime));
+        ewmaFrameMs = ewmaFrameMs * 0.88 + rawDeltaMs * 0.12;
+        const delta = Math.min(0.05, rawDeltaMs / 1000);
         lastTime = now;
+        if (now - lastPerfReportMs > 650) {
+          lastPerfReportMs = now;
+          applyDensityLod(totalNodes, ewmaFrameMs);
+          const nextFps = Math.min(120, Math.max(1, Math.round(1000 / Math.max(8, ewmaFrameMs))));
+          setPerfHud((prev) =>
+            prev.fps === nextFps && prev.lod === activeLod ? prev : { fps: nextFps, lod: activeLod },
+          );
+        }
 
         if (camTransition.active) {
           camera.position.x = THREE.MathUtils.damp(camera.position.x, camTargetPos.x, 7.5, delta);
@@ -1214,6 +1520,28 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
 
         controls.update();
         cullToFrustum();
+
+        // Advance optical-crystal phase wave pedestal & volumetric Schmidt entanglement membranes
+        if (!dataRef.current.reducedMotion) {
+          const tSec = now * 0.001;
+          groundUniforms.uTime.value = tSec;
+          const targetPulse = Math.min(1, totalWormStruts / Math.max(24, totalNodes * 0.6));
+          groundUniforms.uPulseEnergy.value = THREE.MathUtils.damp(
+            groundUniforms.uPulseEnergy.value,
+            0.22 + targetPulse * 0.78,
+            4.0,
+            delta,
+          );
+          for (let s = 0; s < seamUniformsList.length; s++) {
+            if (seamMeshes[s].visible) {
+              seamUniformsList[s].uTime.value = tSec;
+            }
+          }
+          if (haloGroup.visible) {
+            haloOuter.rotation.z = tSec * 0.85;
+          }
+        }
+
         if (haloGroup.visible) {
           haloGroup.lookAt(camera.position);
         }
@@ -1223,7 +1551,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           renderBusy = false;
           if (disposed || contextLost) return;
           const shouldContinueLoop =
-            (dataRef.current.heroMode || dataRef.current.autoOrbit) &&
+            !dataRef.current.reducedMotion &&
             !isSoftwareGl &&
             isContainerVisible &&
             !document.hidden;
@@ -1465,6 +1793,8 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     if (!isSoftwareGl) {
       const prevNodeVis = nodeInstanced.visible;
       const prevNodeCount = nodeInstanced.count;
+      const prevCoreVis = coreInstanced.visible;
+      const prevCoreCount = coreInstanced.count;
       const prevAnchorVis = anchorInstanced.visible;
       const prevAnchorCount = anchorInstanced.count;
       const prevRegVis = regStrutInstanced.visible;
@@ -1473,10 +1803,13 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       const prevWormCount = wormStrutInstanced.count;
       const prevSlabVis = slabFrames[0]?.visible ?? false;
       const prevPlateVis = slabPlates[0]?.visible ?? false;
+      const prevSeamVis = seamMeshes[0]?.visible ?? false;
       const prevHaloVis = haloGroup.visible;
 
       nodeInstanced.visible = true;
       nodeInstanced.count = Math.max(1, prevNodeCount);
+      coreInstanced.visible = true;
+      coreInstanced.count = Math.max(1, prevCoreCount);
       anchorInstanced.visible = true;
       anchorInstanced.count = Math.max(1, prevAnchorCount);
       regStrutInstanced.visible = true;
@@ -1485,12 +1818,15 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       wormStrutInstanced.count = Math.max(1, prevWormCount);
       if (slabFrames[0]) slabFrames[0].visible = true;
       if (slabPlates[0]) slabPlates[0].visible = true;
+      if (seamMeshes[0]) seamMeshes[0].visible = true;
       haloGroup.visible = true;
 
       const restoreVisibility = () => {
         if (disposed) return;
         nodeInstanced.visible = prevNodeVis;
         nodeInstanced.count = prevNodeCount;
+        coreInstanced.visible = prevCoreVis;
+        coreInstanced.count = prevCoreCount;
         anchorInstanced.visible = prevAnchorVis;
         anchorInstanced.count = prevAnchorCount;
         regStrutInstanced.visible = prevRegVis;
@@ -1499,6 +1835,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         wormStrutInstanced.count = prevWormCount;
         if (slabFrames[0]) slabFrames[0].visible = prevSlabVis;
         if (slabPlates[0]) slabPlates[0].visible = prevPlateVis;
+        if (seamMeshes[0]) seamMeshes[0].visible = prevSeamVis;
         haloGroup.visible = prevHaloVis;
       };
 
@@ -1552,11 +1889,14 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       renderer.domElement.removeEventListener('click', onClick);
       controls.dispose();
       nodeInstanced.dispose();
+      coreInstanced.dispose();
       anchorInstanced.dispose();
       regStrutInstanced.dispose();
       wormStrutInstanced.dispose();
       nodeGeo.dispose();
       nodeMat.dispose();
+      coreGeo.dispose();
+      coreMat.dispose();
       anchorRingGeo.dispose();
       anchorRingMat.dispose();
       strutGeo.dispose();
@@ -1570,6 +1910,10 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       slabFrameMat.dispose();
       slabPlateGeo.dispose();
       slabPlateMat.dispose();
+      seamPlaneGeo.dispose();
+      for (let s = 0; s < seamMeshes.length; s++) {
+        (seamMeshes[s].material as THREE.Material).dispose();
+      }
       groundDiscGeo.dispose();
       groundDiscMat.dispose();
       envTex.dispose();
@@ -1584,12 +1928,12 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     };
   }, [viewMode3D]);
 
-  // Sync updated tiles / highlights / 4D slab explode / Ricci heatmap without tearing down WebGL context
+  // Sync updated tiles / highlights / 4D slab explode / Ricci heatmap / Schmidt seams without tearing down WebGL context
   useEffect(() => {
     if (viewMode3D) {
       sceneHandlersRef.current.syncInstances();
     }
-  }, [filteredTiles, selectedTileId, epsQ15, maxResyncTicks, slabExplode, effectiveRicciOverlay, viewMode3D]);
+  }, [filteredTiles, selectedTileId, epsQ15, maxResyncTicks, slabExplode, effectiveRicciOverlay, stitchedPlan, showSchmidtSeams, viewMode3D]);
 
   // Sync Auto-Orbit toggle without tearing down WebGL context
   useEffect(() => {
@@ -1654,11 +1998,11 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Midnight-blue blueprint background + subtle coordinate grid
-      ctx.fillStyle = '#080D1A';
+      // Dark sidebar slate-navy background + subtle coordinate grid
+      ctx.fillStyle = '#0F1117';
       ctx.fillRect(0, 0, w, h);
 
-      ctx.strokeStyle = 'rgba(148, 179, 255, 0.05)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
       ctx.lineWidth = 1;
       for (let gx = 24; gx < w; gx += 32) {
         ctx.beginPath();
@@ -1702,7 +2046,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         } else if (t.status === 'nominal') {
           ctx.fillStyle = isAnchor
             ? 'rgba(52, 211, 153, 0.45)'
-            : `rgba(148, 179, 255, ${Math.min(0.28, 0.08 + res / 1100)})`;
+            : `rgba(180, 188, 204, ${Math.min(0.24, 0.07 + res / 1100)})`;
         } else {
           ctx.fillStyle = STATUS_COLORS[t.status];
         }
@@ -1831,7 +2175,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
   };
 
   return (
-    <div className={`relative w-full overflow-hidden bg-[#080D1A] ${heightClass}`}>
+    <div className={`relative w-full overflow-hidden bg-[#0F1117] ${heightClass}`}>
       {/* Isolated WebGL mount container outside sibling HUD */}
       {viewMode3D ? (
         <div ref={mountRef} className="h-full w-full" />
@@ -1847,7 +2191,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
 
       {/* Minimal top-left static legend (no backdrop-filter over WebGL) */}
       {!heroMode && !hideInternalHud && (
-        <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-3 rounded border border-white/[0.08] bg-[#080D1A]/92 px-2.5 py-1.5 font-mono text-[11px] text-[#8E95A6]">
+        <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-3 rounded border border-white/[0.08] bg-[#111319]/92 px-2.5 py-1.5 font-mono text-[11px] text-[#8E95A6]">
           <span className="inline-flex items-center gap-1.5 text-slate-200">
             <span className="h-1.5 w-1.5 rounded-full bg-slate-300" aria-hidden="true" />
             Nominal
@@ -1868,6 +2212,14 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
             <span className="h-1.5 w-1.5 rounded-[2px] bg-rose-400" aria-hidden="true" />
             Rollback
           </span>
+          {viewMode3D && (
+            <>
+              <span className="h-3 w-px bg-white/[0.1]" aria-hidden="true" />
+              <span className="tabular-nums text-emerald-300">
+                {perfHud.fps} FPS · {perfHud.lod === 'crystal' ? 'PBR Crystal' : perfHud.lod === 'fast-60' ? '60FPS Fast' : '60FPS Ultra'}
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -1877,13 +2229,13 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           <button
             type="button"
             onClick={() => setDockCollapsed((v) => !v)}
-            className="mb-1 rounded border border-white/[0.1] bg-[#0B1020]/95 px-2.5 py-0.5 font-mono text-[10px] text-[#8E95A6] hover:text-white"
+            className="mb-1 rounded border border-white/[0.1] bg-[#13151B]/95 px-2.5 py-0.5 font-mono text-[10px] text-[#8E95A6] hover:text-white"
           >
             {dockCollapsed ? 'Show Controls' : 'Hide Controls'}
           </button>
 
           {!dockCollapsed && (
-            <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-[#0B1020]/95 px-2.5 py-1.5 font-mono text-[11px]">
+            <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.1] bg-[#13151B]/95 px-2.5 py-1.5 font-mono text-[11px]">
               {(['perspective', 'top', 'front', 'focus', 'reset'] as CameraPreset[]).map((p) => (
                 <button
                   key={p}
@@ -1917,7 +2269,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
 
       {hoveredInfo && (
         <div
-          className="pointer-events-none absolute z-20 rounded-md border border-[#94B3FF]/20 bg-[#090F21]/95 px-2.5 py-1.5 font-mono text-[11px] text-white tabular-nums shadow-xl"
+          className="pointer-events-none absolute z-20 rounded-md border border-white/[0.14] bg-[#14161E]/95 px-2.5 py-1.5 font-mono text-[11px] text-white tabular-nums shadow-xl"
           style={{
             left: Math.max(8, Math.min(hoveredInfo.x + 14, Math.max(8, hoveredInfo.containerWidth - 236))),
             top: Math.max(8, hoveredInfo.y - 54),

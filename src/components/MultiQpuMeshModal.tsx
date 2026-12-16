@@ -9,6 +9,8 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -24,6 +26,7 @@ import { useNodeTelemetryFlashes } from '../hooks/useNodeTelemetryFlashes';
 import { QPU_SYSTEM_BY_ID } from '../engine/qpuCatalogAndPricing';
 import { summarizeHoldings, systemIdForBackend } from '../engine/qpuMarket';
 import { useQpuMarket } from '../store/qpuMarketStore';
+import { simulationStore } from '../store/simulationStore';
 import { buildApiHeaders } from '../lib/authHeaders';
 
 interface MultiQpuMeshModalProps {
@@ -116,7 +119,87 @@ export const MultiQpuMeshModal: React.FC<MultiQpuMeshModalProps> = ({
   } | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [meshError, setMeshError] = useState<string | null>(null);
+  const [willowBusy, setWillowBusy] = useState(false);
+  const [ftqcVerifyBusy, setFtqcVerifyBusy] = useState(false);
+  const [certNote, setCertNote] = useState<string | null>(null);
   const settleTimersRef = useRef<{ dispatch?: number; ping?: number }>({});
+
+  const willowFullActive = useMemo(
+    () =>
+      fleetNodes.some((n) => n.backendId === 'google_willow_105q' && n.status === 'synced') &&
+      fleetNodes.some((n) => n.backendId === 'google_willow_72q' && n.status === 'synced'),
+    [fleetNodes],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.shiftKey) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  const handleDeployWillowQuick = async () => {
+    if (willowBusy) return;
+    setWillowBusy(true);
+    setMeshError(null);
+    try {
+      const res = await simulationStore.deployGoogleWillowFleet(fleetNodes, {
+        activeMesh,
+        uid: userProfile?.uid,
+        displayName: userProfile?.displayName,
+      });
+      setCertNote(
+        res.certificateSha256
+          ? `Google Willow 105Q + 72Q live · cert ${res.certificateSha256.slice(0, 10)}`
+          : 'Google Willow 105Q + 72Q deployed into active mesh.',
+      );
+    } catch {
+      setMeshError('Could not deploy Google Willow fleet.');
+    } finally {
+      setWillowBusy(false);
+    }
+  };
+
+  const handleVerifyFtqcQuick = async () => {
+    if (ftqcVerifyBusy) return;
+    setFtqcVerifyBusy(true);
+    setMeshError(null);
+    try {
+      const totalQ = fleetNodes.reduce((acc, n) => acc + n.qubitCapacity, 0);
+      const headers = await buildApiHeaders();
+      const resp = await fetch('/api/mesh/ftqc-verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          compositeDistance: totalQ >= 177 ? 7 : 5,
+          logicalQubits: Math.max(1, Math.floor(totalQ / 49)),
+          totalPhysicalQubits: totalQ,
+          physicalErrorRate: 0.0028,
+          threshold: 0.01,
+          decoderMode: 'jepa',
+        }),
+      });
+      const payload = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        belowThreshold?: boolean;
+        receiptSha256?: string;
+        estimatedLogicalError?: number;
+      };
+      if (resp.ok && payload.ok) {
+        setCertNote(
+          `FTQC ${payload.belowThreshold ? 'below threshold' : 'checked'} · εL=${(payload.estimatedLogicalError ?? 0).toExponential(2)} · ${String(payload.receiptSha256 ?? '').slice(0, 10)}`,
+        );
+      } else {
+        setMeshError('FTQC verification failed.');
+      }
+    } catch {
+      setMeshError('Could not reach /api/mesh/ftqc-verify.');
+    } finally {
+      setFtqcVerifyBusy(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -285,53 +368,95 @@ export const MultiQpuMeshModal: React.FC<MultiQpuMeshModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="wb-lightbox-surface flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-xl"
+        className="wb-lightbox-surface flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        <div aria-hidden="true" className="wb-modal-blur-a" />
+        <div aria-hidden="true" className="wb-modal-blur-b" />
+
         {/* Header */}
-        <div className="flex flex-wrap items-start justify-between gap-3 sm:gap-4 border-b border-white/[0.08] px-4 py-3.5 sm:px-6 sm:py-4">
+        <div className="relative z-10 flex flex-wrap items-start justify-between gap-3 sm:gap-4 border-b border-white/[0.08] bg-[#0D1018]/50 px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="min-w-0 flex-1">
             <h2 className="font-display text-base sm:text-lg font-semibold text-white">
               Multi-QPU Online Sync &amp; Shot Orchestrator
             </h2>
-            <p className="mt-0.5 text-xs text-[#8E8E98]">
-              Synchronize multiple quantum computers online, partition circuits across combined qubits, and auto-reroute around drift.
+            <p className="mt-0.5 text-xs text-[#8E95A7]">
+              Synchronize quantum processors online, deploy Willow 105Q+72Q, and certify FTQC thresholds.
             </p>
           </div>
           <div className="flex w-full sm:w-auto shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={willowBusy}
+              onClick={() => void handleDeployWillowQuick()}
+              className={`wb-jepa-card wb-jepa-card--interactive flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                willowFullActive ? 'text-emerald-300' : 'text-[#FFD0B8]'
+              }`}
+            >
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-[#FF7A3D]" />
+                <span>{willowBusy ? 'Deploying…' : willowFullActive ? 'Willow 105Q+72Q Live' : 'Deploy Willow'}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={ftqcVerifyBusy}
+              onClick={() => void handleVerifyFtqcQuick()}
+              className="wb-jepa-card wb-jepa-card--interactive flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-[#DCE2EE] hover:text-white whitespace-nowrap"
+            >
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                <span>{ftqcVerifyBusy ? 'Verifying…' : 'Verify FTQC'}</span>
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onOpenQpuWizard();
               }}
-              className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141418] px-3 py-1.5 text-xs font-medium text-white hover:border-accent"
+              className="wb-jepa-card wb-jepa-card--interactive flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap"
             >
-              <Plus className="h-3.5 w-3.5 text-emphasis" />
-              <span>Add QPU Node</span>
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                <Plus className="h-3.5 w-3.5 text-[#FF7A3D]" />
+                <span>Add QPU</span>
+              </span>
             </button>
             <button
               type="button"
               disabled={dispatchBusy || stats.syncedCount === 0}
               onClick={() => void handleRunDistributed()}
-              className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg bg-control px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-accent disabled:opacity-45"
+              className="wb-orange-cta flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-45"
             >
               <Play className="h-3.5 w-3.5" />
-              <span>{dispatchBusy ? 'Syncing Mesh...' : 'Sync & Dispatch Shots'}</span>
+              <span>{dispatchBusy ? 'Syncing…' : 'Dispatch'}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="ml-auto sm:ml-0 flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141418] px-3 sm:px-2.5 py-1.5 text-xs font-medium text-[#D4D4DC] transition-colors hover:border-white/30 hover:text-white"
+              className="ml-auto sm:ml-0 flex h-8 w-8 items-center justify-center rounded-lg text-[#9BA1B0] transition-colors hover:bg-white/[0.07] hover:text-white"
               aria-label="Close multi-QPU sync"
             >
-              <X className="h-3.5 w-3.5" />
-              <span>Close</span>
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        <div className="flex-1 space-y-4 sm:space-y-6 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        {certNote && (
+          <div className="relative z-10 flex items-center justify-between gap-2 border-b border-emerald-400/20 bg-emerald-500/10 px-6 py-2 font-mono text-[11px] text-emerald-200">
+            <span className="truncate">{certNote}</span>
+            <button
+              type="button"
+              onClick={() => setCertNote(null)}
+              className="shrink-0 text-emerald-200/70 hover:text-white"
+              aria-label="Dismiss verification notice"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="relative z-10 flex-1 space-y-4 sm:space-y-6 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           {/* Cluster KPI Strip */}
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3 font-mono text-xs tabular-nums sm:grid-cols-4">
             <div

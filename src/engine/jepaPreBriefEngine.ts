@@ -7,7 +7,11 @@ import type {
 } from '../types/workbench';
 import type { AgentJepaFabricState, UniversalDomainId } from './agentJepaFabric';
 import type { JepaWorldModelState } from './jepaEngine';
-import type { KnowledgeGraph, KnowledgeContradiction, KnowledgeGap } from './knowledgeGraphEngine';
+import type {
+  KnowledgeGraph,
+  GraphContradiction as KnowledgeContradiction,
+  GraphGap as KnowledgeGap,
+} from './knowledgeGraphEngine';
 import { WIKI_DOMAIN_META, WIKI_DOMAINS } from './leanWikiEngine';
 
 export type JepaPreBriefStrategy =

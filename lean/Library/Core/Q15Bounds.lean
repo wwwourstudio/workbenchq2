@@ -4,7 +4,8 @@ Spectral Margin, Quadratic Drift Guard, Interval Bound Propagation (IBP), and
 Signed Cumulative Sub-Epsilon Drift Integrator.
 
 Epistemic mode: formally_proved (Tier 1: pure Lean 4 core, zero Mathlib,
-zero forbidden tokens, no Classical.choice).
+zero sorryAx/ofReduceBool/trustCompiler; proofs using `omega` may rely on `Classical.choice`,
+and `python/export_lean_graph.py --build-log` reports the exact `#print axioms` set).
 -/
 
 namespace Library.Core.Q15Bounds
@@ -411,5 +412,291 @@ theorem applyResidual3_bounded (pred k m : Int) :
     Q15_MIN ≤ applyResidual3 pred k m ∧ applyResidual3 pred k m ≤ Q15_MAX := by
   unfold applyResidual3
   exact clampQ15_bounded _
+
+/-! ### Convergence bound from `clampStepQ15_between` -/
+
+/-- Exact contraction bound: when `|target - pred| ≤ 32767` and `16384 ≤ alphaQ15 ≤ 32767`,
+    each `clampStepQ15` halves the residual up to the `+1` asymmetric round-half-up bit;
+    for `pred ≤ target` (or `16385 ≤ alphaQ15`) the strict halving `2 * |target - step| ≤ |target - pred|` holds. -/
+theorem clampStepQ15_contraction (pred target alphaQ15 : Int)
+    (hp : Q15_MIN ≤ pred ∧ pred ≤ Q15_MAX)
+    (ht : Q15_MIN ≤ target ∧ target ≤ Q15_MAX)
+    (hgap : -Q15_MAX ≤ target - pred ∧ target - pred ≤ Q15_MAX)
+    (ha : Q15_HALF ≤ alphaQ15 ∧ alphaQ15 ≤ Q15_MAX) :
+    let next := clampStepQ15 pred target alphaQ15
+    (pred ≤ target → 2 * (target - next) ≤ target - pred) ∧
+    (target ≤ pred → 2 * (next - target) ≤ (pred - target) + 1) := by
+  have haa : clampQ15 alphaQ15 = alphaQ15 :=
+    clampQ15_of_mem ⟨by unfold Q15_MIN Q15_HALF at *; omega, ha.2⟩
+  have hdd : clampQ15 (target - pred) = target - pred :=
+    clampQ15_of_mem ⟨by unfold Q15_MIN Q15_MAX at *; omega, hgap.2⟩
+  unfold clampStepQ15 mulQ15
+  dsimp only
+  rw [hdd, haa, hdd]
+  unfold Q15_MIN Q15_MAX Q15_HALF Q15_SCALE at *
+  have hq_nonneg : 0 ≤ target - pred →
+      ((target - pred) * 16384 + 16384) / 32768 ≤ ((target - pred) * alphaQ15 + 16384) / 32768 ∧
+      ((target - pred) * alphaQ15 + 16384) / 32768 ≤ target - pred := by
+    intro hd
+    have h1 : 0 ≤ (target - pred) * (alphaQ15 - 16384) := Int.mul_nonneg hd (by omega)
+    have h2 : 0 ≤ (target - pred) * (32767 - alphaQ15) := Int.mul_nonneg hd (by omega)
+    rw [Int.mul_sub] at h1 h2
+    constructor <;> omega
+  have hq_nonpos : target - pred ≤ 0 →
+      target - pred ≤ ((target - pred) * alphaQ15 + 16384) / 32768 ∧
+      ((target - pred) * alphaQ15 + 16384) / 32768 ≤ ((target - pred) * 16384 + 16384) / 32768 := by
+    intro hd
+    have h1 : 0 ≤ (-(target - pred)) * (alphaQ15 - 16384) := Int.mul_nonneg (by omega) (by omega)
+    have h2 : 0 ≤ (-(target - pred)) * (32767 - alphaQ15) := Int.mul_nonneg (by omega) (by omega)
+    rw [Int.neg_mul, Int.mul_sub] at h1 h2
+    constructor <;> omega
+  constructor
+  · intro hle
+    have hd : 0 ≤ target - pred := by omega
+    obtain ⟨hlo, hhi⟩ := hq_nonneg hd
+    have hqc : clampQ15 (((target - pred) * alphaQ15 + 16384) / 32768) =
+        ((target - pred) * alphaQ15 + 16384) / 32768 :=
+      clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+    rw [hqc]
+    have hstep : clampQ15 (pred + ((target - pred) * alphaQ15 + 16384) / 32768) =
+        pred + ((target - pred) * alphaQ15 + 16384) / 32768 :=
+      clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+    rw [hstep]
+    omega
+  · intro hle
+    have hd : target - pred ≤ 0 := by omega
+    obtain ⟨hlo, hhi⟩ := hq_nonpos hd
+    have hqc : clampQ15 (((target - pred) * alphaQ15 + 16384) / 32768) =
+        ((target - pred) * alphaQ15 + 16384) / 32768 :=
+      clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+    rw [hqc]
+    have hstep : clampQ15 (pred + ((target - pred) * alphaQ15 + 16384) / 32768) =
+        pred + ((target - pred) * alphaQ15 + 16384) / 32768 :=
+      clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+    rw [hstep]
+    omega
+
+/-- From any Q15 corner `(pred, target)` (max initial gap 65535), two steps with `alpha ≥ 16384`
+    bring the residual inside `[-32767, 32767]` where contraction halves the gap. -/
+theorem clampStepQ15_enter_half (pred target alphaQ15 : Int)
+    (hp : Q15_MIN ≤ pred ∧ pred ≤ Q15_MAX)
+    (ht : Q15_MIN ≤ target ∧ target ≤ Q15_MAX)
+    (ha : Q15_HALF ≤ alphaQ15 ∧ alphaQ15 ≤ Q15_MAX) :
+    let s1 := clampStepQ15 pred target alphaQ15;
+    let s2 := clampStepQ15 s1 target alphaQ15;
+    -Q15_MAX ≤ target - s2 ∧ target - s2 ≤ Q15_MAX := by
+  have hStepProgress : ∀ p : Int, (Q15_MIN ≤ p ∧ p ≤ Q15_MAX) →
+      let next := clampStepQ15 p target alphaQ15;
+      (Q15_MAX < target - p → target - next ≤ (target - p) - 16384 ∧ next ≤ target) ∧
+      (target - p < -Q15_MAX → (target - p) + 16384 ≤ target - next ∧ target ≤ next) := by
+    intro p hpb
+    have haa : clampQ15 alphaQ15 = alphaQ15 :=
+      clampQ15_of_mem ⟨by unfold Q15_MIN Q15_HALF at *; omega, ha.2⟩
+    unfold clampStepQ15 mulQ15
+    dsimp only
+    rw [haa]
+    unfold Q15_MIN Q15_MAX Q15_HALF Q15_SCALE at *
+    constructor
+    · intro hbig
+      have hc : clampQ15 (target - p) = 32767 := by
+        unfold clampQ15 Q15_MIN Q15_MAX
+        rw [if_neg (by omega), if_pos (by omega)]
+      rw [hc]
+      have hcc : clampQ15 32767 = 32767 := clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+      rw [hcc]
+      have hm : 0 ≤ 32767 * (alphaQ15 - 16384) := Int.mul_nonneg (by omega) (by omega)
+      have hm2 : 0 ≤ 32767 * (32767 - alphaQ15) := Int.mul_nonneg (by omega) (by omega)
+      rw [Int.mul_sub] at hm hm2
+      have hqc : clampQ15 ((32767 * alphaQ15 + 16384) / 32768) =
+          (32767 * alphaQ15 + 16384) / 32768 :=
+        clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+      rw [hqc]
+      have hsc : clampQ15 (p + (32767 * alphaQ15 + 16384) / 32768) =
+          p + (32767 * alphaQ15 + 16384) / 32768 :=
+        clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+      rw [hsc]
+      omega
+    · intro hneg
+      have hc : clampQ15 (target - p) = -32768 := by
+        unfold clampQ15 Q15_MIN Q15_MAX
+        split
+        · rfl
+        · rw [if_neg (by omega)]; omega
+      rw [hc]
+      have hcc : clampQ15 (-32768) = -32768 := clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+      rw [hcc]
+      have hm : 0 ≤ 32768 * (alphaQ15 - 16384) := Int.mul_nonneg (by omega) (by omega)
+      have hm2 : 0 ≤ 32768 * (32767 - alphaQ15) := Int.mul_nonneg (by omega) (by omega)
+      rw [Int.mul_sub] at hm hm2
+      have hqc : clampQ15 (((-32768) * alphaQ15 + 16384) / 32768) =
+          ((-32768) * alphaQ15 + 16384) / 32768 :=
+        clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+      rw [hqc]
+      have hsc : clampQ15 (p + ((-32768) * alphaQ15 + 16384) / 32768) =
+          p + ((-32768) * alphaQ15 + 16384) / 32768 :=
+        clampQ15_of_mem (by unfold Q15_MIN Q15_MAX; omega)
+      rw [hsc]
+      omega
+  dsimp only
+  have hs1b := clampStepQ15_bounded pred target alphaQ15
+  have h1 := hStepProgress pred hp
+  have h2 := hStepProgress (clampStepQ15 pred target alphaQ15) hs1b
+  have hbtw1 := clampStepQ15_between pred target alphaQ15 hp ht ⟨by unfold Q15_HALF at *; omega, ha.2⟩
+  have hbtw2 := clampStepQ15_between (clampStepQ15 pred target alphaQ15) target alphaQ15 hs1b ht
+    ⟨by unfold Q15_HALF at *; omega, ha.2⟩
+  unfold Q15_MIN Q15_MAX at *
+  by_cases hgt : 32767 < target - pred
+  · have ha1 := h1.1 hgt
+    by_cases hgt2 : 32767 < target - clampStepQ15 pred target alphaQ15
+    · have ha2 := h2.1 hgt2
+      omega
+    · have hb2 := hbtw2.1 ha1.2
+      omega
+  · by_cases hlt : target - pred < -32767
+    · have ha1 := h1.2 hlt
+      by_cases hlt2 : target - clampStepQ15 pred target alphaQ15 < -32767
+      · have ha2 := h2.2 hlt2
+        omega
+      · have hb2 := hbtw2.2 ha1.2
+        omega
+    · by_cases hord : pred ≤ target
+      · have hb1 := hbtw1.1 hord
+        have hb2 := hbtw2.1 hb1.2
+        omega
+      · have hb1 := hbtw1.2 (by omega)
+        have hb2 := hbtw2.2 hb1.1
+        omega
+
+/-! ### Committee active learning via Q15 interval propagation -/
+
+def listMinQ15 : List Int → Int
+  | [] => 0
+  | [x] => clampQ15 x
+  | x :: xs => min (clampQ15 x) (listMinQ15 xs)
+
+def listMaxQ15 : List Int → Int
+  | [] => 0
+  | [x] => clampQ15 x
+  | x :: xs => max (clampQ15 x) (listMaxQ15 xs)
+
+def committeeInterval (preds : List Int) : Q15Interval :=
+  { lo := listMinQ15 preds, hi := listMaxQ15 preds }
+
+def committeeSpreadQ15 (preds : List Int) : Int :=
+  let iv := committeeInterval preds
+  iv.hi - iv.lo
+
+theorem listMinQ15_le_mem (preds : List Int) (p : Int) (hmem : p ∈ preds) :
+    listMinQ15 preds ≤ clampQ15 p := by
+  induction preds with
+  | nil => cases hmem
+  | cons x xs ih =>
+    cases xs with
+    | nil =>
+      simp only [List.mem_singleton] at hmem
+      subst hmem
+      simp [listMinQ15]
+    | cons y ys =>
+      simp only [listMinQ15]
+      rcases List.mem_cons.mp hmem with rfl | htail
+      · exact Int.min_le_left _ _
+      · exact Int.le_trans (Int.min_le_right _ _) (ih htail)
+
+theorem mem_le_listMaxQ15 (preds : List Int) (p : Int) (hmem : p ∈ preds) :
+    clampQ15 p ≤ listMaxQ15 preds := by
+  induction preds with
+  | nil => cases hmem
+  | cons x xs ih =>
+    cases xs with
+    | nil =>
+      simp only [List.mem_singleton] at hmem
+      subst hmem
+      simp [listMaxQ15]
+    | cons y ys =>
+      simp only [listMaxQ15]
+      rcases List.mem_cons.mp hmem with rfl | htail
+      · exact Int.le_max_left _ _
+      · exact Int.le_trans (ih htail) (Int.le_max_right _ _)
+
+/-- Whenever the true target lies in the committee prediction interval `[min, max]`,
+    the committee disagreement spread `max - min` upper-bounds every member's error. -/
+theorem committeeSpread_bounds_error (preds : List Int) (target : Int)
+    (ht : (committeeInterval preds).mem target) :
+    ∀ p ∈ preds, -(committeeSpreadQ15 preds) ≤ clampQ15 p - target ∧
+      clampQ15 p - target ≤ committeeSpreadQ15 preds := by
+  intro p hp
+  unfold committeeInterval Q15Interval.mem at ht
+  unfold committeeSpreadQ15 committeeInterval
+  dsimp only at ht ⊢
+  have hlo := listMinQ15_le_mem preds p hp
+  have hhi := mem_le_listMaxQ15 preds p hp
+  omega
+
+/-! ### Verified receipt digest specification (`mixU32` & closed loop in `UInt32`) -/
+
+def intToU32 (x : Int) : UInt32 :=
+  if x < 0 then
+    UInt32.ofNat (4294967296 - ((-x).toNat % 4294967296))
+  else
+    UInt32.ofNat (x.toNat % 4294967296)
+
+def mixU32 (a b : UInt32) : UInt32 :=
+  let x0 := a ^^^ (b * (2654435761 : UInt32))
+  let x1 := (x0 ^^^ (x0 >>> 16)) * (2246822519 : UInt32)
+  let x2 := (x1 ^^^ (x1 >>> 13)) * (3266489917 : UInt32)
+  x2 ^^^ (x2 >>> 16)
+
+private def setU32At (xs : List UInt32) (idx : Nat) (f : UInt32 → UInt32) : List UInt32 :=
+  match xs, idx with
+  | [], _ => []
+  | x :: rest, 0 => f x :: rest
+  | x :: rest, k + 1 => x :: setU32At rest k f
+
+private def loopDigestAux
+    (pairs : List (Int × Int)) (weights : List Int)
+    (epsQ15 maxSqErrQ15 minMarginQ15 clampAlphaQ15 cap : Int)
+    (seedId : UInt32) (idx : Nat) (accums : List Int) (digest : List UInt32) : List UInt32 :=
+  match pairs with
+  | [] => digest
+  | (sRaw, tRaw) :: rest =>
+    let dim := max 1 weights.length
+    let w := clampQ15 ((weights.drop (idx % dim)).headD 0)
+    let s := clampQ15 sRaw
+    let tgt := clampQ15 tRaw
+    let nextPred := clampStepQ15 (mulQ15 s w) tgt clampAlphaQ15
+    let residual := clampQ15 (tgt - nextPred)
+    let absRes := if residual < 0 then -residual else residual
+    let sqErr := clampTo 0 Q15_MAX ((residual * residual + Q15_HALF) / Q15_SCALE)
+    let margin := clampQ15 (Q15_MAX - absRes)
+    let curAcc := accums.headD 0
+    let nextAccRaw := curAcc + residual
+    let subEpsTripped := decide (nextAccRaw < -cap ∨ nextAccRaw > cap)
+    let isDivergent := decide (absRes > epsQ15)
+    let needsResync := decide (sqErr > maxSqErrQ15 ∨ margin < minMarginQ15) || subEpsTripped
+    let packedState := mixU32 (intToU32 nextPred) (intToU32 sqErr)
+    let flags : UInt32 := (if isDivergent then 1 else 0) ||| (if needsResync then 2 else 0)
+    let laneDigest := mixU32 (packedState ^^^ flags) ((UInt32.ofNat idx ^^^ seedId) + (0x9e3779b9 : UInt32))
+    let nextDigest := setU32At digest (idx % 8) (fun w0 => w0 ^^^ laneDigest)
+    loopDigestAux rest weights epsQ15 maxSqErrQ15 minMarginQ15 clampAlphaQ15 cap seedId (idx + 1)
+      (accums.drop 1) nextDigest
+
+def jepaBatchClosedLoopDigestWords
+    (states targets weights : List Int)
+    (epsQ15 maxSqErrQ15 minMarginQ15 clampAlphaQ15 subEpsDriftCapQ15 : Int)
+    (seedId : UInt32) (accums : List Int := []) : List UInt32 :=
+  let cap := if subEpsDriftCapQ15 < 0 then 0 else subEpsDriftCapQ15
+  loopDigestAux (states.zip targets) weights epsQ15 maxSqErrQ15 minMarginQ15 clampAlphaQ15 cap
+    seedId 0 accums [0, 0, 0, 0, 0, 0, 0, 0]
+
+/-- Kernel-checked proof that the Lean specification reproduces the canonical golden loop digest. -/
+theorem golden_closed_loop_digest_exact :
+    jepaBatchClosedLoopDigestWords
+      [-32768, -16384, -1, 0, 1, 8192, 16384, 32767]
+      [-32000, -16000, 127, 128, -128, 8400, 16500, 32000]
+      [29491, 28672, 29184, 28160, 29696, 28416, 28928, 29184]
+      128 8192 512 8192 512 (1337 : UInt32) =
+    [0x30a57243, 0xd905aa26, 0x49ddf423, 0x1996d4e2,
+     0xf9bc4c15, 0x5bc046be, 0x626d3b50, 0xdb37dfda] := by
+  decide
 
 end Library.Core.Q15Bounds
