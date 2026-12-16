@@ -27,6 +27,7 @@ interface PresenceCheckProps {
 
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const MEDIAPIPE_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0';
 
 const HOLD_FRAMES = 6;
 const CALIBRATION_FRAMES = 12;
@@ -232,12 +233,19 @@ export const PresenceCheck: React.FC<PresenceCheckProps> = ({ onDone, onSkip }) 
       await video.play().catch(() => {});
 
       try {
-        const [{ FaceLandmarker }, loaderUrl, binaryUrl] = await Promise.all([
-          import('@mediapipe/tasks-vision'),
-          import('@mediapipe/tasks-vision/vision_wasm_internal.js?url').then((m) => m.default as string),
-          import('@mediapipe/tasks-vision/vision_wasm_internal.wasm?url').then((m) => m.default as string),
-        ]);
-        landmarker = (await FaceLandmarker.createFromOptions(
+        const visionMod = (await import(
+          /* @vite-ignore */ `${MEDIAPIPE_CDN}/vision_bundle.mjs`
+        )) as {
+          FaceLandmarker: {
+            createFromOptions: (
+              wasmFileset: { wasmLoaderPath: string; wasmBinaryPath: string },
+              options: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        };
+        const loaderUrl = `${MEDIAPIPE_CDN}/wasm/vision_wasm_internal.js`;
+        const binaryUrl = `${MEDIAPIPE_CDN}/wasm/vision_wasm_internal.wasm`;
+        landmarker = (await visionMod.FaceLandmarker.createFromOptions(
           { wasmLoaderPath: loaderUrl, wasmBinaryPath: binaryUrl },
           {
             baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },

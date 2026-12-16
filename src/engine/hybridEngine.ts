@@ -824,17 +824,22 @@ export function buildSyntheticTiles(
   totalChannelsTarget = 5000,
 ): TileFrame4D[] {
   const safeCount = Math.max(1, tileCount);
-  const gridSide = Math.max(2, Math.ceil(Math.cbrt(safeCount)));
+  const slabCount = safeCount >= 16 ? 4 : 1;
+  const perSlab = Math.ceil(safeCount / slabCount);
+  const gridSide = Math.max(2, Math.ceil(Math.cbrt(perSlab)));
   const chPerTile = Math.max(1, Math.round(totalChannelsTarget / safeCount));
   const burstRate = regime === 'local' ? 16 : regime === 'balanced' ? 9 : 3;
   const noiseAmp = regime === 'local' ? 28 : regime === 'balanced' ? 95 : 420;
+  const baseSlab = Math.floor(tick / 8);
 
   const tiles: TileFrame4D[] = new Array(safeCount);
   for (let i = 0; i < safeCount; i++) {
-    const x = i % gridSide;
-    const y = Math.floor(i / gridSide) % gridSide;
-    const z = Math.floor(i / (gridSide * gridSide));
-    const tSlab = Math.floor(tick / 8);
+    const slabOffset = Math.min(slabCount - 1, Math.floor(i / perSlab));
+    const localIdx = i % perSlab;
+    const x = localIdx % gridSide;
+    const y = Math.floor(localIdx / gridSide) % gridSide;
+    const z = Math.floor(localIdx / (gridSide * gridSide));
+    const tSlab = baseSlab + slabOffset;
 
     const baseSignal = Math.round(Math.sin((i + tick * 0.35) * 0.22) * 1450);
     const predQ15 = clampQ15(baseSignal);
@@ -877,6 +882,11 @@ export function advanceTilesForTick(
   const burstMod = laws ? laws.burstMod : regime === 'local' ? 19 : regime === 'balanced' ? 10 : 3;
   const calmJitter = laws ? laws.jitter : regime === 'local' ? 24 : regime === 'balanced' ? 84 : 390;
   const n = prevTiles.length;
+  let minPrevT = prevTiles.length > 0 ? prevTiles[0].coord[3] : 0;
+  for (let i = 1; i < prevTiles.length; i++) {
+    if (prevTiles[i].coord[3] < minPrevT) minPrevT = prevTiles[i].coord[3];
+  }
+  const baseSlab = Math.floor(tick / 8);
 
   return prevTiles.map((t, i) => {
     let wave = laws
@@ -894,10 +904,11 @@ export function advanceTilesForTick(
 
     const anchorVal = anchorMap.get(t.tileId);
     const actualQ15 = anchorVal !== undefined ? clampQ15(anchorVal) : clampQ15(t.predQ15 + wave + drift);
+    const slabOffset = Math.max(0, t.coord[3] - minPrevT);
 
     return {
       ...t,
-      coord: [t.coord[0], t.coord[1], t.coord[2], Math.floor(tick / 8)],
+      coord: [t.coord[0], t.coord[1], t.coord[2], baseSlab + slabOffset],
       actualQ15,
       spatialErrQ15: clampQ15(Math.round(Math.sin(tick * 0.3 + i) * (isSpike ? 340 : 48))),
       temporalDriftQ15: clampQ15(t.temporalDriftQ15 + Math.round(Math.abs(drift) * 0.2)),

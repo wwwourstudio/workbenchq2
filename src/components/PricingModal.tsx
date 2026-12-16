@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Lock, X } from 'lucide-react';
+import { ArrowUpRight, Check, Lock, X } from 'lucide-react';
 import {
   BillingCycle,
   PaygTokenPack,
@@ -38,8 +38,61 @@ type CheckoutItem =
 
 const DAY_MS = 86_400_000;
 
+interface CompactTierDisplay {
+  audience: string;
+  badge: string;
+  specs: Array<{ label: string; value: string }>;
+}
+
+const COMPACT_TIER_COPY: Record<SubscriptionTier, CompactTierDisplay> = {
+  free: {
+    audience: 'Live 2-QPU mesh & 6Q compiler',
+    badge: '7d free trial',
+    specs: [
+      { label: 'Monthly pool', value: '25k tok · $9.38 API' },
+      { label: 'Mesh & Qubits', value: '2 Live QPUs · 6Q QASM' },
+      { label: 'Pay-As-You-Go', value: 'Unlocked · 75% QPU' },
+    ],
+  },
+  pro: {
+    audience: 'AI Mesh Architect, WebGPU & exports',
+    badge: 'Popular',
+    specs: [
+      { label: 'Monthly pool', value: '250k tok · $75 API' },
+      { label: 'Mesh & Qubits', value: '5 Live + Roadmap · 10Q' },
+      { label: 'Engine & Export', value: 'WebGPU 512t · Rust/Lean' },
+    ],
+  },
+  lab: {
+    audience: '12-QPU cluster, 10k solver & distiller',
+    badge: 'Full scale',
+    specs: [
+      { label: 'Monthly pool', value: '2M tok · $525 API' },
+      { label: 'Mesh & Qubits', value: '12 Cluster QPUs · 10k' },
+      { label: 'Verification', value: '200k MC · Q15 Distiller' },
+    ],
+  },
+};
+
+const COMPACT_FEE_ITEMS = [
+  { label: 'AI Chat · Fast', tokens: TOKEN_FEE_SCHEDULE.chat_low.tokens },
+  { label: 'QPU Dispatch', tokens: TOKEN_FEE_SCHEDULE.qpu_dispatch.tokens },
+  { label: 'AI Chat · Balanced', tokens: TOKEN_FEE_SCHEDULE.chat_medium.tokens },
+  { label: 'Online Mesh Sync', tokens: TOKEN_FEE_SCHEDULE.mesh_sync.tokens },
+  { label: 'AI Chat · Deep', tokens: TOKEN_FEE_SCHEDULE.chat_high.tokens },
+  { label: 'MWPM Stress Audit', tokens: TOKEN_FEE_SCHEDULE.stress_audit.tokens },
+  { label: 'Deep Research', tokens: TOKEN_FEE_SCHEDULE.research_launch.tokens },
+  { label: 'Q15 Auto-Distiller', tokens: TOKEN_FEE_SCHEDULE.auto_distill.tokens },
+] as const;
+
 function fmtDate(ms: number): string {
   return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function compactTokenShort(tokens: number): string {
+  if (tokens >= 1_000_000) return `${tokens / 1_000_000}M`;
+  if (tokens >= 1_000) return `${tokens / 1_000}k`;
+  return String(tokens);
 }
 
 /** Everything the checkout sheet and its receipt show, computed once from the item. */
@@ -113,7 +166,7 @@ const CheckoutSheet: React.FC<{
   const live = cfg?.mode === 'live';
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="wb-lightbox-backdrop fixed inset-0 z-[60] flex items-end justify-center p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         e.stopPropagation();
         if (!busy) onBack();
@@ -123,21 +176,21 @@ const CheckoutSheet: React.FC<{
         role="dialog"
         aria-modal="true"
         aria-label="Checkout"
-        className="w-full max-w-sm rounded-t-2xl border border-white/[0.12] bg-[#0B0B0F] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-xl sm:pb-4"
+        className="wb-lightbox-surface w-full max-w-sm rounded-t-2xl border p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-xl sm:pb-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-wide text-[#7E8494]">Order summary</p>
+            <p className="font-mono text-[10px] uppercase tracking-wide text-[#8E98B0]">Order summary</p>
             <h3 className="mt-0.5 text-sm font-semibold text-white">{q.title}</h3>
           </div>
           {!live && <TestModeBadge />}
         </div>
 
         <FeeBreakdown className="mt-3" items={q.items} totalLabel="Due today" totalCents={q.dueCents} />
-        {q.renewal && <p className="mt-2 font-mono text-[10px] text-[#9BA1B0]">{q.renewal}</p>}
+        {q.renewal && <p className="mt-2 font-mono text-[10px] text-[#9BA5BD]">{q.renewal}</p>}
 
-        <p className="mt-3 mb-1 font-mono text-[10px] uppercase tracking-wide text-[#7E8494]">Payment method</p>
+        <p className="mt-3 mb-1 font-mono text-[10px] uppercase tracking-wide text-[#8E98B0]">Payment method</p>
         {byCard ? (
           <CardCheckout
             purpose={item.kind === 'plan' ? 'plan' : 'token_pack'}
@@ -156,10 +209,10 @@ const CheckoutSheet: React.FC<{
           <PaymentMethod dueCents={q.dueCents} compact />
         )}
 
-        <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-[#9BA1B0]">
+        <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-[#9BA5BD]">
           {q.terms.map((t) => (
             <li key={t} className="inline-flex items-center gap-1">
-              <Check className="h-3 w-3 text-emphasis" /> {t}
+              <Check className="h-3 w-3 text-[#ff6e30]" /> {t}
             </li>
           ))}
         </ul>
@@ -175,21 +228,27 @@ const CheckoutSheet: React.FC<{
             type="button"
             disabled={busy}
             onClick={onBack}
-            className={`rounded-lg border border-white/[0.12] px-3 py-2 text-xs text-[#C8CDD9] hover:border-accent disabled:opacity-50 ${byCard ? 'flex-1' : ''}`}
+            className={`rounded-lg border border-white/[0.14] px-3 py-2 text-xs text-[#C8CDD9] transition-colors hover:border-[#ff4d00]/60 hover:text-white disabled:opacity-50 ${byCard ? 'flex-1' : ''}`}
           >
             Back
           </button>
-          {!byCard && <button
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-control py-2 text-xs font-medium text-white hover:bg-accent disabled:opacity-60"
-          >
-            <Lock className="h-3.5 w-3.5" />
-            {busy ? 'Processing…' : q.cta}
-          </button>}
+          {!byCard && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onConfirm}
+              className="wb-orange-cta inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-60"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              {busy ? 'Processing…' : q.cta}
+            </button>
+          )}
         </div>
-        {!byCard && <SecureNote className="mt-2.5">{cfg?.enabled ? 'No card needed today. You will be asked for one when the trial ends.' : undefined}</SecureNote>}
+        {!byCard && (
+          <SecureNote className="mt-2.5">
+            {cfg?.enabled ? 'No card needed today. You will be asked for one when the trial ends.' : undefined}
+          </SecureNote>
+        )}
       </div>
     </div>,
     document.body,
@@ -341,270 +400,283 @@ export const PricingModal: React.FC<PricingModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="wb-lightbox-backdrop fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="max-h-[92dvh] w-full max-w-5xl overflow-y-auto rounded-t-2xl border border-white/[0.12] bg-[#09090C] p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-xl sm:p-6"
+        className="wb-lightbox-surface relative max-h-[94dvh] w-full max-w-5xl overflow-y-auto md:overflow-visible rounded-t-2xl border p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="WorkBenchQ Membership Plans and Token Metering"
       >
-        <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-3 flex flex-wrap items-start justify-between gap-2.5 sm:static sm:m-0 sm:gap-4 border-b border-white/[0.08] bg-[#09090C]/95 px-4 pt-4 pb-3 backdrop-blur-md sm:bg-transparent sm:p-0 sm:pb-5">
-          <div className="min-w-0 flex-1 pr-2">
-            <h2 className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-white">
-              WorkBenchQ Memberships &amp; Token Metering
-            </h2>
-            <p className="mt-1 text-xs text-[#8E8E98]">
-              Every AI turn, Deep Research run, QPU dispatch, and QEC stress audit bills calibrated token-use fees.
-              {isSignedIn && userProfile && (
-                <span className="mt-1 block sm:mt-0 sm:ml-2 sm:inline font-mono text-cyan-300 tabular-nums">
-                  Balance: {formatTokenCount(totalTokens)} tok
-                  {trialDaysLeft > 0 ? ` · ${trialDaysLeft}d trial left` : ''}
-                </span>
-              )}
-            </p>
-            {isSandboxBilling && (
-              <p role="note" className="mt-2 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 text-[11.5px] text-[#C9CDD8]">
-                Sandbox Preview: no payment provider is connected, so nothing is charged. Plans and token packs here only
-                change your preview balance.
-              </p>
-            )}
-          </div>
-
-          <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-2.5 sm:gap-3">
-            <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#111114] p-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setCycle('monthly')}
-                className={`min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors ${
-                  cycle === 'monthly' ? 'bg-white text-[#050505]' : 'text-[#8E8E98] hover:text-white'
-                }`}
-              >
-                Monthly
-              </button>
-              <button
-                type="button"
-                onClick={() => setCycle('annual')}
-                className={`min-h-[36px] sm:min-h-0 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition-colors ${
-                  cycle === 'annual' ? 'bg-control text-white' : 'text-[#8E8E98] hover:text-white'
-                }`}
-              >
-                Annual (Save 18%)
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex h-11 w-11 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg text-[#8E8E98] hover:bg-white/[0.06] hover:text-white"
-              aria-label="Close pricing modal"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+          <div className="wb-pricing-blur-a" />
+          <div className="wb-pricing-blur-b" />
         </div>
 
-        <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10.5px] text-[#9BA1B0]" aria-label="Billing terms">
-          {['Cancel anytime', 'Prorated plan changes', 'Receipt for every charge', 'Prices in USD'].map((t) => (
-            <li key={t} className="inline-flex items-center gap-1">
-              <Check className="h-3 w-3 text-emphasis" /> {t}
-            </li>
-          ))}
-          {isSandboxBilling && <li><TestModeBadge /></li>}
-        </ul>
+        <div className="relative z-10">
+          {/* Compact Single-Row Header */}
+          <div className="sticky top-0 z-20 -mx-4 -mt-4 mb-3 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#0E1426]/92 px-4 pt-3.5 pb-2.5 backdrop-blur-md sm:static sm:m-0 sm:mb-3.5 sm:bg-transparent sm:p-0 sm:pb-3">
+            <div className="min-w-0 flex-1 pr-2">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">
+                  WorkBenchQ Memberships &amp; Token Metering
+                </h2>
+                {isSandboxBilling && (
+                  <span className="font-mono text-[10.5px] text-[#9BA5BD]">
+                    · Preview mode (no charges)
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-[#9BA5BD]">
+                Metered AI research, QPU circuit dispatch &amp; QEC audits.
+                {isSignedIn && userProfile && (
+                  <span className="ml-1.5 font-mono text-[#ff7a3d] tabular-nums">
+                    · Balance: {formatTokenCount(totalTokens)} tok
+                    {trialDaysLeft > 0 ? ` (${trialDaysLeft}d trial)` : ''}
+                  </span>
+                )}
+              </p>
+            </div>
 
-        {/* 3 Membership Cards */}
-        <div className="mt-3.5 sm:mt-5 grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-3">
-          {tiers.map((tierId) => {
-            const def = TIER_DEFINITIONS[tierId];
-            const price = getTierPrice(tierId, cycle);
-            const isActive =
-              isSignedIn &&
-              userProfile?.subscriptionStatus !== 'canceled' &&
-              currentTier === tierId;
-            const isHighlighted = tierId === 'pro';
-
-            return (
+            <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-2">
               <div
-                key={tierId}
-                className={`flex flex-col justify-between rounded-xl border p-3.5 sm:p-5 ${
-                  isHighlighted
-                    ? 'border-line-strong bg-[#120D0B]'
-                    : 'border-white/[0.08] bg-[#0E0E12]'
-                }`}
+                className="flex items-center rounded-lg border border-white/[0.1] bg-[#090D19]/85 p-0.5 text-xs"
+                role="group"
+                aria-label="Billing cycle"
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-lg font-semibold text-white">{def.name}</h3>
-                    <span className="font-mono text-[11px] text-[#8E8E98]">
-                      {isActive
-                        ? userProfile?.subscriptionStatus === 'trialing'
-                          ? `Trialing (${trialDaysLeft}d left)`
-                          : 'Active'
-                        : def.trialDays > 0
-                          ? `${def.trialDays} free days`
-                          : `${formatTokenCount(def.includedMonthlyTokens)} tok/mo`}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-[#8E8E98]">{def.tagline}</p>
-
-                  <div className="mt-4 flex items-baseline gap-1 font-display tabular-nums">
-                    <span className="text-3xl font-semibold text-white">
-                      ${price.toLocaleString('en-US')}
-                    </span>
-                    <span className="text-xs text-[#8E8E98]">
-                      /mo{def.trialDays > 0 ? ` · ${def.trialDays}d free trial` : ''}
-                      {cycle === 'annual' ? ' billed yearly' : ''}
-                    </span>
-                  </div>
-
-                  <ul className="mt-4 space-y-2 border-t border-white/[0.08] pt-4 text-xs text-[#D4D4DC]">
-                    {def.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emphasis" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
                 <button
                   type="button"
-                  disabled={savingTier === tierId || (isActive && currentCycle === cycle)}
-                  onClick={() => handleChoose(tierId)}
-                  className={`mt-4 sm:mt-5 min-h-[44px] sm:min-h-0 w-full rounded-lg py-2.5 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50 ${
-                    isHighlighted
-                      ? 'bg-control text-white hover:bg-accent'
-                      : isActive
-                        ? 'border border-white/[0.14] bg-[#141418] text-[#8E8E98]'
-                        : 'bg-control text-white hover:bg-accent'
+                  onClick={() => setCycle('monthly')}
+                  className={`min-h-[34px] sm:min-h-0 rounded-md px-3 py-1 font-medium whitespace-nowrap transition-all ${
+                    cycle === 'monthly'
+                      ? 'wb-orange-cta text-white'
+                      : 'text-[#9BA5BD] hover:text-white'
                   }`}
                 >
-                  {savingTier === tierId
-                    ? 'Updating Plan...'
-                    : !isSignedIn
-                      ? tierId === 'free'
-                        ? 'Sign in for 7 Free Days'
-                        : 'Sign in to Subscribe'
-                      : isActive && currentCycle === cycle
-                        ? 'Current Membership'
-                        : isActive
-                          ? `Switch to ${cycle === 'annual' ? 'Annual' : 'Monthly'} Billing`
-                          : tierId === 'free'
-                            ? 'Activate Starter (7 Free Days)'
-                            : `Activate ${def.name} ($${price.toLocaleString('en-US')}/mo)`}
+                  Monthly
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCycle('annual')}
+                  className={`min-h-[34px] sm:min-h-0 rounded-md px-3 py-1 font-medium whitespace-nowrap transition-all ${
+                    cycle === 'annual'
+                      ? 'wb-orange-cta text-white'
+                      : 'text-[#9BA5BD] hover:text-white'
+                  }`}
+                >
+                  Annual · -18%
                 </button>
               </div>
-            );
-          })}
-        </div>
-
-        {/* Pay-As-You-Go Token Top-Ups (Strictly Membership-Gated) + Token-Use Fee Schedule */}
-        <div className="mt-4 sm:mt-5 grid grid-cols-1 gap-3.5 sm:gap-4 border-t border-white/[0.08] pt-4 sm:pt-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-          <section className="rounded-xl border border-white/[0.08] bg-[#0E0E12] p-3.5 sm:p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-white">
-                  Pay-As-You-Go Token Packs
-                </h3>
-                <p className="mt-0.5 text-[11px] text-[#8E8E98]">
-                  Top-up tokens never expire and are strictly exclusive to active or trialing members.
-                </p>
-              </div>
-              {!memberActive && (
-                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-amber-300">
-                  <Lock className="h-3 w-3" />
-                  Membership Required
-                </span>
-              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-[#9BA5BD] transition-colors hover:border-[#ff4d00]/50 hover:text-white"
+                aria-label="Close pricing modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
+          </div>
 
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {PAYG_TOKEN_PACKS.map((pack) => (
-                <button
-                  key={pack.id}
-                  type="button"
-                  disabled={!memberActive || buyingPackId === pack.id}
-                  onClick={() => handleBuyPack(pack)}
-                  className={`flex flex-col justify-between rounded-lg border p-2.5 sm:p-3 text-left transition-colors ${
-                    memberActive
-                      ? 'border-white/[0.12] bg-[#14161D] hover:border-accent'
-                      : 'cursor-not-allowed border-white/[0.06] bg-[#111216] opacity-55'
+          {/* 3 Glassmorphic Membership Cards */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {tiers.map((tierId) => {
+              const def = TIER_DEFINITIONS[tierId];
+              const copy = COMPACT_TIER_COPY[tierId];
+              const price = getTierPrice(tierId, cycle);
+              const annualSavings = (def.monthlyPriceUsd - def.annualMonthlyPriceUsd) * 12;
+              const isActive =
+                isSignedIn &&
+                userProfile?.subscriptionStatus !== 'canceled' &&
+                currentTier === tierId;
+              const isFeatured = tierId === 'pro';
+
+              const statusLabel = isActive
+                ? userProfile?.subscriptionStatus === 'trialing'
+                  ? `Trial · ${trialDaysLeft}d left`
+                  : 'Active'
+                : copy.badge;
+
+              return (
+                <div
+                  key={tierId}
+                  className={`wb-pricing-glass group flex flex-col justify-between p-3.5 sm:p-4 ${
+                    isFeatured || isActive ? 'wb-pricing-glass--featured' : ''
                   }`}
                 >
-                  <div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-white">
-                      +{formatTokenCount(pack.tokens)}
+                  <div className="relative z-10">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display text-base font-semibold text-white">{def.name}</h3>
+                      <span
+                        className={`font-mono text-[10.5px] whitespace-nowrap ${
+                          isActive || isFeatured ? 'text-[#ff7a3d]' : 'text-[#9BA5BD]'
+                        }`}
+                      >
+                        {statusLabel}
+                      </span>
                     </div>
-                    <div className="mt-0.5 font-mono text-[10px] text-[#8E8E98]">
+                    <p className="mt-0.5 text-[11.5px] text-[#9BA5BD]">{copy.audience}</p>
+
+                    <div className="mt-2.5 flex items-baseline justify-between gap-2 tabular-nums">
+                      <div className="flex items-baseline gap-1 font-display">
+                        <span className="text-2xl sm:text-[26px] font-semibold tracking-tight text-white">
+                          ${price.toLocaleString('en-US')}
+                        </span>
+                        <span className="text-[11px] text-[#8E98B0]">
+                          /mo{def.trialDays > 0 ? ` · ${def.trialDays}d trial` : ''}
+                        </span>
+                      </div>
+                      {cycle === 'annual' && annualSavings > 0 && (
+                        <span className="font-mono text-[10.5px] text-[#ff7a3d]">
+                          Save ${annualSavings.toLocaleString('en-US')}/yr
+                        </span>
+                      )}
+                    </div>
+
+                    <dl className="mt-2.5 divide-y divide-white/[0.06] border-t border-white/[0.08] pt-1.5 text-[11px]">
+                      {copy.specs.map((spec) => (
+                        <div key={spec.label} className="flex items-center justify-between gap-2 py-1.5">
+                          <dt className="text-[#8E98B0]">{spec.label}</dt>
+                          <dd className="font-mono text-[#E6EAF4] tabular-nums text-right">{spec.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingTier === tierId || (isActive && currentCycle === cycle)}
+                    onClick={() => handleChoose(tierId)}
+                    className={`relative z-10 mt-3 min-h-[38px] w-full rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition-all disabled:opacity-50 ${
+                      isActive && currentCycle === cycle
+                        ? 'border border-white/[0.14] bg-white/[0.04] text-[#9BA5BD]'
+                        : isFeatured
+                          ? 'wb-orange-cta text-white hover:brightness-110'
+                          : 'border border-[#ff4d00]/40 bg-[#ff4d00]/12 text-white hover:border-[#ff7a3d] hover:bg-[#ff4d00] hover:shadow-[0_10px_24px_-10px_rgba(255,77,0,0.85)]'
+                    }`}
+                  >
+                    {savingTier === tierId
+                      ? 'Updating Plan...'
+                      : !isSignedIn
+                        ? tierId === 'free'
+                          ? 'Sign in · 7-Day Trial'
+                          : 'Sign in to Subscribe'
+                        : isActive && currentCycle === cycle
+                          ? 'Current Membership'
+                          : isActive
+                            ? `Switch to ${cycle === 'annual' ? 'Annual' : 'Monthly'}`
+                            : tierId === 'free'
+                              ? 'Start 7-Day Free Trial'
+                              : `Choose ${def.name} · $${price.toLocaleString('en-US')}/mo`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Compact Pay-As-You-Go Packs + Token-Use Fee Schedule (No Vertical Overscroll) */}
+          <div className="mt-3 grid grid-cols-1 items-stretch gap-3 lg:grid-cols-[1.08fr_1fr]">
+            <section className="wb-pricing-glass flex flex-col justify-between p-3.5">
+              <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <h3 className="text-xs font-semibold text-white">Pay-As-You-Go Packs</h3>
+                  <span className="font-mono text-[10px] text-[#8E98B0]">Never expire · 75% QPU payout</span>
+                </div>
+                {!memberActive && (
+                  <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[#ff7a3d]">
+                    <Lock className="h-3 w-3" />
+                    Membership required
+                  </span>
+                )}
+              </div>
+
+              <div className="relative z-10 mt-2.5 grid grid-cols-3 gap-2">
+                {PAYG_TOKEN_PACKS.map((pack, idx) => (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    disabled={!memberActive || buyingPackId === pack.id}
+                    onClick={() => handleBuyPack(pack)}
+                    className={`wb-pricing-pack group/pack flex flex-col justify-between p-2.5 text-left ${
+                      !memberActive ? 'cursor-not-allowed opacity-60' : ''
+                    }`}
+                  >
+                    <div className="relative z-10 flex items-baseline justify-between gap-1">
+                      <span className="font-display text-sm font-semibold text-white tabular-nums">
+                        +{compactTokenShort(pack.tokens)}
+                      </span>
+                      {idx === 2 && (
+                        <span className="font-mono text-[9.5px] text-[#ff7a3d]">Best</span>
+                      )}
+                    </div>
+                    <div className="relative z-10 mt-0.5 font-mono text-[10px] text-[#8E98B0]">
                       {pack.ratePer1kUsd}
                     </div>
-                  </div>
-                  <div className="mt-2 flex items-center justify-between border-t border-white/[0.06] pt-1.5 font-mono text-xs">
-                    <span className="font-semibold text-emphasis">${pack.priceUsd}</span>
-                    <span className="hidden sm:inline text-[10px] text-cyan-300">
-                      {buyingPackId === pack.id
-                        ? 'Adding...'
-                        : memberActive
-                          ? 'Add Tokens'
-                          : 'Locked'}
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <MobileAccordion
-            title="Token-Use Fee Schedule"
-            summary="8 metered actions"
-            desktopExpanded
-            defaultOpen={false}
-          >
-            <section className="rounded-xl border border-white/[0.08] bg-[#0E0E12] p-3.5 sm:p-4">
-              <h3 className="hidden md:block text-sm font-semibold text-white">Token-Use Fee Schedule</h3>
-              <div className="md:mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-[11px] tabular-nums">
-                {(
-                  [
-                    TOKEN_FEE_SCHEDULE.chat_low,
-                    TOKEN_FEE_SCHEDULE.chat_medium,
-                    TOKEN_FEE_SCHEDULE.chat_high,
-                    TOKEN_FEE_SCHEDULE.research_launch,
-                    TOKEN_FEE_SCHEDULE.qpu_dispatch,
-                    TOKEN_FEE_SCHEDULE.mesh_sync,
-                    TOKEN_FEE_SCHEDULE.stress_audit,
-                    TOKEN_FEE_SCHEDULE.auto_distill,
-                  ] as const
-                ).map((entry) => (
-                  <div
-                    key={entry.label}
-                    className="flex items-center justify-between border-b border-white/[0.05] pb-1"
-                  >
-                    <span className="truncate text-[#9CA3AF]">{entry.label}</span>
-                    <span className="ml-2 shrink-0 text-white">{entry.tokens.toLocaleString('en-US')}</span>
-                  </div>
+                    <div className="relative z-10 mt-2 flex items-center justify-between border-t border-white/[0.07] pt-1.5 font-mono text-xs tabular-nums">
+                      <span className="font-semibold text-[#ff6e30]">${pack.priceUsd}</span>
+                      <span className="inline-flex items-center gap-0.5 text-[10px] text-[#C8D0E2] group-hover/pack:text-white">
+                        {buyingPackId === pack.id
+                          ? 'Adding…'
+                          : memberActive
+                            ? (
+                              <>
+                                Add <ArrowUpRight className="h-2.5 w-2.5" />
+                              </>
+                            )
+                            : 'Locked'}
+                      </span>
+                    </div>
+                  </button>
                 ))}
               </div>
             </section>
-          </MobileAccordion>
+
+            <MobileAccordion
+              title="Token-Use Fee Schedule"
+              summary="8 metered actions"
+              desktopExpanded
+              defaultOpen={false}
+            >
+              <section className="wb-pricing-glass flex h-full flex-col justify-between p-3.5">
+                <div className="relative z-10 hidden md:flex items-baseline justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-white">Token-Use Fee Schedule</h3>
+                  <span className="font-mono text-[10px] text-[#8E98B0]">Tokens per action</span>
+                </div>
+                <div className="relative z-10 md:mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[10.5px] tabular-nums">
+                  {COMPACT_FEE_ITEMS.map((entry) => (
+                    <div
+                      key={entry.label}
+                      className="flex items-center justify-between rounded border-b border-white/[0.06] px-1 py-1 transition-colors hover:bg-white/[0.03]"
+                    >
+                      <span className="truncate text-[#9BA5BD]">{entry.label}</span>
+                      <span className="ml-2 shrink-0 text-[#E6EAF4]">
+                        {entry.tokens.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </MobileAccordion>
+          </div>
+
+          {/* Single Quiet Footer Bar */}
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-[#8E98B0]">
+            <span>Cancel anytime · Prorated plan changes · Receipt for every charge · Prices in USD</span>
+            {memberActive && onCancelMembership && (
+              <button
+                type="button"
+                disabled={canceling}
+                onClick={() => void handleCancel()}
+                className="font-mono text-[10.5px] text-rose-400 hover:text-rose-300 disabled:opacity-50"
+              >
+                {canceling ? 'Canceling...' : 'Cancel Membership'}
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#7D8291]">
-          <span>
-            PAYG top-ups require an active Starter ($29/mo, 7 free days), Pro ($200/mo), or Quantum Lab ($1,000/mo) membership.
-          </span>
-          {memberActive && onCancelMembership && (
-            <button
-              type="button"
-              disabled={canceling}
-              onClick={() => void handleCancel()}
-              className="font-mono text-[11px] text-rose-400 hover:text-rose-300 disabled:opacity-50"
-            >
-              {canceling ? 'Canceling...' : 'Cancel Membership'}
-            </button>
-          )}
-        </div>
         {checkout && (
           <CheckoutSheet
             item={checkout}

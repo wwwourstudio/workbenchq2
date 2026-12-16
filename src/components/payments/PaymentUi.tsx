@@ -254,7 +254,7 @@ export const ReceiptDialog: React.FC<{ receipt: ReceiptData | null; onClose: () 
   // Portal: receipts open from inside 3D-transformed cards, where position:fixed would be trapped.
   return createPortal(
     <div
-      className="wbq-receipt-portal fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="wbq-receipt-portal wb-lightbox-backdrop fixed inset-0 z-[70] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Receipt ${receipt.number}`}

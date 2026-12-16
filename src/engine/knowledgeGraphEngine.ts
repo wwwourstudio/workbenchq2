@@ -364,12 +364,26 @@ export function loadEnvelopeRecords(): Record<string, string> {
   }
 }
 
+const envelopeRecordListeners = new Set<(records: Record<string, string>) => void>();
+
+export function subscribeEnvelopeRecords(
+  listener: (records: Record<string, string>) => void,
+): () => void {
+  envelopeRecordListeners.add(listener);
+  return () => {
+    envelopeRecordListeners.delete(listener);
+  };
+}
+
 export function recordPaperEnvelope(paperId: string, fingerprint: string): Record<string, string> {
   const next = { ...loadEnvelopeRecords(), [paperId]: fingerprint };
   try {
     localStorage.setItem(ENV_RECORD_KEY, JSON.stringify(next));
   } catch {
     // storage unavailable; the record stays in memory for this session
+  }
+  for (const fn of envelopeRecordListeners) {
+    fn(next);
   }
   return next;
 }

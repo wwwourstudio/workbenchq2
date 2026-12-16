@@ -1,0 +1,8 @@
+# The Firebase web API key in firebase-applet-config.json is a public client identifier by
+# design (access is enforced by Firestore rules and API key restrictions), not a secret.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public Firebase web config"
+paths = ['''firebase-applet-config\.json''']

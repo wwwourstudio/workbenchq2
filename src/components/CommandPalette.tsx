@@ -40,11 +40,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, a
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 px-3 pt-4 backdrop-blur-xs sm:px-4 sm:pt-24"
+      className="wb-lightbox-backdrop fixed inset-0 z-50 flex items-start justify-center px-3 pt-4 sm:px-4 sm:pt-24"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-xl sm:rounded-lg border border-white/[0.14] bg-[#0B0B0E] shadow-2xl"
+        className="wb-lightbox-surface w-full max-w-lg overflow-hidden rounded-xl border shadow-2xl sm:rounded-lg"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"

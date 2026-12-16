@@ -3,6 +3,7 @@ import { readReleaseKernelScores } from '../engine/kernelTests.ts';
 import {
   Archive,
   ArrowUpRight,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   Download,
   FileText,
   GitCompare,
+  HelpCircle,
   Layers,
   Pause,
   Pencil,
@@ -53,6 +55,9 @@ import {
   StudioPanelExpandButton,
   StudioQirTelemetryModal,
 } from './StudioQirTelemetryModal';
+import { QuantumHeroHeader } from './QuantumHeroHeader';
+
+const RELEASES_GUIDE_STORAGE_KEY = 'wb_releases_guide_dismissed_v1';
 
 export interface JepaReleasesViewProps {
   onInspectModule?: (moduleId: StudioModuleId) => void;
@@ -128,6 +133,21 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
 }) => {
   const snapshot = useJepaEvolutionSnapshot();
   const [workspaceMode, setWorkspaceMode] = useState<ReleasesWorkspaceMode>('snapshots');
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(RELEASES_GUIDE_STORAGE_KEY) === 'open';
+    } catch {
+      return false;
+    }
+  });
+  const toggleGuide = (next: boolean) => {
+    setGuideOpen(next);
+    try {
+      window.localStorage.setItem(RELEASES_GUIDE_STORAGE_KEY, next ? 'open' : 'closed');
+    } catch {
+      // ignore storage quota errors
+    }
+  };
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [moduleFilter, setModuleFilter] = useState<'all' | JepaAnyModuleId>('all');
@@ -379,7 +399,7 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
       : null;
 
   return (
-    <div className="space-y-3.5 sm:space-y-5">
+    <div className="space-y-5">
       <input
         ref={fileInputRef}
         type="file"
@@ -388,71 +408,47 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
         className="hidden"
       />
 
-      {/* Compact Studio Header + Single-Row Actions + 4-Metric Health Strip */}
-      <section className="wb-studio-panel rounded-xl border border-white/[0.085] bg-[#181A21]/92">
-        <div className="flex flex-col gap-3 border-b border-white/[0.07] px-3.5 py-3 sm:px-5 sm:py-3.5 xl:flex-row xl:items-center xl:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h1 className="font-display text-base sm:text-lg font-semibold tracking-tight text-white whitespace-nowrap">
-                Releases &amp; Backups
-              </h1>
-              <span className="font-mono text-[11px] tabular-nums text-[#8B91A2]">
-                {snapshot.releases.length} releases ({ledgerStats.pinned} pinned) ·{' '}
-                <span className={snapshot.chainValid ? 'text-emerald-400' : 'text-rose-400'}>
-                  {snapshot.chainValid ? 'SHA-256 Verified' : 'Integrity Warning'}
-                </span>
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs text-[#9499A8]">
-              Hash-chained snapshots of every autonomous UI/UX, bottleneck, canary, and security policy update.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* 2-Mode Workspace Switcher */}
-            <div
-              role="tablist"
-              aria-label="Releases and Fleet workspaces"
-              className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.09] bg-[#111319] p-0.5"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceMode === 'snapshots'}
-                onClick={() => setWorkspaceMode('snapshots')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  workspaceMode === 'snapshots'
-                    ? 'bg-control text-white'
-                    : 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white'
-                }`}
-              >
-                Snapshots &amp; Restore
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceMode === 'fleet'}
-                onClick={() => setWorkspaceMode('fleet')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  workspaceMode === 'fleet'
-                    ? 'bg-control text-white'
-                    : 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white'
-                }`}
-              >
-                Live Fleet &amp; APIs
-              </button>
-            </div>
-
+      {/* ===================================================================== */}
+      {/* BOLD EDITORIAL HERO HEADER & STAGE TABS (matches CompilerQpuView)     */}
+      {/* ===================================================================== */}
+      <QuantumHeroHeader
+        accent="copper"
+        meta={
+          <>
+            <span className="inline-flex items-center gap-1.5 font-mono text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+              {snapshot.releases.length} releases ({ledgerStats.pinned} pinned)
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className={`font-mono ${snapshot.chainValid ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {snapshot.chainValid ? 'SHA-256 Verified' : 'Integrity Warning'}
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className="font-mono text-cyan-300">
+              {snapshot.totalGenerations} gens
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className={`font-mono ${snapshot.autoEvolveEnabled ? 'text-emerald-400' : 'text-amber-400'}`}>
+              Auto-Evolve {snapshot.autoEvolveEnabled ? 'Active' : 'Paused'}
+            </span>
+          </>
+        }
+        title="Releases & Backups"
+        subtitle="Hash-chained snapshots of every autonomous UI/UX, bottleneck, canary, and security policy update."
+        actions={
+          <>
             <button
               type="button"
-              onClick={() => {
-                setWorkspaceMode('snapshots');
-                setShowBackupInput((v) => !v);
-              }}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-control px-3 text-xs font-semibold text-white transition-colors hover:bg-accent whitespace-nowrap shrink-0"
+              onClick={() => toggleGuide(!guideOpen)}
+              aria-expanded={guideOpen}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                guideOpen
+                  ? 'border-[#ff4d00]/50 bg-[#ff4d00]/12 text-white'
+                  : 'border-white/[0.12] bg-white/[0.04] text-[#D6DAE6] hover:border-white/25 hover:bg-white/[0.08] hover:text-white'
+              }`}
             >
-              <Archive className="h-3.5 w-3.5" />
-              <span>Create Backup</span>
+              <HelpCircle className="h-3.5 w-3.5 text-[#ff6e30]" />
+              <span>Guide</span>
             </button>
 
             <button
@@ -474,25 +470,20 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                   });
                 }
               }}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#111319] px-3 text-xs font-medium text-[#D8DCE6] transition-colors hover:border-white/[0.22] hover:text-white whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-[#D6DAE6] transition-colors hover:border-white/25 hover:bg-white/[0.08] hover:text-white whitespace-nowrap shrink-0"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className="h-3.5 w-3.5 text-cyan-300" />
               <span>Evolve All</span>
             </button>
 
-            <StudioPanelExpandButton
-              compact
-              onClick={() => setQirModalTitle('Releases & Backups')}
-            />
-
-            {/* Compact Vault Tools Popover (eliminates 5-button wrapping) */}
-            <div ref={vaultMenuRef} className="relative">
+            {/* Compact Vault Tools Popover */}
+            <div ref={vaultMenuRef} className="relative z-20">
               <button
                 type="button"
                 aria-expanded={vaultMenuOpen}
                 aria-haspopup="menu"
                 onClick={() => setVaultMenuOpen((v) => !v)}
-                className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#111319] px-3 text-xs font-medium text-[#D8DCE6] transition-colors hover:border-white/[0.22] hover:text-white whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-[#D6DAE6] transition-colors hover:border-white/25 hover:bg-white/[0.08] hover:text-white whitespace-nowrap shrink-0"
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${snapshot.autoEvolveEnabled ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                 <span>Vault Tools</span>
@@ -588,102 +579,308 @@ export const JepaReleasesView: React.FC<JepaReleasesViewProps> = ({
                 </div>
               )}
             </div>
-          </div>
-        </div>
 
-        {/* 4-Column Unboxed Hairline KPI Strip */}
-        <div
-          aria-label="Ledger Health and Vault Overview"
-          className="grid grid-cols-2 divide-y divide-white/[0.06] sm:divide-y-0 xl:grid-cols-4 xl:divide-x"
-        >
-          <div className="flex flex-col justify-between gap-1.5 px-3 py-2.5 sm:px-5 sm:py-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#8E94A4]">Hash Chain Integrity</span>
-              <button
-                type="button"
-                onClick={handleRunAudit}
-                className="font-mono text-[11px] text-emphasis transition-colors hover:text-accent"
-              >
-                Verify All
-              </button>
-            </div>
-            <div className="flex items-baseline justify-between gap-2 font-mono tabular-nums">
-              <span className={`text-sm font-semibold ${snapshot.chainValid ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {snapshot.chainValid ? 'Verified' : 'Warning'}
-              </span>
-              <span className="text-[11px] text-[#8E94A4]">
-                {snapshot.releases.filter((r) => r.hashVerified).length}/{snapshot.releases.length} intact
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-between gap-1.5 px-4 py-3 sm:px-5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#8E94A4]">Backup Vault</span>
-              <span
-                className="font-mono text-[11px] tabular-nums text-[#A5AAB8]"
-                title="Size of the genome and release history stored on this device. A backup file can be restored up to 512 KB."
-              >
-                {formatKb(snapshot.storageBytesUsed)} · 512 KB file limit
-              </span>
-            </div>
-            <div className="space-y-1">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className={`h-full transition-[width] duration-300 ${
-                    storagePct > 85 ? 'bg-rose-400' : storagePct > 65 ? 'bg-amber-400' : 'bg-accent-muted'
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspaceMode('snapshots');
+                setShowBackupInput((v) => !v);
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#ff4d00] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-[0_8px_24px_-10px_rgba(255,77,0,0.7)] transition-colors hover:bg-[#ff621f] shrink-0"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              <span>Create Backup</span>
+            </button>
+          </>
+        }
+        footer={
+          <>
+            <nav
+              role="tablist"
+              aria-label="Releases and Fleet workspaces"
+              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0A0C12]/80 p-1"
+            >
+              {(
+                [
+                  { id: 'snapshots', step: '01', label: 'Snapshots & Restore' },
+                  { id: 'fleet', step: '02', label: 'Live Fleet & APIs' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceMode === tab.id}
+                  onClick={() => setWorkspaceMode(tab.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    workspaceMode === tab.id
+                      ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                      : 'text-[#9BA1B0] hover:text-white'
                   }`}
-                  style={{ width: `${Math.max(3, storagePct)}%` }}
-                />
-              </div>
-              <div className="truncate font-mono text-[10.5px] text-[#858B9C]">
-                {snapshot.cloudSyncNote ?? 'Local vault active'}
-              </div>
-            </div>
-          </div>
+                >
+                  <span
+                    className={`font-mono text-[10px] ${
+                      workspaceMode === tab.id ? 'text-[#ff6e30]' : 'opacity-65'
+                    }`}
+                  >
+                    {tab.step}
+                  </span>
+                  <span>{tab.label}</span>
+                </button>
+              ))}
+            </nav>
 
-          <div className="flex flex-col justify-between gap-1.5 px-4 py-3 sm:px-5">
-            <span className="text-[11px] font-medium text-[#8E94A4]">Recorded Ledger Repairs</span>
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-xs tabular-nums">
-              <span className="text-cyan-300">{ledgerStats.uiUx} UI</span>
-              <span className="text-[#565C6E]">·</span>
-              <span className="text-amber-300">{ledgerStats.bottlenecks} Perf</span>
-              <span className="text-[#565C6E]">·</span>
-              <span className="text-rose-300">{ledgerStats.security} Sec</span>
-              <span className="text-[#565C6E]">·</span>
-              <span className="text-[#B4BAC8]">{ledgerStats.safetyEvents} Safety</span>
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-between gap-1.5 px-4 py-3 sm:px-5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#8E94A4]">Canary Auto-Revert</span>
-              <span className="font-mono text-xs font-semibold tabular-nums text-emphasis">
-                {snapshot.canaryWindowSec}s
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#9BA1B0]">
+              <span className="hidden font-mono tabular-nums sm:inline">
+                {formatKb(snapshot.storageBytesUsed)} / 512 KB · {snapshot.canaryWindowSec}s canary
               </span>
-            </div>
-            <div className="space-y-1">
-              <input
-                type="range"
-                aria-label="Canary auto-revert timeout in seconds"
-                min={MIN_CANARY_WINDOW_SEC}
-                max={MAX_CANARY_WINDOW_SEC}
-                step={1}
-                value={snapshot.canaryWindowSec}
-                onChange={(e) => {
-                  jepaModuleEvolution.setCanaryWindowSec(Number(e.target.value));
-                }}
-                className="h-1.5 w-full cursor-pointer accent-accent-muted"
+              <StudioPanelExpandButton
+                compact
+                onClick={() => setQirModalTitle('Releases & Backups')}
               />
-              <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-[#7E8494]">
-                <span>{MIN_CANARY_WINDOW_SEC}s</span>
-                <span className="text-[#A5AAB8]">
-                  {snapshot.totalGenerations} gens ·{' '}
-                  {ledgerStats.activeCanaries > 0
-                    ? `${ledgerStats.activeCanaries} canary`
-                    : `${ledgerStats.serverGens} API gens`}
+            </div>
+          </>
+        }
+        extra={
+          <div
+            aria-label="Ledger Health and Vault Overview"
+            className="grid grid-cols-2 gap-4 border-t border-white/[0.08] pt-3 xl:grid-cols-4"
+          >
+            <div className="flex min-w-0 flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#8E94A4]">Hash Chain Integrity</span>
+                <button
+                  type="button"
+                  onClick={handleRunAudit}
+                  className="font-mono text-[11px] text-emphasis transition-colors hover:text-accent"
+                >
+                  Verify All
+                </button>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                <span className={`text-sm font-semibold ${snapshot.chainValid ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {snapshot.chainValid ? 'Verified' : 'Warning'}
                 </span>
-                <span>{MAX_CANARY_WINDOW_SEC}s</span>
+                <span className="text-[11px] text-[#8E94A4]">
+                  {snapshot.releases.filter((r) => r.hashVerified).length}/{snapshot.releases.length} intact
+                </span>
+              </div>
+            </div>
+
+            <div className="flex min-w-0 flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#8E94A4]">Backup Vault</span>
+                <span
+                  className="font-mono text-[11px] tabular-nums text-[#A5AAB8]"
+                  title="Size of the genome and release history stored on this device. A backup file can be restored up to 512 KB."
+                >
+                  {formatKb(snapshot.storageBytesUsed)} · 512 KB limit
+                </span>
+              </div>
+              <div className="space-y-1">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div
+                    className={`h-full transition-[width] duration-300 ${
+                      storagePct > 85 ? 'bg-rose-400' : storagePct > 65 ? 'bg-amber-400' : 'bg-accent-muted'
+                    }`}
+                    style={{ width: `${Math.max(3, storagePct)}%` }}
+                  />
+                </div>
+                <div className="truncate font-mono text-[10.5px] text-[#858B9C]">
+                  {snapshot.cloudSyncNote ?? 'Local vault active'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex min-w-0 flex-col justify-between gap-1.5">
+              <span className="text-[11px] font-medium text-[#8E94A4]">Recorded Ledger Repairs</span>
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-xs tabular-nums">
+                <span className="text-cyan-300">{ledgerStats.uiUx} UI</span>
+                <span className="text-[#565C6E]">·</span>
+                <span className="text-amber-300">{ledgerStats.bottlenecks} Perf</span>
+                <span className="text-[#565C6E]">·</span>
+                <span className="text-rose-300">{ledgerStats.security} Sec</span>
+                <span className="text-[#565C6E]">·</span>
+                <span className="text-[#B4BAC8]">{ledgerStats.safetyEvents} Safety</span>
+              </div>
+            </div>
+
+            <div className="flex min-w-0 flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#8E94A4]">Canary Auto-Revert</span>
+                <span className="font-mono text-xs font-semibold tabular-nums text-emphasis">
+                  {snapshot.canaryWindowSec}s
+                </span>
+              </div>
+              <div className="space-y-1">
+                <input
+                  type="range"
+                  aria-label="Canary auto-revert timeout in seconds"
+                  min={MIN_CANARY_WINDOW_SEC}
+                  max={MAX_CANARY_WINDOW_SEC}
+                  step={1}
+                  value={snapshot.canaryWindowSec}
+                  onChange={(e) => {
+                    jepaModuleEvolution.setCanaryWindowSec(Number(e.target.value));
+                  }}
+                  className="h-1.5 w-full cursor-pointer accent-accent-muted"
+                />
+                <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-[#7E8494]">
+                  <span>{MIN_CANARY_WINDOW_SEC}s</span>
+                  <span className="text-[#A5AAB8]">
+                    {snapshot.totalGenerations} gens ·{' '}
+                    {ledgerStats.activeCanaries > 0
+                      ? `${ledgerStats.activeCanaries} canary`
+                      : `${ledgerStats.serverGens} API gens`}
+                  </span>
+                  <span>{MAX_CANARY_WINDOW_SEC}s</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        }
+      />
+
+      {/* ===================================================================== */}
+      {/* COMPACT GLASSMORPHIC EXPANDABLE GUIDE (matches CompilerQpuView)       */}
+      {/* ===================================================================== */}
+      <section
+        aria-label="Releases and backups workflow guide"
+        className={`wb-guide-glass ${guideOpen ? 'wb-guide-glass--expanded' : ''}`}
+      >
+        <div aria-hidden="true" className="wb-guide-blur-a" />
+        <div aria-hidden="true" className="wb-guide-blur-b" />
+
+        <button
+          type="button"
+          onClick={() => toggleGuide(!guideOpen)}
+          aria-expanded={guideOpen}
+          className="relative z-10 flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.02]"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#ff4d00]/35 bg-[#ff4d00]/15 text-[#ff6e30]">
+              <BookOpen className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate font-display text-xs font-semibold text-white sm:text-[13px]">
+              How to use Releases &amp; Backups
+            </span>
+            <span className="hidden truncate font-mono text-[11px] text-[#8E95A6] md:inline">
+              · 4-step workflow &amp; quick recipes
+            </span>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-[#B6BCCB]">
+            <span className="hidden sm:inline">{guideOpen ? 'Collapse' : 'Expand'}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#ff6e30] transition-transform duration-200 ${
+                guideOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </span>
+        </button>
+
+        <div className={`wb-guide-collapse relative z-10 ${guideOpen ? 'wb-guide-collapse--open' : ''}`}>
+          <div>
+            <div className="space-y-3 border-t border-white/[0.08] px-4 pb-3.5 pt-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkspaceMode('snapshots');
+                    setShowBackupInput(true);
+                  }}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-[#ff4d00]/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#ff6e30] tabular-nums">01</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Create Backup</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Seal a pinned SHA-256 snapshot of all 11 modules.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkspaceMode('snapshots');
+                    setStageTab('vs_live');
+                  }}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-cyan-400/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">02</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Compare &amp; Diff</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Inspect policy diffs vs. live or cherry-pick restore.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRunAudit}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-emerald-400/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-emerald-400 tabular-nums">03</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Verify Chain</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Audit every SHA-256 hash and parent link.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceMode('fleet')}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-white/25 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#D4D4DC] tabular-nums">04</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Live Fleet</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Monitor Express JEPA cycles &amp; canary policies.</div>
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 font-mono text-[10.5px] text-[#7D8496]">Recipes:</span>
+                <button
+                  type="button"
+                  onClick={handleRunAudit}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-[#ff4d00]/55 hover:text-white"
+                >
+                  <ShieldCheck className="h-3 w-3 text-[#ff6e30]" />
+                  <span>Verify All SHA-256</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadJsonFile(
+                      `workbenchq-jepa-ledger-${new Date().toISOString().slice(0, 10)}.json`,
+                      jepaModuleEvolution.exportLedgerJson(),
+                    );
+                    setFeedback({ tone: 'ok', text: 'Exported complete hash-chained release ledger JSON.' });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-cyan-400/50 hover:text-white"
+                >
+                  <Download className="h-3 w-3 text-cyan-300" />
+                  <span>Export Full Ledger</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-emerald-400/50 hover:text-white"
+                >
+                  <Upload className="h-3 w-3 text-emerald-400" />
+                  <span>Import Backup JSON</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceMode('fleet')}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-white/30 hover:text-white"
+                >
+                  <Cpu className="h-3 w-3 text-[#B6BCCB]" />
+                  <span>Open Live Fleet</span>
+                </button>
               </div>
             </div>
           </div>

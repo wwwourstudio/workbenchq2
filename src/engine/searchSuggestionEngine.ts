@@ -587,14 +587,14 @@ export function buildSearchSuggestionPool(input: BuildSuggestionsInput): {
     .slice(0, 3);
 
   recentPapers.forEach((paper) => {
-    const topicShort = shortenPhrase(paper.title, 30);
+    const topicShort = shortenPhrase(paper.title, 34);
     pushUnique({
       id: `wiki-rel-${paper.id}`,
       icon: 'book',
       title: `Extend ${paper.theoremName || topicShort}`,
-      label: `Related to ${shortenPhrase(paper.title, 42)}`,
+      label: paper.title.trim(),
       prompt: `Extend the verified results in "${paper.title}" (theorem ${paper.theoremName}): test tighter parameter regimes, cross-domain generalizations, and potential edge-case counterexamples.`,
-      relationTag: 'Related to verified wiki',
+      relationTag: 'Verified wiki',
     });
   });
 

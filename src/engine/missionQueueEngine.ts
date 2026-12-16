@@ -133,14 +133,24 @@ export function enqueueMission(
   return { ...state, missions: [...state.missions, entry] };
 }
 
+/** Canonical queue ordering: high-priority items first, then oldest first. */
+export function sortQueuedMissions(missions: QueuedMission[]): QueuedMission[] {
+  return missions
+    .slice()
+    .sort((a, b) => {
+      if (a.state === 'running' && b.state !== 'running') return -1;
+      if (b.state === 'running' && a.state !== 'running') return 1;
+      const pa = a.priority === 'high' ? 0 : 1;
+      const pb = b.priority === 'high' ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return a.createdAtMs - b.createdAtMs;
+    });
+}
+
 /** High-priority work first, then oldest first. */
 export function nextQueuedMission(state: MissionQueueState): QueuedMission | null {
-  const queued = state.missions.filter((m) => m.state === 'queued');
-  if (queued.length === 0) return null;
-  return (
-    queued.find((m) => m.priority === 'high') ??
-    queued.slice().sort((a, b) => a.createdAtMs - b.createdAtMs)[0]
-  );
+  const queued = sortQueuedMissions(state.missions.filter((m) => m.state === 'queued'));
+  return queued[0] ?? null;
 }
 
 export function markMissionRunning(state: MissionQueueState, id: string): MissionQueueState {
@@ -182,25 +192,31 @@ export function clearFinishedMissions(state: MissionQueueState): MissionQueueSta
   return { ...state, missions: state.missions.filter((m) => m.state === 'queued' || m.state === 'running') };
 }
 
-/** Move a queued mission one place towards the front of its own queue. */
+/** Move a queued mission one place towards the front of its canonical queue order. */
 export function promoteMission(state: MissionQueueState, id: string): MissionQueueState {
-  const queued = state.missions.filter((m) => m.state === 'queued');
+  const queued = sortQueuedMissions(state.missions.filter((m) => m.state === 'queued'));
   const idx = queued.findIndex((m) => m.id === id);
   if (idx <= 0) return state;
-  const reordered = queued.slice();
-  [reordered[idx - 1], reordered[idx]] = [reordered[idx], reordered[idx - 1]];
-  // Swapping creation times keeps the FIFO ordering rule as the single source of truth.
-  const a = reordered[idx - 1];
-  const b = reordered[idx];
-  const swapped = new Map([
-    [a.id, b.createdAtMs],
-    [b.id, a.createdAtMs],
-  ]);
+
+  const target = queued[idx];
+  const above = queued[idx - 1];
+  const nextPriority = above.priority === 'high' ? 'high' : target.priority;
+  const nextCreatedAt =
+    above.priority === nextPriority
+      ? Math.min(target.createdAtMs, above.createdAtMs - 1)
+      : target.createdAtMs;
+
+  const updatedQueued = queued.slice();
+  updatedQueued[idx] = {
+    ...target,
+    priority: nextPriority,
+    createdAtMs: nextCreatedAt,
+  };
+  const reordered = sortQueuedMissions(updatedQueued);
+  const nonQueued = state.missions.filter((m) => m.state !== 'queued');
   return {
     ...state,
-    missions: state.missions.map((m) =>
-      swapped.has(m.id) ? { ...m, createdAtMs: swapped.get(m.id)! } : m,
-    ),
+    missions: [...reordered, ...nonQueued],
   };
 }
 

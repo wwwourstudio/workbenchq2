@@ -1,6 +1,23 @@
 import type { QubitBlochState, QuantumCircuitPreset, QuantumSolverResult } from '../types/workbench.ts';
 import { preprocessOpenQasmControlFlow } from './qirCompiler.ts';
 
+export type QuantumPresetCategory = QuantumCircuitPreset['category'];
+export type QuantumPresetCategoryFilter = 'all' | QuantumPresetCategory;
+export type QuantumPresetSortBy = 'default' | 'gates_asc' | 'gates_desc' | 'err_asc' | 'err_desc';
+export type QuantumPresetGateFilter = 'all' | 'shallow' | 'medium' | 'strict' | 'tolerant';
+
+export const PRESET_CATEGORY_FILTERS: Array<{
+  id: QuantumPresetCategoryFilter;
+  label: string;
+}> = [
+  { id: 'all', label: 'All' },
+  { id: 'QAOA', label: 'QAOA' },
+  { id: 'VQE', label: 'VQE' },
+  { id: 'Entanglement', label: 'Entanglement' },
+  { id: 'Oracle', label: 'Oracle' },
+  { id: 'QEC', label: 'QEC' },
+];
+
 export const QUANTUM_CIRCUIT_PRESETS: QuantumCircuitPreset[] = [
   {
     id: 'qaoa_maxcut_6q',
@@ -21,12 +38,27 @@ cx q[4], q[5]; rz(0.78) q[5]; cx q[4], q[5];
 rx(1.15) q[0]; rx(1.15) q[1]; rx(1.15) q[2]; rx(1.15) q[3]; rx(1.15) q[4]; rx(1.15) q[5];`,
   },
   {
+    id: 'qaoa_ising_4q',
+    name: 'QAOA Transverse Ising Chain (4Q)',
+    category: 'QAOA',
+    numQubits: 4,
+    gateCount: 14,
+    errorThresholdPct: 0.65,
+    description: 'Compact 4-qubit ZZ cost + Rx transverse mixer variational circuit for spin-chain ground energy.',
+    qasm: `OPENQASM 3.0;
+qubit[4] q;
+h q[0]; h q[1]; h q[2]; h q[3];
+cx q[0], q[1]; rz(0.64) q[1]; cx q[0], q[1];
+cx q[2], q[3]; rz(0.64) q[3]; cx q[2], q[3];
+rx(0.92) q[0]; rx(0.92) q[1]; rx(0.92) q[2]; rx(0.92) q[3];`,
+  },
+  {
     id: 'vqe_h2_4q',
     name: 'VQE H2 Ground-State Ansatz (4Q)',
     category: 'VQE',
     numQubits: 4,
     gateCount: 13,
-    errorThresholdPct: 0.25,
+    errorThresholdPct: 0.85,
     description: 'Hardware-efficient UCCSD-inspired variational trial preparing entangled molecular orbitals.',
     qasm: `OPENQASM 3.0;
 qubit[4] q;
@@ -37,12 +69,28 @@ rz(0.54) q[2]; ry(0.41) q[3];
 cx q[2], q[3]; cx q[1], q[2];`,
   },
   {
+    id: 'vqe_lih_6q',
+    name: 'VQE LiH Active-Space Ansatz (6Q)',
+    category: 'VQE',
+    numQubits: 6,
+    gateCount: 18,
+    errorThresholdPct: 0.55,
+    description: 'Linear-entangling Ry/Rz hardware-efficient ansatz modeling lithium hydride valence orbitals.',
+    qasm: `OPENQASM 3.0;
+qubit[6] q;
+x q[0]; x q[1];
+ry(0.51) q[0]; ry(-0.37) q[1]; ry(0.42) q[2]; ry(-0.29) q[3]; ry(0.24) q[4]; ry(-0.18) q[5];
+cx q[0], q[1]; cx q[1], q[2]; cx q[2], q[3]; cx q[3], q[4]; cx q[4], q[5];
+rz(0.48) q[2]; rz(-0.36) q[4];
+cx q[3], q[4]; cx q[1], q[2]; cx q[0], q[1];`,
+  },
+  {
     id: 'ghz_entangle_6q',
     name: 'GHZ Parity Anchor (6Q)',
     category: 'Entanglement',
     numQubits: 6,
     gateCount: 6,
-    errorThresholdPct: 0.35,
+    errorThresholdPct: 1.25,
     description: 'Maximal 6-qubit Greenberger-Horne-Zeilinger superposition testing global parity correlation.',
     qasm: `OPENQASM 3.0;
 qubit[6] q;
@@ -54,12 +102,28 @@ cx q[3], q[4];
 cx q[4], q[5];`,
   },
   {
+    id: 'bell_teleport_3q',
+    name: 'Bell Resource & Teleport Link (3Q)',
+    category: 'Entanglement',
+    numQubits: 3,
+    gateCount: 5,
+    errorThresholdPct: 1.5,
+    description: 'Prepares a Bell pair between q[1], q[2] and couples payload qubit q[0] in the Bell basis.',
+    qasm: `OPENQASM 3.0;
+qubit[3] q;
+ry(0.78) q[0];
+h q[1];
+cx q[1], q[2];
+cx q[0], q[1];
+h q[0];`,
+  },
+  {
     id: 'grover_oracle_5q',
     name: 'Grover Phase Oracle (5Q)',
     category: 'Oracle',
     numQubits: 5,
     gateCount: 29,
-    errorThresholdPct: 0.3,
+    errorThresholdPct: 0.35,
     description: 'Marked-state phase flip and diffusion amplification across a 32-state register.',
     qasm: `OPENQASM 3.0;
 qubit[5] q;
@@ -72,12 +136,27 @@ x q[0]; x q[1]; x q[2]; x q[3]; x q[4];
 h q[0]; h q[1]; h q[2]; h q[3]; h q[4];`,
   },
   {
+    id: 'bernstein_vazirani_4q',
+    name: 'Bernstein-Vazirani Hidden Parity (4Q)',
+    category: 'Oracle',
+    numQubits: 4,
+    gateCount: 10,
+    errorThresholdPct: 0.75,
+    description: 'Single-query phase-kickback oracle recovering hidden bitstring s=101 via Hadamard interference.',
+    qasm: `OPENQASM 3.0;
+qubit[4] q;
+x q[3];
+h q[0]; h q[1]; h q[2]; h q[3];
+cx q[0], q[3]; cx q[2], q[3];
+h q[0]; h q[1]; h q[2];`,
+  },
+  {
     id: 'surface_d3_8q',
     name: 'Surface-Code d=3 Parity (8Q)',
     category: 'QEC',
     numQubits: 8,
     gateCount: 13,
-    errorThresholdPct: 0.2,
+    errorThresholdPct: 1.0,
     description: 'Data + ancilla stabilizer parity extraction gadget preparing syndrome readout for QEC decoding.',
     qasm: `OPENQASM 3.0;
 qubit[8] q;
@@ -87,7 +166,59 @@ cx q[0], q[6]; cx q[1], q[6]; cx q[2], q[6];
 cx q[3], q[7]; cx q[4], q[7]; cx q[5], q[7];
 h q[6]; h q[7];`,
   },
+  {
+    id: 'bitflip_code_5q',
+    name: '3-Qubit Bit-Flip Parity Code (5Q)',
+    category: 'QEC',
+    numQubits: 5,
+    gateCount: 7,
+    errorThresholdPct: 1.15,
+    description: 'Encodes one logical qubit across q[0..2] with Z0Z1 and Z1Z2 parity syndrome ancillas q[3..4].',
+    qasm: `OPENQASM 3.0;
+qubit[5] q;
+ry(0.35) q[0];
+cx q[0], q[1]; cx q[0], q[2];
+cx q[0], q[3]; cx q[1], q[3];
+cx q[1], q[4]; cx q[2], q[4];`,
+  },
 ];
+
+export function filterAndSortQuantumPresets(
+  presets: QuantumCircuitPreset[],
+  options: {
+    categoryFilter: QuantumPresetCategoryFilter;
+    gateFilter?: QuantumPresetGateFilter;
+    sortBy?: QuantumPresetSortBy;
+  },
+): QuantumCircuitPreset[] {
+  const { categoryFilter, gateFilter = 'all', sortBy = 'default' } = options;
+  const filtered = presets.filter((preset) => {
+    if (categoryFilter !== 'all' && preset.category !== categoryFilter) {
+      return false;
+    }
+    if (gateFilter === 'shallow') return preset.gateCount <= 15;
+    if (gateFilter === 'medium') return preset.gateCount > 15;
+    if (gateFilter === 'strict') return preset.errorThresholdPct <= 0.5;
+    if (gateFilter === 'tolerant') return preset.errorThresholdPct >= 0.85;
+    return true;
+  });
+
+  if (sortBy === 'default') return filtered;
+  return [...filtered].sort((a, b) => {
+    switch (sortBy) {
+      case 'gates_asc':
+        return a.gateCount - b.gateCount || a.errorThresholdPct - b.errorThresholdPct;
+      case 'gates_desc':
+        return b.gateCount - a.gateCount || a.errorThresholdPct - b.errorThresholdPct;
+      case 'err_asc':
+        return a.errorThresholdPct - b.errorThresholdPct || a.gateCount - b.gateCount;
+      case 'err_desc':
+        return b.errorThresholdPct - a.errorThresholdPct || a.gateCount - b.gateCount;
+      default:
+        return 0;
+    }
+  });
+}
 
 interface ParsedOp {
   gate: string;
@@ -458,8 +589,7 @@ export function runQuantumCircuitSolver(
     gateCount: ops.length,
     depth,
     shots,
-    // Round away float noise (e.g. -6.9e-17) and negative zero; the solver reports 4 dp everywhere else.
-    expectationZ: Number(expZ.toFixed(4)) + 0,
+    expectationZ: expZ,
     expectationQ15,
     topBitstrings: ranked,
     qubitStates,

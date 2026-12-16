@@ -52,7 +52,7 @@ const isProduction =
   !isDevCommand &&
   (process.env.NODE_ENV === 'production' ||
     process.env.npm_lifecycle_event === 'start' ||
-    (Boolean(process.env.K_SERVICE) && hasDistBuild));
+    hasDistBuild);
 if (isProduction) {
   // Security headers, billing signing checks and Express all key off NODE_ENV.
   process.env.NODE_ENV = 'production';
@@ -397,6 +397,8 @@ async function startServer() {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
 
       const latestUserMessage = [...validMessages].reverse().find((m) => m.role === 'user');
       const latestUserText = latestUserMessage?.content ?? '';
@@ -563,12 +565,20 @@ export function removeStyle(id) {
 export default {};
 `);
     });
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, ws: false },
-      appType: 'spa',
+    const viteReady = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: { middlewareMode: true, hmr: false, ws: false },
+        appType: 'spa',
+      }),
+    );
+    viteReady.catch((err) => {
+      console.error('Vite dev middleware failed to initialize:', err);
     });
-    app.use(vite.middlewares);
+    app.use((req, res, next) => {
+      viteReady
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
+    });
   } else {
     const assetsPath = path.join(distPath, 'assets');
     // fallthrough:false makes a missing hashed chunk a real 404 instead of the SPA
@@ -601,9 +611,17 @@ export default {};
     );
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`WorkBenchQ server listening on http://0.0.0.0:${PORT}`);
   });
+
+  const shutdown = () => {
+    zeptoProver.close();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1200).unref();
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

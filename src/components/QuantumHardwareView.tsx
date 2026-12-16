@@ -223,6 +223,7 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
 
   const [jepaLoading, setJepaLoading] = useState<boolean>(false);
   const [matchmakerOpen, setMatchmakerOpen] = useState<boolean>(false);
+  const [frontierExpanded, setFrontierExpanded] = useState<boolean>(false);
   const [splitDetailsOpen, setSplitDetailsOpen] = useState<boolean>(false);
   const [portfolioOpen, setPortfolioOpen] = useState<boolean>(false);
   const [expandedSpecId, setExpandedSpecId] = useState<string | null>(null);
@@ -359,12 +360,10 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
 
       setJepaLoading(true);
       try {
+        const headers = await buildApiHeaders();
         const resp = await fetch('/api/qpu/mesh-select', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-wb-session-id': getWorkbenchSessionId(),
-          },
+          headers,
           body: JSON.stringify({
             query: queryToRun,
             tier: allowance.tierId,
@@ -668,12 +667,10 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
         const results = await Promise.all(
           uniqueProviders.map(async (providerId) => {
             try {
+              const headers = await buildApiHeaders();
               const resp = await fetch('/api/qpu/probe', {
                 method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'x-wb-session-id': getWorkbenchSessionId(),
-                },
+                headers,
                 body: JSON.stringify({ providerId }),
               });
               const data = (await resp.json()) as {
@@ -919,7 +916,7 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
       : 'balanced';
 
   return (
-    <div className="space-y-3.5 pb-10 sm:space-y-5 sm:pb-24">
+    <div className="space-y-3.5 sm:space-y-5">
       {/* ===================================================================== */}
       {/* BOLD CONVERSION-FOCUSED HARDWARE MARKETPLACE HERO                     */}
       {/* ===================================================================== */}
@@ -1057,6 +1054,8 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
             maxMeshQpus={allowance.maxMeshQpus}
             allowRoadmapQpus={allowance.allowRoadmapQpus}
             onOpenCompiler={() => onNavigateTab('compiler')}
+            expanded={frontierExpanded}
+            onExpandedChange={setFrontierExpanded}
           />
 
           {/* Sleek Search / Sort / Availability / Matchmaker Toolbar */}
@@ -1241,7 +1240,8 @@ export const QuantumHardwareView: React.FC<QuantumHardwareViewProps> = ({
                   ? () => {
                       onSelectPreset(matchedPreset.id);
                       setActiveCircuitId(`preset_${matchedPreset.id}`);
-                      onShowToast(`Loaded "${matchedPreset.name}" into Compiler & 3D Frontier.`);
+                      setFrontierExpanded(true);
+                      onShowToast(`Loaded "${matchedPreset.name}" into Compiler & Frontier.`);
                     }
                   : undefined
               }

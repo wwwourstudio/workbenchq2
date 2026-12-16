@@ -53,8 +53,6 @@ export default defineConfig(() => {
         'three/examples/jsm/controls/OrbitControls.js',
         'three/examples/jsm/environments/RoomEnvironment.js',
         '@simplewebauthn/browser',
-        '@mediapipe/tasks-vision',
-        '@mlc-ai/web-llm',
       ],
     },
     build: {

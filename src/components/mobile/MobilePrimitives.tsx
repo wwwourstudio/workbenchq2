@@ -51,12 +51,12 @@ export const MobileBottomSheet: React.FC<MobileBottomSheetProps> = ({
       aria-label={title}
     >
       <div
-        className="fixed inset-0 bg-black/70 backdrop-blur-xs transition-opacity duration-150"
+        className="wb-lightbox-backdrop fixed inset-0 transition-opacity duration-150"
         onClick={onClose}
         aria-hidden="true"
       />
       <div
-        className={`relative z-10 flex w-full flex-col overflow-hidden rounded-t-3xl border-t border-white/[0.12] bg-[#13161E] text-[#F4F5F7] shadow-[0_-20px_60px_rgba(0,0,0,0.85)] ${maxHeightClass} ${className}`}
+        className={`wb-lightbox-surface relative z-10 flex w-full flex-col overflow-hidden rounded-t-3xl border-t text-[#F4F5F7] shadow-[0_-20px_60px_rgba(0,0,0,0.85)] ${maxHeightClass} ${className}`}
       >
         {/* Drag handle affordance */}
         <div className="flex shrink-0 justify-center pt-2.5 pb-1" onClick={onClose}>
@@ -220,13 +220,13 @@ export const MobileVisualizerFrame: React.FC<MobileVisualizerFrameProps> = ({
     <div
       className={
         fullscreen
-          ? 'fixed inset-0 z-[75] flex h-dvh w-screen flex-col bg-[#0C0E13] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+          ? 'wb-lightbox-backdrop fixed inset-0 z-[75] flex h-dvh w-screen flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
           : `relative ${className}`
       }
     >
       {/* Fullscreen Header Bar */}
       {fullscreen && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.09] bg-[#13161E]/95 px-3 py-2 backdrop-blur-md">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.09] bg-[#0F1526]/92 px-3 py-2 backdrop-blur-md">
           <div className="min-w-0">
             <div className="truncate font-display text-sm font-semibold text-white">
               {title}

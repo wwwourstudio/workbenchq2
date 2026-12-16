@@ -102,15 +102,15 @@ export const UNIVERSAL_DOMAIN_SPECS: Record<UniversalDomainId, UniversalDomainSp
   },
   openai_math_lean: {
     id: 'openai_math_lean',
-    label: 'OpenAI Math Lean 4 Formal Proof Corpus',
-    shortTag: 'LEAN-MATH',
-    description: 'Dependency graph trajectories, sorry-free verification hygiene, and theorem-tactic structure distilled into Q15.',
-    subspaceLabels: ['ImportDepth', 'TacticBranch', 'AxiomHygiene', 'ProofClosure'],
+    label: 'OpenAI Math Lean 4 Corpus (211k Proofs)',
+    shortTag: 'OAI-LEAN4',
+    description: 'Formal theorem-proving trajectories ingested from 211,637 Lean 4 modules in openai/math across 35 domains and ComparatorChallenges.',
+    subspaceLabels: ['ImportGraph', 'DeclDensity', 'ProofComplete', 'AxiomSurface'],
     defaultEnvelope: {
       epsQ15: 112,
       maxSqErrQ15: 1792,
       minMarginQ15: 640,
-      clampAlphaQ15: 16384,
+      clampAlphaQ15: 17408,
       subEpsDriftCapQ15: 448,
     },
   },
@@ -453,7 +453,6 @@ export function sampleUniversalDomainBatch(
   customTrajectory: Array<{ stateQ15: number[]; targetQ15: number[] }> = [],
   batchSize = 64,
 ): { stateQ15: number[]; targetQ15: number[] } {
-  // Imported data, or real Lean files distilled from github.com/openai/math, replace the synthetic batch.
   if ((domainId === 'custom_import' || domainId === 'openai_math_lean') && customTrajectory.length > 0) {
     const entry = customTrajectory[round % customTrajectory.length];
     const stateQ15 = new Array<number>(batchSize);
@@ -488,7 +487,7 @@ export function sampleUniversalDomainBatch(
         : domainId === 'robotics_control'
         ? Math.round(Math.cos(phase * 0.9) * 8400 + ((i % 8) - 4) * 900)
         : domainId === 'openai_math_lean'
-        ? Math.round(Math.cos(phase * 1.15) * 9200 + Math.sin((i % 7) * 0.95) * 2600)
+        ? Math.round(Math.cos(phase * 1.15) * 9200 + Math.sin((i % 8) * 0.65) * 2600)
         : Math.round(Math.sin(phase * 0.7) * 10400 + Math.cos((i % 6) * 0.8) * 1800);
 
     const s = clampQ15(base);

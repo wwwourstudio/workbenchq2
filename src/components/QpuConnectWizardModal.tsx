@@ -38,6 +38,7 @@ import {
   type IbmThermalCompensation,
 } from './IbmCalibrationPanel';
 import { QpuVendorLogo } from './QpuVendorBrand';
+import { buildApiHeaders } from '../lib/authHeaders';
 
 interface QpuConnectWizardModalProps {
   open: boolean;
@@ -604,9 +605,10 @@ export const QpuConnectWizardModal: React.FC<QpuConnectWizardModalProps> = ({
           });
         }
       } else {
+        const headers = await buildApiHeaders();
         const resp = await fetch('/api/qpu/probe', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ providerId }),
         });
         const data = (await resp.json()) as {
@@ -816,14 +818,14 @@ def dispatch_divergent_anchors(qasm3_source: str, divergent_tile_ids: list[int],
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-md sm:items-center sm:px-4 sm:py-6"
+      className="wb-lightbox-backdrop fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:px-4 sm:py-6"
       role="dialog"
       aria-modal="true"
       aria-label="Connect Quantum Computer via WebGPU"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-white/[0.12] bg-gradient-to-b from-[#151824] via-[#10131C] to-[#0B0E15] shadow-[0_28px_72px_-16px_rgba(0,0,0,0.85)] sm:rounded-2xl"
+        className="wb-lightbox-surface flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

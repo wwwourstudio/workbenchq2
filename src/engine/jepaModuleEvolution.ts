@@ -1890,7 +1890,7 @@ class JepaModuleEvolutionController {
   async fetchBackendTelemetry(): Promise<void> {
     try {
       const res = await fetch('/api/evolution/telemetry', {
-        headers: { 'x-wb-session-id': getWorkbenchSessionId() },
+        headers: await buildApiHeaders(),
       });
       if (!res.ok) return;
       const data = (await res.json()) as BackendEvolutionSnapshot;

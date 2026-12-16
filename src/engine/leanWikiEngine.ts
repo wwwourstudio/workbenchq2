@@ -1,4 +1,5 @@
 import { createSecureId } from '../lib/cryptoRandom';
+import { buildApiHeaders } from '../lib/authHeaders';
 import {
   GateEnvelope,
   StepBatchReport,
@@ -657,9 +658,10 @@ export async function compileAndRepairLeanApi(payload: {
   domain?: string;
 }): Promise<LeanCompileRepairResponse> {
   try {
+    const headers = await buildApiHeaders();
     const resp = await fetch('/api/lean-compile-repair', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
     if (resp.ok) {
@@ -1294,5 +1296,171 @@ export function formatPaperMarkdown(paper: WikiPaperDoc): string {
     paper.witnessSource,
     '```',
   ].join('\n');
+}
+
+export interface LeanGraphStatusSummary {
+  lakeAvailable: boolean;
+  theoremsCount: number;
+  modulesCount: number;
+}
+
+export async function fetchLeanTheoremGraphApi(): Promise<LeanGraphStatusSummary | null> {
+  try {
+    const headers = await buildApiHeaders();
+    const resp = await fetch('/api/lean-graph', { headers });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      lake_available?: boolean;
+      nodes?: unknown[];
+      theorems?: unknown[];
+      modules?: unknown[];
+      stats?: { theorems?: number; modules?: number };
+    };
+    const theoremsCount =
+      typeof data.stats?.theorems === 'number'
+        ? data.stats.theorems
+        : Array.isArray(data.theorems)
+        ? data.theorems.length
+        : Array.isArray(data.nodes)
+        ? data.nodes.length
+        : 0;
+    const modulesCount =
+      typeof data.stats?.modules === 'number'
+        ? data.stats.modules
+        : Array.isArray(data.modules)
+        ? data.modules.length
+        : 0;
+    return {
+      lakeAvailable: Boolean(data.lake_available),
+      theoremsCount,
+      modulesCount,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface ParsedWitnessEnvelope {
+  epsQ15: number;
+  maxSqErrQ15: number;
+  minMarginQ15: number;
+  clampAlphaQ15: number;
+  subEpsDriftCapQ15: number;
+  maxResyncTicks: number;
+}
+
+export function parseEnvelopeFromPaperWitness(
+  paper: Pick<WikiPaperDoc, 'leanSource' | 'witnessSource'>,
+): ParsedWitnessEnvelope | null {
+  const combined = `${paper.witnessSource ?? ''}\n${paper.leanSource ?? ''}`;
+  const readField = (name: string): number | null => {
+    const match = combined.match(new RegExp(`\\b${name}\\s*:=\\s*(-?\\d+)`));
+    if (!match) return null;
+    const n = Number(match[1]);
+    return Number.isFinite(n) ? n : null;
+  };
+  const epsQ15 = readField('epsQ15');
+  const clampAlphaQ15 = readField('clampAlphaQ15');
+  const maxResyncTicks = readField('maxResyncTicks');
+  if (epsQ15 === null || clampAlphaQ15 === null || maxResyncTicks === null) {
+    return null;
+  }
+  const maxSqErrQ15 = readField('maxSqErrQ15') ?? 2048;
+  const minMarginQ15 = readField('minMarginQ15') ?? 512;
+  const subEpsDriftCapQ15 = readField('subEpsDriftCapQ15') ?? Math.max(128, epsQ15 * 4);
+  return {
+    epsQ15: Math.max(0, Math.min(32767, Math.round(epsQ15))),
+    maxSqErrQ15: Math.max(256, Math.min(32767, Math.round(maxSqErrQ15))),
+    minMarginQ15: Math.max(64, Math.min(32767, Math.round(minMarginQ15))),
+    clampAlphaQ15: Math.max(1024, Math.min(32767, Math.round(clampAlphaQ15))),
+    subEpsDriftCapQ15: Math.max(128, Math.min(32767, Math.round(subEpsDriftCapQ15))),
+    maxResyncTicks: Math.max(1, Math.min(512, Math.round(maxResyncTicks))),
+  };
+}
+
+export function synthesizeBenchmarkQasmFromPaper(
+  paper: WikiPaperDoc,
+  fallbackEnvelope: GateEnvelope,
+): string {
+  const parsed = parseEnvelopeFromPaperWitness(paper);
+  const eps = parsed?.epsQ15 ?? fallbackEnvelope.epsQ15;
+  const alpha = parsed?.clampAlphaQ15 ?? fallbackEnvelope.clampAlphaQ15 ?? 12288;
+  const resync = parsed?.maxResyncTicks ?? fallbackEnvelope.maxResyncTicks;
+  const theta = (((eps % 2048) + 256) / 2048).toFixed(4);
+  const phi = ((alpha / 32768) * Math.PI).toFixed(4);
+  const shortSha = paper.statementSha256.slice(0, 12);
+
+  switch (paper.domain) {
+    case 'quantum_control':
+      return [
+        'OPENQASM 3.0;',
+        'include "stdgates.inc";',
+        `// Verified Wiki Benchmark: ${paper.theoremName} (SHA ${shortSha})`,
+        `// Envelope: epsQ15=${eps}, clampAlphaQ15=${alpha}, resyncTicks=${resync}`,
+        'qubit[4] q;',
+        'bit[4] c;',
+        'h q[0];',
+        'h q[2];',
+        'cx q[0], q[1];',
+        'cx q[2], q[3];',
+        `rz(${phi}) q[1];`,
+        `ry(${theta}) q[3];`,
+        'cx q[1], q[2];',
+        'barrier q[0], q[1], q[2], q[3];',
+        'c = measure q;',
+      ].join('\n');
+    case 'dynamical_physics':
+      return [
+        'OPENQASM 3.0;',
+        'include "stdgates.inc";',
+        `// Trotter Rollout Benchmark: ${paper.theoremName} (SHA ${shortSha})`,
+        `// Envelope: epsQ15=${eps}, resyncTicks=${resync}`,
+        'qubit[4] q;',
+        'bit[4] c;',
+        'h q[0];',
+        'cx q[0], q[1];',
+        `rz(${theta}) q[1];`,
+        'cx q[0], q[1];',
+        'cx q[1], q[2];',
+        `rz(${phi}) q[2];`,
+        'cx q[2], q[3];',
+        `rx(${theta}) q[3];`,
+        'c = measure q;',
+      ].join('\n');
+    case 'materials_lattice':
+      return [
+        'OPENQASM 3.0;',
+        'include "stdgates.inc";',
+        `// Spin-Lattice Plaquette Benchmark: ${paper.theoremName} (SHA ${shortSha})`,
+        `// Envelope: epsQ15=${eps}, clampAlphaQ15=${alpha}`,
+        'qubit[4] q;',
+        'bit[4] c;',
+        'x q[0];',
+        'h q[1];',
+        'cx q[1], q[2];',
+        'cx q[2], q[3];',
+        `rz(${phi}) q[2];`,
+        `ry(${theta}) q[0];`,
+        'cz q[0], q[3];',
+        'c = measure q;',
+      ].join('\n');
+    case 'robotics_control':
+    case 'q15_core':
+    default:
+      return [
+        'OPENQASM 3.0;',
+        'include "stdgates.inc";',
+        `// Q15 Verified Parity Probe: ${paper.theoremName} (SHA ${shortSha})`,
+        `// Envelope: epsQ15=${eps}, clampAlphaQ15=${alpha}, resyncTicks=${resync}`,
+        'qubit[3] q;',
+        'bit[3] c;',
+        'h q[0];',
+        `ry(${theta}) q[1];`,
+        'cx q[0], q[1];',
+        'cx q[1], q[2];',
+        `rz(${phi}) q[2];`,
+        'c = measure q;',
+      ].join('\n');
+  }
 }
 

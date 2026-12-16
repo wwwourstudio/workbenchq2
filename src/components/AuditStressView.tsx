@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Cpu,
   Download,
   ExternalLink,
+  HelpCircle,
   Lock,
   Play,
   RefreshCw,
@@ -55,6 +58,9 @@ import {
   StudioQirTelemetryModal,
 } from './StudioQirTelemetryModal';
 import { MobileAccordion } from './mobile/MobilePrimitives';
+import { QuantumHeroHeader } from './QuantumHeroHeader';
+
+const AUDIT_GUIDE_STORAGE_KEY = 'wb_audit_guide_dismissed_v1';
 
 
 /** Text for a window's Groth16 receipt; only `verified` means a proof checked. */
@@ -161,6 +167,21 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
   const [proofMode, setProofMode] = useState<ProofSubMode>('theorems');
   const [stressMode, setStressMode] = useState<StressSubMode>('monte_carlo');
   const [qirModalTitle, setQirModalTitle] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(AUDIT_GUIDE_STORAGE_KEY) === 'open';
+    } catch {
+      return false;
+    }
+  });
+  const toggleGuide = (next: boolean) => {
+    setGuideOpen(next);
+    try {
+      window.localStorage.setItem(AUDIT_GUIDE_STORAGE_KEY, next ? 'open' : 'closed');
+    } catch {
+      // ignore storage quota errors
+    }
+  };
   const prevStressRunningRef = useRef(stressRunning);
 
   useEffect(() => {
@@ -431,35 +452,97 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
       : null;
 
   return (
-    <div className="space-y-3.5 sm:space-y-5">
-      {/* Compact Studio Header + Consolidated 3-Tab Switcher + 4-Metric Telemetry Strip */}
-      <section className="wb-studio-panel overflow-hidden rounded-xl border border-white/[0.085] bg-[#181A21]/92">
-        <div className="flex flex-col gap-3 border-b border-white/[0.07] px-3.5 py-3 sm:px-5 sm:py-3.5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h1 className="font-display text-base sm:text-lg font-semibold tracking-tight text-white whitespace-nowrap">
-                Proof, Sweeps &amp; Stress
-              </h1>
-              <span className="font-mono text-[11px] tabular-nums text-[#8B91A2]">
-                Envelope {envelope.envelopeHash.slice(0, 10)} · eps={envelope.epsQ15} · clamp=±{envelope.maxDeltaQ15}
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs text-[#9499A8]">
-              Verify Lean 4 theorems, run 200k adversarial stress &amp; statechain audits, and sweep Q15 envelopes.
-            </p>
-          </div>
+    <div className="space-y-5">
+      {/* ===================================================================== */}
+      {/* BOLD EDITORIAL HERO HEADER & STAGE TABS (matches CompilerQpuView)     */}
+      {/* ===================================================================== */}
+      <QuantumHeroHeader
+        accent="copper"
+        meta={
+          <>
+            <span className="inline-flex items-center gap-1.5 font-mono text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+              Envelope {envelope.envelopeHash.slice(0, 10)}
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className="font-mono text-[#D6DAE6]">
+              eps={envelope.epsQ15} · clamp=±{envelope.maxDeltaQ15}
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className={`font-mono ${leanSuite.allPassed ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {leanSuite.ciProvedCount} CI proved · {leanSuite.passedCount}/{leanSuite.totalCount} live
+            </span>
+            <span aria-hidden="true" className="text-white/20">·</span>
+            <span className="font-mono text-cyan-300">
+              FQC {deepmindAudit.overallScorePct}%
+            </span>
+          </>
+        }
+        title="Proof, Sweeps & Stress"
+        subtitle="Verify Lean 4 theorems, run 200k adversarial stress & statechain audits, and sweep Q15 envelopes."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => toggleGuide(!guideOpen)}
+              aria-expanded={guideOpen}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                guideOpen
+                  ? 'border-[#ff4d00]/50 bg-[#ff4d00]/12 text-white'
+                  : 'border-white/[0.12] bg-white/[0.04] text-[#D6DAE6] hover:border-white/25 hover:bg-white/[0.08] hover:text-white'
+              }`}
+            >
+              <HelpCircle className="h-3.5 w-3.5 text-[#ff6e30]" />
+              <span>Guide</span>
+            </button>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div
+            <StudioPanelExpandButton
+              compact
+              onClick={() => setQirModalTitle('Proof, Sweeps & Stress')}
+            />
+
+            {activeSubTab === 'proofs' ? (
+              <button
+                type="button"
+                onClick={handleRunLeanAudit}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#ff4d00] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-[0_8px_24px_-10px_rgba(255,77,0,0.7)] transition-colors hover:bg-[#ff621f]"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>Run Axiom Audit</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={stressRunning}
+                onClick={() => {
+                  setActiveSubTab('stress');
+                  setStressMode('monte_carlo');
+                  void onRunStressTest();
+                }}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#ff4d00] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-[0_8px_24px_-10px_rgba(255,77,0,0.7)] transition-colors hover:bg-[#ff621f] disabled:opacity-60"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span>{stressRunning ? `Stress ${stressProgress}%` : 'Run 200k Stress'}</span>
+              </button>
+            )}
+          </>
+        }
+        footer={
+          <>
+            <nav
               role="tablist"
               aria-label="Proof and verification workspaces"
-              className="no-scrollbar inline-flex w-full sm:w-auto flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.09] bg-[#111319] p-0.5 shrink-0"
+              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0A0C12]/80 p-1"
             >
               {(
                 [
-                  { id: 'proofs', label: 'Formal Proofs' },
-                  { id: 'stress', label: stressRunning ? `Stress (${stressProgress}%)` : 'Stress & Integrity' },
-                  { id: 'sweeps', label: 'Sweeps & CLI' },
+                  { id: 'proofs', step: '01', label: 'Formal Proofs' },
+                  {
+                    id: 'stress',
+                    step: '02',
+                    label: stressRunning ? `Stress (${stressProgress}%)` : 'Stress & Integrity',
+                  },
+                  { id: 'sweeps', step: '03', label: 'Sweeps & CLI' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -468,71 +551,248 @@ export const AuditStressView: React.FC<AuditStressViewProps> = ({
                   role="tab"
                   aria-selected={activeSubTab === tab.id}
                   onClick={() => setActiveSubTab(tab.id)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                     activeSubTab === tab.id
-                      ? 'bg-control text-white'
-                      : 'text-[#9BA1B0] hover:bg-white/[0.05] hover:text-white'
+                      ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                      : 'text-[#9BA1B0] hover:text-white'
                   }`}
                 >
-                  {tab.label}
+                  <span
+                    className={`font-mono text-[10px] ${
+                      activeSubTab === tab.id ? 'text-[#ff6e30]' : 'opacity-65'
+                    }`}
+                  >
+                    {tab.step}
+                  </span>
+                  <span>{tab.label}</span>
                 </button>
               ))}
+            </nav>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#9BA1B0]">
+              <span className="hidden font-mono tabular-nums sm:inline">
+                {sealedWindows.length} windows · Gen {distillationGen}
+              </span>
+              {onOpenCompiler && (
+                <>
+                  <span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span>
+                  <button
+                    type="button"
+                    onClick={onOpenCompiler}
+                    className="whitespace-nowrap transition-colors hover:text-white"
+                  >
+                    Open Compiler →
+                  </button>
+                </>
+              )}
             </div>
-            <StudioPanelExpandButton
-              compact
-              onClick={() => setQirModalTitle('Proof, Sweeps & Stress')}
+          </>
+        }
+        extra={
+          <div className="grid grid-cols-2 gap-4 border-t border-white/[0.08] pt-3 font-mono tabular-nums lg:grid-cols-4">
+            <div className="min-w-0">
+              <div className="text-[11px] text-[#8E8E98]">Theorems</div>
+              <div
+                className={`mt-0.5 truncate text-sm font-semibold ${leanSuite.allPassed ? 'text-emerald-400' : 'text-rose-400'}`}
+                title="Proved in CI = a matching theorem in lean/Library/Core/Q15Bounds.lean is built by lake build on every push. Live check = the statement's runtime witness holds on the current state; its Lean source is shown but not compiled."
+              >
+                {leanSuite.ciProvedCount} proved in CI
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+                {leanSuite.passedCount}/{leanSuite.totalCount} live checks · {leanSuite.sorryAxCount} sorryAx
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <div className="text-[11px] text-[#8E8E98]">Federated Statechain</div>
+              <div className={`mt-0.5 truncate text-sm font-semibold ${anyFaultActive ? 'text-rose-400' : 'text-emerald-400'}`}>
+                {anyFaultActive
+                  ? `Fault · ${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} synced`
+                  : `${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} Synced`}
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+                {sealedWindows.length} sealed windows · Gen {distillationGen}
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <div className="text-[11px] text-[#8E8E98]">200k Stress &amp; Freivalds</div>
+              <div className="mt-0.5 truncate text-sm font-semibold text-white">
+                {stressRunning
+                  ? `Running ${stressProgress}%`
+                  : stressResult
+                  ? `${stressResult.rmseBaseline} → ${stressResult.rmseGated} RMSE`
+                  : 'Ready to run'}
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+                Freivalds {freivaldsResult ? (freivaldsResult.passed ? '≤ 2⁻⁶⁴ OK' : 'Tamper caught') : 'Checking'}
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <div className="text-[11px] text-[#8E8E98]">SEQ:HASH Journal</div>
+              <div className={`mt-0.5 truncate text-sm font-semibold ${journalCheck.valid ? 'text-white' : 'text-rose-400'}`}>
+                {displayedJournal.length} entries · {journalCheck.valid ? 'Intact' : 'Tampered'}
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
+                FQC Readiness {deepmindAudit.overallScorePct}%
+              </div>
+            </div>
+          </div>
+        }
+      />
+
+      {/* ===================================================================== */}
+      {/* COMPACT GLASSMORPHIC EXPANDABLE GUIDE (matches CompilerQpuView)       */}
+      {/* ===================================================================== */}
+      <section
+        aria-label="Proof and stress workflow guide"
+        className={`wb-guide-glass ${guideOpen ? 'wb-guide-glass--expanded' : ''}`}
+      >
+        <div aria-hidden="true" className="wb-guide-blur-a" />
+        <div aria-hidden="true" className="wb-guide-blur-b" />
+
+        <button
+          type="button"
+          onClick={() => toggleGuide(!guideOpen)}
+          aria-expanded={guideOpen}
+          className="relative z-10 flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.02]"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#ff4d00]/35 bg-[#ff4d00]/15 text-[#ff6e30]">
+              <BookOpen className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate font-display text-xs font-semibold text-white sm:text-[13px]">
+              How to use Proofs &amp; Stress
+            </span>
+            <span className="hidden truncate font-mono text-[11px] text-[#8E95A6] md:inline">
+              · 4-step workflow &amp; quick recipes
+            </span>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-[#B6BCCB]">
+            <span className="hidden sm:inline">{guideOpen ? 'Collapse' : 'Expand'}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#ff6e30] transition-transform duration-200 ${
+                guideOpen ? 'rotate-180' : ''
+              }`}
             />
-          </div>
-        </div>
+          </span>
+        </button>
 
-        {/* 4-Metric Hairline Telemetry Strip */}
-        <div className="grid grid-cols-2 divide-y divide-white/[0.06] font-mono tabular-nums sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-          <div className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3">
-            <div className="text-[11px] text-[#8E8E98]">Theorems</div>
-            <div
-              className={`mt-0.5 truncate text-sm font-semibold ${leanSuite.allPassed ? 'text-emerald-400' : 'text-rose-400'}`}
-              title="Proved in CI = a matching theorem in lean/Library/Core/Q15Bounds.lean is built by lake build on every push. Live check = the statement's runtime witness holds on the current state; its Lean source is shown but not compiled."
-            >
-              {leanSuite.ciProvedCount} proved in CI
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              {leanSuite.passedCount}/{leanSuite.totalCount} live checks · {leanSuite.sorryAxCount} sorryAx
-            </div>
-          </div>
+        <div className={`wb-guide-collapse relative z-10 ${guideOpen ? 'wb-guide-collapse--open' : ''}`}>
+          <div>
+            <div className="space-y-3 border-t border-white/[0.08] px-4 pb-3.5 pt-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSubTab('proofs');
+                    setProofMode('theorems');
+                  }}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-[#ff4d00]/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#ff6e30] tabular-nums">01</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Axiom Verifier</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Inspect Lean 4 proofs &amp; #print axioms.</div>
+                  </div>
+                </button>
 
-          <div className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3">
-            <div className="text-[11px] text-[#8E8E98]">Federated Statechain</div>
-            <div className={`mt-0.5 truncate text-sm font-semibold ${anyFaultActive ? 'text-rose-400' : 'text-emerald-400'}`}>
-              {anyFaultActive
-                ? `Fault · ${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} synced`
-                : `${federatedNodes.filter((n) => n.status === 'synchronized').length}/${federatedNodes.length} Synced`}
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              {sealedWindows.length} sealed windows · Gen {distillationGen}
-            </div>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSubTab('proofs');
+                    setProofMode('graph');
+                  }}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-cyan-400/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">02</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Proof Graph</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Audit dependency DAGs &amp; lock status.</div>
+                  </div>
+                </button>
 
-          <div className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3">
-            <div className="text-[11px] text-[#8E8E98]">200k Stress &amp; Freivalds</div>
-            <div className="mt-0.5 truncate text-sm font-semibold text-white">
-              {stressRunning
-                ? `Running ${stressProgress}%`
-                : stressResult
-                ? `${stressResult.rmseBaseline} → ${stressResult.rmseGated} RMSE`
-                : 'Ready to run'}
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              Freivalds {freivaldsResult ? (freivaldsResult.passed ? '≤ 2⁻⁶⁴ OK' : 'Tamper caught') : 'Checking'}
-            </div>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSubTab('stress');
+                    setStressMode('monte_carlo');
+                  }}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-emerald-400/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-emerald-400 tabular-nums">03</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">200k Stress</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Run Monte Carlo, Freivalds &amp; tamper drills.</div>
+                  </div>
+                </button>
 
-          <div className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3">
-            <div className="text-[11px] text-[#8E8E98]">SEQ:HASH Journal</div>
-            <div className={`mt-0.5 truncate text-sm font-semibold ${journalCheck.valid ? 'text-white' : 'text-rose-400'}`}>
-              {displayedJournal.length} entries · {journalCheck.valid ? 'Intact' : 'Tampered'}
-            </div>
-            <div className="mt-0.5 truncate text-[11px] text-[#9499A8]">
-              FQC Readiness {deepmindAudit.overallScorePct}%
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('sweeps')}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-white/25 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#D4D4DC] tabular-nums">04</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Envelope Sweeps</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Sweep eps/clamp bounds &amp; batch traces.</div>
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 font-mono text-[10.5px] text-[#7D8496]">Recipes:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSubTab('proofs');
+                    setProofMode('theorems');
+                    handleRunLeanAudit();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-[#ff4d00]/55 hover:text-white"
+                >
+                  <Play className="h-3 w-3 text-[#ff6e30]" />
+                  <span>Run Axiom Audit</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSubTab('proofs');
+                    setProofMode('theorems');
+                    setInjectSorryFault((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-rose-400/50 hover:text-white"
+                >
+                  <AlertTriangle className="h-3 w-3 text-rose-400" />
+                  <span>{injectSorryFault ? 'Clear sorryAx Fault' : 'Test sorryAx Guard'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadLeanSpec}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-cyan-400/50 hover:text-white"
+                >
+                  <Download className="h-3 w-3 text-cyan-300" />
+                  <span>Export .lean</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={stressRunning}
+                  onClick={() => {
+                    setActiveSubTab('stress');
+                    setStressMode('monte_carlo');
+                    void onRunStressTest();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-emerald-400/50 hover:text-white disabled:opacity-50"
+                >
+                  <Zap className="h-3 w-3 text-emerald-400" />
+                  <span>Run 200k Stress</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

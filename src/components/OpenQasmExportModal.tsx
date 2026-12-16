@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Code2, Copy, Download, X } from 'lucide-react';
+import { Check, Code2, Copy, Download, FileArchive, X } from 'lucide-react';
 import type { CircuitGateOp } from '../types/workbench';
 import {
   exportGateSequenceToOpenQasm3,
   triggerOpenQasm3Download,
+  type OpenQasm3ExportOptions,
 } from '../engine/transpiler';
 
 interface OpenQasmExportModalProps {
@@ -14,6 +15,7 @@ interface OpenQasmExportModalProps {
   numQubits: number;
   ops: CircuitGateOp[];
   onApplyToEditor?: (qasm: string) => void;
+  onDownloadZip?: (options: OpenQasm3ExportOptions, filenameSuffix: string) => void;
 }
 
 export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
@@ -24,6 +26,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
   numQubits,
   ops,
   onApplyToEditor,
+  onDownloadZip,
 }) => {
   const maxOpCol = useMemo(
     () => (ops.length > 0 ? Math.max(...ops.map((o) => o.col)) : 0),
@@ -40,6 +43,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
   const [endCol, setEndCol] = useState(maxOpCol);
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
+  const [downloadedZip, setDownloadedZip] = useState(false);
   const [synced, setSynced] = useState(false);
 
   useEffect(() => {
@@ -49,6 +53,7 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
     setUseStepSlice(false);
     setCopied(false);
     setDownloaded(false);
+    setDownloadedZip(false);
     setSynced(false);
   }, [open, maxOpCol]);
 
@@ -118,6 +123,25 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
     window.setTimeout(() => setDownloaded(false), 1600);
   };
 
+  const handleDownloadZipArchive = () => {
+    if (!onDownloadZip) return;
+    const suffix = useStepSlice ? `_t${effectiveStart}_t${effectiveEnd}` : '';
+    onDownloadZip(
+      {
+        circuitName,
+        includeStdGates,
+        includeMeasurements,
+        insertLayerBarriers,
+        symbolicPiAngles,
+        includeMetadataHeader,
+        stepRange: useStepSlice ? { startCol: effectiveStart, endCol: effectiveEnd } : null,
+      },
+      suffix,
+    );
+    setDownloadedZip(true);
+    window.setTimeout(() => setDownloadedZip(false), 1800);
+  };
+
   const handleSyncToEditor = () => {
     if (!onApplyToEditor) return;
     onApplyToEditor(exportedQasm);
@@ -127,14 +151,14 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:px-4 sm:py-6"
+      className="wb-lightbox-backdrop fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:px-4 sm:py-6"
       role="dialog"
       aria-modal="true"
       aria-label="Export Circuit to OpenQASM 3.0"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl border border-white/[0.12] bg-[#0B0B0E] shadow-2xl sm:rounded-xl"
+        className="wb-lightbox-surface flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -315,10 +339,25 @@ export const OpenQasmExportModal: React.FC<OpenQasmExportModalProps> = ({
           )}
 
           <div className="flex flex-wrap items-center gap-2">
+            {onDownloadZip && (
+              <button
+                type="button"
+                onClick={handleDownloadZipArchive}
+                className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-200 whitespace-nowrap transition-colors hover:border-emerald-300/70 hover:bg-emerald-500/20 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+              >
+                {downloadedZip ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <FileArchive className="h-3.5 w-3.5 text-emerald-300" />
+                )}
+                <span>{downloadedZip ? 'Downloaded .zip' : 'Download .zip + Report'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141419] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-accent"
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-white/[0.14] bg-[#141419] px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap transition-colors hover:border-accent"
             >
               {downloaded ? (
                 <Check className="h-3.5 w-3.5 text-emerald-400" />

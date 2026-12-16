@@ -285,12 +285,12 @@ export const StudioQirTelemetryModal: React.FC<StudioQirTelemetryModalProps> = (
       role="dialog"
       aria-modal="true"
       aria-labelledby="studio-qir-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm sm:p-6"
+      className="wb-lightbox-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#12141B] shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+      <div className="wb-lightbox-surface flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border">
         {/* Modal Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#161922]/90 px-5 py-4">
           <div className="min-w-0">

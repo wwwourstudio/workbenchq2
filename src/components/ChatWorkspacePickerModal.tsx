@@ -406,9 +406,9 @@ export const ChatWorkspacePickerModal: React.FC<ChatWorkspacePickerModalProps> =
       aria-modal="true"
       aria-label="Connect GitHub or upload runnable files"
     >
-      <div className="fixed inset-0 bg-black/70 backdrop-blur-xs" onClick={onClose} />
+      <div className="wb-lightbox-backdrop fixed inset-0" onClick={onClose} />
 
-      <div className="relative z-10 flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-white/[0.12] bg-[#141720] text-[#F4F5F7] shadow-2xl sm:max-h-[82dvh] sm:max-w-xl sm:rounded-2xl">
+      <div className="wb-lightbox-surface relative z-10 flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border text-[#F4F5F7] shadow-2xl sm:max-h-[82dvh] sm:max-w-xl sm:rounded-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0E1016] p-0.5">

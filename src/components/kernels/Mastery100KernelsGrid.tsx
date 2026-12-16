@@ -450,12 +450,18 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
               type="button"
               onClick={() => setDomainFilter(active ? 'all' : dom.id)}
               aria-pressed={active}
-              className={`group relative w-[166px] shrink-0 snap-start overflow-hidden rounded-xl border p-2.5 text-left transition-colors sm:w-auto sm:p-3 ${
+              className={`group relative w-[156px] shrink-0 snap-start overflow-hidden rounded-xl border p-2.5 text-left transition-colors sm:w-auto sm:p-3 ${
                 active
                   ? 'border-[#ff4d00]/55 bg-[#1B1E28]'
                   : 'border-white/[0.08] bg-[#14161D] hover:border-white/[0.16] hover:bg-[#171A23]'
               } ${stat.matched === 0 && searchQuery ? 'opacity-45' : ''}`}
             >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-b-full bg-[#ff4d00]"
+                />
+              )}
               <div className="flex items-center justify-between gap-2 font-mono text-[10px] tabular-nums">
                 <span className={active ? 'text-[#ff6e30]' : 'text-[#7E8494]'}>
                   {String(dom.index).padStart(2, '0')} · {dom.era === 'ftqc_2050' ? 'FTQC' : 'HYBRID'}
@@ -464,13 +470,13 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
                   {stat.matched}/{stat.total}
                 </span>
               </div>
-              <div className="mt-1 truncate font-display text-[13px] font-semibold text-white">
+              <div className="mt-1 truncate font-display text-[12.5px] sm:text-[13px] font-semibold text-white">
                 {dom.shortLabel}
               </div>
-              <p className="mt-0.5 line-clamp-1 text-[11px] text-[#8E94A4]">
+              <p className="mt-0.5 line-clamp-1 text-[10.5px] sm:text-[11px] text-[#8E94A4]">
                 {dom.tagline}
               </p>
-              <div className="mt-2.5 flex items-center justify-between font-mono text-[10px] tabular-nums text-[#8E94A4]">
+              <div className="mt-2 flex items-center justify-between font-mono text-[10px] tabular-nums text-[#8E94A4]">
                 <span className={stat.solved > 0 ? 'text-emerald-400' : ''}>{stat.solved} solved</span>
                 <span className={stat.activeBounty > 0 ? 'text-[#ff6e30]' : ''}>
                   {stat.activeBounty} {stat.activeBounty === 1 ? 'bounty' : 'bounties'}
@@ -529,14 +535,14 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
           <p className="mt-1 text-xs text-[#8E94A4]">Try clearing your search or switching category/status filters.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {filtered.map((item) => {
             const { cap, status, matchedKernel, bountyCents } = item;
             const dom = QUANTUM_MASTERY_DOMAIN_MAP[cap.domainId];
             return (
               <article
                 key={cap.id}
-                className={`group flex flex-col justify-between rounded-xl border p-3.5 transition-colors ${
+                className={`group flex flex-col justify-between rounded-xl border p-3 sm:p-3.5 transition-colors ${
                   status === 'solved'
                     ? 'border-emerald-400/25 bg-[#14181E] hover:border-emerald-400/40'
                     : status === 'active_bounty'
@@ -573,7 +579,7 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
                   </div>
 
                   {/* Title + 2-line concise description */}
-                  <h3 className="mt-1.5 font-display text-[14px] font-semibold leading-snug text-white">
+                  <h3 className="mt-1.5 font-display text-[13.5px] sm:text-[14px] font-semibold leading-snug text-white">
                     {cap.title}
                   </h3>
                   <p className="mt-1 line-clamp-2 text-[11.5px] leading-relaxed text-[#9499A8]">
@@ -581,19 +587,19 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
                   </p>
 
                   {/* Clean unboxed technical parameters */}
-                  <div className="mt-2 truncate font-mono text-[10.5px] tabular-nums text-[#7E8494]">
+                  <div className="mt-1.5 sm:mt-2 truncate font-mono text-[10.5px] tabular-nums text-[#7E8494]">
                     {cap.algorithm} · {cap.hardwareLabel} · ε≤{cap.epsQ15} · Δ≤{cap.maxDeltaQ15}
                   </div>
                 </div>
 
                 {/* Action Strip */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.07] pt-2.5">
+                <div className="mt-2.5 sm:mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.07] pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {status === 'solved' && matchedKernel ? (
                       <button
                         type="button"
                         onClick={() => onPickKernel(matchedKernel.id)}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
+                        className="inline-flex h-8 sm:h-7 items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20 hover:text-white"
                       >
                         <CheckCircle2 className="h-3 w-3" />
                         View Proof
@@ -603,7 +609,7 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
                         <button
                           type="button"
                           onClick={() => onHuntKernel(matchedKernel)}
-                          className="inline-flex h-7 items-center gap-1 rounded-md border border-[#ff4d00]/45 bg-[#1F232E] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#ff4d00]"
+                          className="inline-flex h-8 sm:h-7 items-center gap-1 rounded-md border border-[#ff4d00]/45 bg-[#1F232E] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#ff4d00]"
                         >
                           <Crosshair className="h-3 w-3 text-[#ff6e30]" />
                           Hunt Bounty
@@ -611,7 +617,7 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
                         <button
                           type="button"
                           onClick={() => onPickKernel(matchedKernel.id)}
-                          className="inline-flex h-7 items-center rounded-md border border-white/[0.09] bg-[#0D0F14] px-2 text-[11px] text-[#C8CDD8] hover:border-white/25 hover:text-white"
+                          className="inline-flex h-8 sm:h-7 items-center rounded-md border border-white/[0.09] bg-[#0D0F14] px-2 text-[11px] text-[#C8CDD8] hover:border-white/25 hover:text-white"
                         >
                           Details
                         </button>
@@ -620,7 +626,7 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
                       <button
                         type="button"
                         onClick={() => onOfferBounty(buildDraftFor(cap))}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#1F232E] px-2.5 text-[11px] font-medium text-white transition-colors hover:border-[#ff4d00]/60"
+                        className="inline-flex h-8 sm:h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#1F232E] px-2.5 text-[11px] font-medium text-white transition-colors hover:border-[#ff4d00]/60"
                       >
                         <Plus className="h-3 w-3 text-[#ff6e30]" />
                         Offer Bounty
@@ -631,7 +637,7 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
                       <button
                         type="button"
                         onClick={() => onLaunchCapability(cap, 'solver')}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.09] bg-[#0D0F14] px-2 text-[11px] font-medium text-[#D6DAE6] transition-colors hover:border-white/25 hover:text-white"
+                        className="inline-flex h-8 sm:h-7 items-center gap-1 rounded-md border border-white/[0.09] bg-[#0D0F14] px-2 text-[11px] font-medium text-[#D6DAE6] transition-colors hover:border-white/25 hover:text-white"
                         title="Auto-configure 4D Mesh & load OpenQASM 3.0 into Quantum Solver"
                       >
                         <Cpu className="h-3 w-3 text-[#8E94A4]" />
@@ -643,7 +649,7 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
                   <button
                     type="button"
                     onClick={() => setInspectCap(item)}
-                    className="font-mono text-[10.5px] text-[#8E94A4] transition-colors hover:text-white"
+                    className="min-h-[32px] px-1 font-mono text-[10.5px] text-[#8E94A4] transition-colors hover:text-white"
                   >
                     QASM &amp; Spec →
                   </button>
@@ -657,14 +663,14 @@ export const Mastery100KernelsGrid: React.FC<Mastery100KernelsGridProps> = ({
       {/* Capability Technical & OpenQASM 3.0 Inspector Modal */}
       {inspectCap && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="wb-lightbox-backdrop fixed inset-0 z-[75] flex items-end justify-center p-0 sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="mastery-inspect-title"
           onClick={() => setInspectCap(null)}
         >
           <div
-            className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#14161D] p-5 shadow-2xl"
+            className="wb-lightbox-surface max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl sm:rounded-2xl border-t sm:border p-4 sm:p-5 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="relative flex items-start justify-between gap-3">

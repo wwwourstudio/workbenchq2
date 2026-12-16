@@ -1024,10 +1024,10 @@ export const FtqcBackwardsPanel: React.FC<FtqcBackwardsPanelProps> = ({
       {mobileControlsOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            className="wb-lightbox-backdrop fixed inset-0"
             onClick={() => setMobileControlsOpen(false)}
           />
-          <aside className="relative z-10 flex h-full w-[330px] max-w-[90vw] flex-col border-r border-white/[0.1] bg-[#13161E] p-4 overflow-y-auto">
+          <aside className="wb-lightbox-surface relative z-10 flex h-full w-[330px] max-w-[90vw] flex-col border-r p-4 overflow-y-auto">
             <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-3">
               <span className="text-xs font-semibold text-white">
                 Backwards solver controls

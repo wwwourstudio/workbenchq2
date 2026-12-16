@@ -33,16 +33,22 @@ async function call<T>(method: 'GET' | 'POST', url: string, body?: unknown): Pro
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   let data: Record<string, unknown> = {};
+  let parsedJson = false;
   try {
     data = (await res.json()) as Record<string, unknown>;
+    parsedJson = true;
   } catch {
     /* non-JSON error page */
   }
   if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : `Request failed (${res.status})`);
+  if (!parsedJson) throw new Error(`Unexpected non-JSON response (${res.status})`);
   return data as T;
 }
 
-export const listKernels = () => call<{ kernels: PublicKernel[] }>('GET', '/api/kernels').then((d) => d.kernels);
+export const listKernels = () =>
+  call<{ kernels?: PublicKernel[] }>('GET', '/api/kernels').then((d) =>
+    Array.isArray(d?.kernels) ? d.kernels : [],
+  );
 
 export const huntKernel = (id: string) =>
   call<{ kernel: PublicKernel }>('POST', `/api/kernels/${encodeURIComponent(id)}/hunt`, {}).then((d) => d.kernel);
@@ -269,7 +275,9 @@ export async function claimCandidate(fingerprint: string): Promise<{ outcome: st
 
 /** Kernels the signed-in account solved (empty when signed out). */
 export const listMySolvedKernelIds = () =>
-  call<{ solved: string[] }>('GET', '/api/kernels/mine').then((d) => new Set(d.solved));
+  call<{ solved?: string[] }>('GET', '/api/kernels/mine').then(
+    (d) => new Set(Array.isArray(d?.solved) ? d.solved : []),
+  );
 
 // The claim secret lets this browser change the credit later from the hub.
 const CLAIMS_KEY = 'workbench_kernel_claims_v1';

@@ -48,6 +48,10 @@ import {
   runFreeWillKernelBenchmark,
 } from '../engine/freeWillAndGpuEngine';
 import { evaluateLeanVerificationSuite } from '../engine/leanSpecs';
+import {
+  Q15TensorContractionPassResult,
+  runQ15TensorContractionPass,
+} from '../engine/q15TensorContractionGpu';
 import { ivlExpQ15 } from '../engine/formalMath';
 import { JepaConfig, JepaWorldModelState } from '../engine/jepaEngine';
 import { JepaWorldModelSection } from './JepaWorldModelSection';
@@ -148,6 +152,7 @@ const KERNEL_MODES: Array<{ id: KernelPrecisionMode; label: string }> = [
   { id: 'subgroup_matrix_f16', label: 'Subgroup Matrix (f16)' },
   { id: 'jepa_latent_q15', label: 'JEPA Latent (Q15)' },
   { id: 'lut2_q15', label: '2-Bit LUT (Q15)' },
+  { id: 'tensor_contraction_q15', label: 'Tensor contraction (Q15)' },
 ];
 
 export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
@@ -221,6 +226,8 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
   const [dawnCaps, setDawnCaps] = useState<DawnCapabilityReport | null>(null);
   const [kernelBenchmark, setKernelBenchmark] = useState<KernelBenchmarkResult | null>(null);
   const [kernelBusy, setKernelBusy] = useState(false);
+  const [tensorContractResult, setTensorContractResult] = useState<Q15TensorContractionPassResult | null>(null);
+  const [tensorContractBusy, setTensorContractBusy] = useState(false);
   const [copiedWgsl, setCopiedWgsl] = useState(false);
   const [loadedMoleculeTag, setLoadedMoleculeTag] = useState<string | null>(null);
   const [zkVerification, setZkVerification] = useState<{
@@ -281,6 +288,23 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
       setKernelBenchmark(res);
     } finally {
       setKernelBusy(false);
+    }
+  };
+
+  const handleRunTensorContractionPass = async () => {
+    setTensorContractBusy(true);
+    try {
+      const res = await runQ15TensorContractionPass({
+        tiles,
+        weightsQ15,
+        envelope,
+        numQubits: effectiveQubitWidth,
+        bondCapChi,
+        gateCount: solverResult.gateCount,
+      });
+      setTensorContractResult(res);
+    } finally {
+      setTensorContractBusy(false);
     }
   };
 
@@ -726,6 +750,76 @@ export const NeuralEngineView: React.FC<NeuralEngineViewProps> = ({
                       ))}
                     </div>
                   </Disclosure>
+                )}
+              </div>
+            </Panel>
+
+            {/* Tiled Q15 tensor contraction */}
+            <Panel>
+              <PanelHeader
+                icon={<Layers className="h-4 w-4" />}
+                title="Tensor contraction pass"
+                description={`Contracts bond tensors built from the live tiles (χ ≤ ${bondCapChi}) with an 8×8 shared-memory WGSL shader, skipping gate-pruned multiplies, and checks the result bit for bit against the CPU.`}
+              />
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  icon={<Play className="h-3.5 w-3.5" />}
+                  busy={tensorContractBusy}
+                  onClick={() => void handleRunTensorContractionPass()}
+                >
+                  Run contraction
+                </Button>
+                <Button
+                  icon={<ArrowRight className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    setKernelMode('tensor_contraction_q15');
+                    void handleRunKernelPass('tensor_contraction_q15');
+                    window.requestAnimationFrame(() => {
+                      kernelLabRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    });
+                  }}
+                >
+                  Inspect shader
+                </Button>
+              </div>
+
+              <div className="mt-4">
+                {tensorContractResult ? (
+                  <StatRow cols={2}>
+                    <Stat
+                      label="Shape"
+                      value={`${tensorContractResult.rows}×${tensorContractResult.innerK} · ${tensorContractResult.innerK}×${tensorContractResult.cols}`}
+                      hint={`${tensorContractResult.workgroupsX}×${tensorContractResult.workgroupsY} workgroups · ${tensorContractResult.sharedMemBytesPerWg} B shared`}
+                    />
+                    <Stat
+                      label="Multiplies skipped"
+                      value={`${tensorContractResult.skipSavingsPct}% (${tensorContractResult.speedupX}×)`}
+                      hint={`${tensorContractResult.executedMacs.toLocaleString()} of ${tensorContractResult.totalMacs.toLocaleString()} run`}
+                    />
+                    <Stat
+                      label="Dispatch"
+                      value={`${tensorContractResult.dispatchLatencyUs} µs`}
+                      tone={tensorContractResult.parityDriftQ15 === 0 ? 'positive' : 'warning'}
+                      hint={`${
+                        tensorContractResult.executionPath === 'webgpu_hardware'
+                          ? tensorContractResult.pipelineCacheHit
+                            ? 'WebGPU (cached pipeline)'
+                            : 'WebGPU'
+                          : 'CPU fallback'
+                      } · drift ${tensorContractResult.parityDriftQ15} Q15`}
+                    />
+                    <Stat
+                      label="Digest"
+                      value={tensorContractResult.digestHex}
+                      hint={`${tensorContractResult.clampedCount} Q15 saturations`}
+                    />
+                  </StatRow>
+                ) : (
+                  <p className="text-[12px] text-[#8E94A4]">
+                    Not run yet. On a browser without WebGPU it runs the same arithmetic on the CPU and says so.
+                  </p>
                 )}
               </div>
             </Panel>

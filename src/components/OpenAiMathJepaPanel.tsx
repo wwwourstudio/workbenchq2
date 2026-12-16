@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { AgentJepaFabricState } from '../engine/agentJepaFabric';
 import type { OpenAiMathCorpusState } from '../store/simulationStore';
+import { buildApiHeaders } from '../lib/authHeaders';
 
 type CatalogKind = 'formalized' | 'comparator' | 'oai_modules' | 'all';
 
@@ -143,7 +144,8 @@ export const OpenAiMathJepaPanel: React.FC<OpenAiMathJepaPanelProps> = ({
         offset: String(offset),
         limit: String(limit),
       });
-      const resp = await fetch(`/api/openai-math/catalog?${qs.toString()}`);
+      const headers = await buildApiHeaders();
+      const resp = await fetch(`/api/openai-math/catalog?${qs.toString()}`, { headers });
       const json = (await resp.json()) as CatalogResponse & { error?: string };
       if (!resp.ok) {
         throw new Error(json.error || `Catalog HTTP ${resp.status}`);
@@ -166,8 +168,10 @@ export const OpenAiMathJepaPanel: React.FC<OpenAiMathJepaPanelProps> = ({
     setFileLoading(true);
     setFileError(null);
     try {
+      const headers = await buildApiHeaders();
       const resp = await fetch(
         `/api/openai-math/file?path=${encodeURIComponent(row.path)}`,
+        { headers },
       );
       const json = (await resp.json()) as FileArtifactResponse & { error?: string };
       if (!resp.ok) {

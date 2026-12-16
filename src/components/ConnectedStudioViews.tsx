@@ -33,6 +33,7 @@ import {
 } from '../engine/qpuCatalogAndPricing';
 import { evaluateLeanVerificationSuite, leanSuiteLabel } from '../engine/leanSpecs';
 import { ivlExpQ15 } from '../engine/formalMath';
+import { buildApiHeaders } from '../lib/authHeaders';
 import { getWorkbenchSessionId } from '../lib/sessionId';
 import { TopBar } from './TopBar';
 import { WorkspaceToolbar } from './WorkspaceToolbar';
@@ -305,6 +306,7 @@ export const ConnectedKnowledgeStudioTab: React.FC<{
         onShowToast={onShowToast}
         onBillTokenAction={onBillTokenAction}
         onLoadQasmToComposer={(qasm) => simulationStore.loadQasmToComposer(qasm, false)}
+        onApplyEnvelope={(patch) => simulationStore.updateEnvelope(patch)}
         chatMessages={chatMessages}
         chatStreaming={chatStreaming}
         onSendGroundedChat={onSendGroundedChat}
@@ -491,6 +493,8 @@ export const ConnectedViewportTab: React.FC<{
           surpriseHistory: slice.surpriseHistory,
           dynamicsPredictor: slice.dynamicsPredictor,
           onToggleDynamics: simulationStore.setDynamicsPredictorEnabled,
+          onUseDynamicsPrior: simulationStore.setUseDynamicsPrior,
+          onForgetDynamicsPrior: simulationStore.clearDynamicsPrior,
           onLoadUniverse: (seed) => simulationStore.loadUniverse(seed),
           onRunGym: (opts) => void simulationStore.runUniverseGym(opts),
         }}
@@ -654,11 +658,11 @@ export const ConnectedQuantumHardwareTab: React.FC<{
   }, []);
 
   const handleRefreshServerState = useCallback(async () => {
-    const sessionId = getWorkbenchSessionId();
     try {
+      const headers = await buildApiHeaders();
       const [provResp, ledgerResp] = await Promise.all([
-        fetch('/api/qpu/providers', { headers: { 'x-wb-session-id': sessionId } }),
-        fetch('/api/qpu/ledger', { headers: { 'x-wb-session-id': sessionId } }),
+        fetch('/api/qpu/providers', { headers }),
+        fetch('/api/qpu/ledger', { headers }),
       ]);
       if (provResp.ok) {
         const provData = (await provResp.json()) as {

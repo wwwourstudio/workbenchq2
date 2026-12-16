@@ -17,8 +17,8 @@ import { formalizeSourceToWikiPaper, linkReportToWikiPaper } from './knowledgeBr
 import {
   loadAgentArmyState,
   recordArmyTrainingCycle,
-  saveAgentArmyState,
   selectWeakestWikiDomain,
+  updateAgentArmyState,
 } from './wikiAgentArmyEngine.ts';
 import { envelopeFingerprint, recordPaperEnvelope } from './knowledgeGraphEngine.ts';
 import { verificationLabel } from '../lib/verificationLabel.ts';
@@ -152,9 +152,9 @@ export function createMissionExecutor(deps: CampaignDeps): MissionExecutor {
     }
 
     recordPaperEnvelope(paper.id, envelopeFingerprint(sim.envelope));
-    saveAgentArmyState(
+    updateAgentArmyState(papers, sim.fabric as never, (latestArmy) =>
       recordArmyTrainingCycle({
-        army,
+        army: latestArmy,
         paper,
         teachResult: teachResult as never,
         mode: sourceReport ? 'full_campaign' : 'auto_evolution',

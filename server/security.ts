@@ -45,8 +45,8 @@ export function buildContentSecurityPolicy(): string {
   const frameAncestors = process.env.CSP_FRAME_ANCESTORS?.trim() || DEFAULT_FRAME_ANCESTORS;
   return [
     "default-src 'self'",
-    `script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ ${PAYPAL_HOSTS}`,
-    `connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com ${PAYPAL_HOSTS}`,
+    `script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://apis.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ ${PAYPAL_HOSTS}`,
+    `connect-src 'self' https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com ${PAYPAL_HOSTS}`,
     `frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com/recaptcha/ ${PAYPAL_HOSTS} https://*.cardinalcommerce.com`,
     "img-src 'self' data: blob: https:",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",

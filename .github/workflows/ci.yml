@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Typecheck, build, rules lint, audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: bun install --frozen-lockfile
+      - run: npx tsc --noEmit
+      - run: npx tsx --test server/*.test.ts
+      - run: npx vite build
+      - name: Production server boots with plain node (as the deploy runs it)
+        # tsx resolves extensionless imports, but `npm start` runs `node server.ts`,
+        # whose type stripping needs every relative import to name its .ts file.
+        run: |
+          NODE_ENV=production PORT=3123 node server.ts > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null http://localhost:3123/; then kill %1; exit 0; fi
+            sleep 1
+          done
+          cat server.log; exit 1
+      - run: npx eslint .
+      - run: bun audit
+
+  python:
+    name: Python tests and CI gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pytest
+      - run: python -m pytest -q python/tests
+      - name: CI gate must not change committed artifacts
+        run: |
+          python scripts/ci_gate.py
+          git diff --exit-code -- artifacts manifest.lock.json lean
+
+  rust:
+    name: Rust build and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/workbench-qpu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --bins
+      - run: cargo test
+
+  lean:
+    name: Lean proofs and Q15 conformance
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lean
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan (toolchain pinned by lean/lean-toolchain)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build every proof and kernel conformance check
+        run: lake build --wfail 2>&1 | tee build.log
+      - name: No theorem may depend on sorry
+        run: |
+          if grep -n "sorryAx" build.log; then
+            echo "A theorem depends on sorryAx" >&2
+            exit 1
+          fi
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

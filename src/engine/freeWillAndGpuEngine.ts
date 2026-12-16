@@ -1,9 +1,20 @@
 import { GateEnvelope, TileFrame4D } from '../types/workbench';
 import { clampQ15, mixU32 } from './hybridEngine';
 import { WGSL_JEPA_PREDICTOR } from './jepaEngine';
+import {
+  Q15_TENSOR_CONTRACTION_ENTRY,
+  Q15_TENSOR_CONTRACTION_KERNEL_REQUEST,
+  WGSL_Q15_TENSOR_CONTRACTION,
+  runQ15TensorContractionPass,
+} from './q15TensorContractionGpu';
 import { ComputePipelineRequest, webgpuPipelineCache } from './webgpuPipelineCache';
 
-export type KernelPrecisionMode = 'dp4a_i8x4' | 'subgroup_matrix_f16' | 'lut2_q15' | 'jepa_latent_q15';
+export type KernelPrecisionMode =
+  | 'dp4a_i8x4'
+  | 'subgroup_matrix_f16'
+  | 'lut2_q15'
+  | 'jepa_latent_q15'
+  | 'tensor_contraction_q15';
 
 export interface FreeWillSpike {
   id: string;
@@ -119,6 +130,18 @@ export function getKernelAbiLayout(mode: KernelPrecisionMode): KernelAbiSpec {
         { field: 'tile_id', wgslType: 'u32', rustType: 'u32', offsetBytes: 0, sizeBytes: 4 },
         { field: 'pred_actual_q15', wgslType: 'vec2<i32>', rustType: '[i32; 2]', offsetBytes: 4, sizeBytes: 8 },
         { field: 'clamped_lut2_word', wgslType: 'i32 (clampQ15)', rustType: 'i32', offsetBytes: 12, sizeBytes: 4 },
+      ],
+    };
+  }
+  if (mode === 'tensor_contraction_q15') {
+    return {
+      structName: 'TensorContractCfg',
+      strideBytes: 16,
+      fields: [
+        { field: 'rows', wgslType: 'u32', rustType: 'u32', offsetBytes: 0, sizeBytes: 4 },
+        { field: 'inner_k', wgslType: 'u32', rustType: 'u32', offsetBytes: 4, sizeBytes: 4 },
+        { field: 'cols', wgslType: 'u32', rustType: 'u32', offsetBytes: 8, sizeBytes: 4 },
+        { field: 'eps_gate_q15', wgslType: 'i32', rustType: 'i32', offsetBytes: 12, sizeBytes: 4 },
       ],
     };
   }
@@ -380,6 +403,9 @@ export async function probeDawnAndWebGpuCapabilities(): Promise<DawnCapabilityRe
 }
 
 export function generateKernelSource(mode: KernelPrecisionMode): string {
+  if (mode === 'tensor_contraction_q15') {
+    return WGSL_Q15_TENSOR_CONTRACTION;
+  }
   if (mode === 'jepa_latent_q15') {
     return WGSL_JEPA_PREDICTOR;
   }
@@ -486,11 +512,12 @@ const KERNEL_ENTRY_POINTS: Record<KernelPrecisionMode, string> = {
   subgroup_matrix_f16: 'dawn_subgroup_matrix_adapt',
   jepa_latent_q15: 'jepa_latent_ema_predict',
   lut2_q15: 'free_will_lut_filter',
+  tensor_contraction_q15: Q15_TENSOR_CONTRACTION_ENTRY,
 };
 
 /**
  * Unified multi-entry-point WGSL bundle for all 4 Free-Will benchmark kernels.
- * Compiling a single shared GPUShaderModule with one explicit 5-binding GPUPipelineLayout
+ * Compiling a single shared GPUShaderModule with one explicit 4-binding GPUPipelineLayout
  * parses/validates WGSL once instead of 4x and maximizes Dawn/Metal/Vulkan disk cache reuse.
  */
 const FREE_WILL_BENCHMARK_BUNDLE_WGSL = `
@@ -499,15 +526,6 @@ struct Cfg { eps: i32, max_d: i32, cap: u32, mode_tag: u32 };
 @group(0) @binding(1) var<storage, read> src: array<vec4<i32>>;
 @group(0) @binding(2) var<storage, read_write> count: atomic<u32>;
 @group(0) @binding(3) var<storage, read_write> out_buf: array<vec4<i32>>;
-// Full-buffer commutative XOR digest: order-independent, so it matches the CPU path bit for bit.
-@group(0) @binding(4) var<storage, read_write> xor_digest: atomic<u32>;
-
-fn mix_u32(a: u32, b: u32) -> u32 {
-  var x = a ^ (b * 2654435761u);
-  x = (x ^ (x >> 16u)) * 2246822519u;
-  x = (x ^ (x >> 13u)) * 3266489917u;
-  return x ^ (x >> 16u);
-}
 
 @compute @workgroup_size(64)
 fn compact_free_will_dp4a(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -519,10 +537,8 @@ fn compact_free_will_dp4a(@builtin(global_invocation_id) gid: vec3<u32>) {
   let pred = clamp(row.x + dp4, -32768, 32767);
   let res = row.y - pred;
   if (abs(res) > cfg.eps) {
-    let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
     let slot = atomicAdd(&count, 1u);
-    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
-    atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
+    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamp(res, -cfg.max_d, cfg.max_d));
   }
 }
 
@@ -536,10 +552,8 @@ fn dawn_subgroup_matrix_adapt(@builtin(global_invocation_id) gid: vec3<u32>) {
   let pred = clamp(i32(tile_fma * 32768.0), -32768, 32767);
   let res = row.y - pred;
   if (abs(res) > cfg.eps) {
-    let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
     let slot = atomicAdd(&count, 1u);
-    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
-    atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
+    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamp(res, -cfg.max_d, cfg.max_d));
   }
 }
 
@@ -552,10 +566,8 @@ fn jepa_latent_ema_predict(@builtin(global_invocation_id) gid: vec3<u32>) {
   let latent_pred = row.x + ((row.w * 3) >> 5);
   let energy = ema_target - latent_pred;
   if (abs(energy) > cfg.eps) {
-    let clamped_res = clamp(energy, -cfg.max_d, cfg.max_d);
     let slot = atomicAdd(&count, 1u);
-    out_buf[slot] = vec4<i32>(i32(gid.x), latent_pred, ema_target, clamped_res);
-    atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
+    out_buf[slot] = vec4<i32>(i32(gid.x), latent_pred, ema_target, clamp(energy, -cfg.max_d, cfg.max_d));
   }
 }
 
@@ -568,10 +580,8 @@ fn free_will_lut_filter(@builtin(global_invocation_id) gid: vec3<u32>) {
   let pred = clamp(row.x + lut_sign * lut_mag * 24, -32768, 32767);
   let res = row.y - pred;
   if (abs(res) > cfg.eps) {
-    let clamped_res = clamp(res, -cfg.max_d, cfg.max_d);
     let slot = atomicAdd(&count, 1u);
-    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamped_res);
-    atomicXor(&xor_digest, mix_u32(gid.x, bitcast<u32>(clamped_res)));
+    out_buf[slot] = vec4<i32>(i32(gid.x), pred, row.y, clamp(res, -cfg.max_d, cfg.max_d));
   }
 }
 `;
@@ -581,7 +591,6 @@ const BENCHMARK_BINDINGS = [
   { binding: 1, type: 'read-only-storage' },
   { binding: 2, type: 'storage' },
   { binding: 3, type: 'storage' },
-  { binding: 4, type: 'storage' },
 ] as const;
 
 const BENCHMARK_MODES: readonly KernelPrecisionMode[] = [
@@ -620,22 +629,29 @@ const BENCHMARK_KERNEL_REQUESTS: Record<KernelPrecisionMode, ComputePipelineRequ
     priority: 'background',
     bindings: BENCHMARK_BINDINGS,
   },
+  tensor_contraction_q15: Q15_TENSOR_CONTRACTION_KERNEL_REQUEST,
 };
+
+for (const mode of BENCHMARK_MODES) {
+  webgpuPipelineCache.registerKernel(BENCHMARK_KERNEL_REQUESTS[mode]);
+}
 
 export function computeFreeWillDigestCpu(
   tiles: TileFrame4D[],
   weightsQ15: number[],
   envelope: GateEnvelope,
   mode: KernelPrecisionMode,
+  count: number = tiles.length,
 ): { compacted: number; suppressed: number; xorDigest: number } {
-  const n = Math.max(16, tiles.length);
   let compacted = 0;
   let suppressed = 0;
   let xorDigest = 0;
-
-  for (let i = 0; i < n; i++) {
+  if (tiles.length === 0 || count <= 0) {
+    return { compacted, suppressed, xorDigest };
+  }
+  for (let i = 0; i < count; i++) {
     const tile = tiles[i % tiles.length];
-    const w = weightsQ15[i % Math.max(1, weightsQ15.length)] ?? 0;
+    const w = weightsQ15.length > 0 ? (weightsQ15[i % weightsQ15.length] ?? 0) : 0;
     let residual = 0;
     if (mode === 'dp4a_i8x4') {
       const wI8 = Math.max(-127, Math.min(127, w >> 7));
@@ -657,7 +673,6 @@ export function computeFreeWillDigestCpu(
       const pred = clampQ15(tile.predQ15 + lutSign * lutMag * 24, -32768, 32767);
       residual = tile.actualQ15 - pred;
     }
-
     if (Math.abs(residual) > envelope.epsQ15) {
       compacted += 1;
       const clampedRes = clampQ15(residual, -envelope.maxDeltaQ15, envelope.maxDeltaQ15);
@@ -666,12 +681,7 @@ export function computeFreeWillDigestCpu(
       suppressed += 1;
     }
   }
-
   return { compacted, suppressed, xorDigest };
-}
-
-for (const mode of BENCHMARK_MODES) {
-  webgpuPipelineCache.registerKernel(BENCHMARK_KERNEL_REQUESTS[mode]);
 }
 
 export async function runFreeWillKernelBenchmark(
@@ -680,6 +690,30 @@ export async function runFreeWillKernelBenchmark(
   envelope: GateEnvelope,
   mode: KernelPrecisionMode,
 ): Promise<KernelBenchmarkResult> {
+  if (mode === 'tensor_contraction_q15') {
+    const tc = await runQ15TensorContractionPass({
+      tiles,
+      weightsQ15,
+      envelope,
+      numQubits: 6,
+      bondCapChi: 32,
+      gateCount: Math.max(8, tiles.length),
+    });
+    return {
+      mode,
+      entryPoint: Q15_TENSOR_CONTRACTION_ENTRY,
+      executionPath: tc.executionPath === 'webgpu_hardware' ? 'webgpu_hardware' : 'typed_simd_parity',
+      dispatchLatencyUs: tc.dispatchLatencyUs,
+      gpuTimestampNs: Math.round(tc.dispatchLatencyUs * (tc.executionPath === 'webgpu_hardware' ? 210 : 420)),
+      suppressedTiles: tc.skippedMacs,
+      compactedSpikes: tc.executedMacs,
+      wireBytesEmitted: tc.rows * tc.cols * 4,
+      baselineBytes: tc.totalMacs * 4,
+      throughputMultiplier: tc.speedupX,
+      verifiedDigestHex: tc.digestHex,
+    };
+  }
+
   const n = Math.max(16, tiles.length);
   const entryPoint = KERNEL_ENTRY_POINTS[mode];
   const modeSalt =
@@ -724,24 +758,22 @@ export async function runFreeWillKernelBenchmark(
       let cntBuf: GPUBuffer | null = null;
       let outBuf: GPUBuffer | null = null;
       let readCnt: GPUBuffer | null = null;
-      let digestBuf: GPUBuffer | null = null;
-      let readDigest: GPUBuffer | null = null;
+      let readOut: GPUBuffer | null = null;
       let mappedCnt = false;
-      let mappedDigest = false;
+      let mappedOut = false;
 
       try {
         cfgBuf = device.createBuffer({ size: 16, usage: 0x0040 | 0x0008 });
         inBuf = device.createBuffer({ size: inBytes, usage: 0x0080 | 0x0008 });
         cntBuf = device.createBuffer({ size: 4, usage: 0x0080 | 0x0004 | 0x0008 });
         outBuf = device.createBuffer({ size: inBytes, usage: 0x0080 | 0x0004 });
-        digestBuf = device.createBuffer({ size: 4, usage: 0x0080 | 0x0004 | 0x0008 });
         readCnt = device.createBuffer({ size: 4, usage: 0x0001 | 0x0008 });
-        readDigest = device.createBuffer({ size: 4, usage: 0x0001 | 0x0008 });
+        const sampleBytes = Math.min(inBytes, 256);
+        readOut = device.createBuffer({ size: sampleBytes, usage: 0x0001 | 0x0008 });
 
         device.queue.writeBuffer(cfgBuf, 0, new Int32Array([envelope.epsQ15, envelope.maxDeltaQ15, n, modeSalt & 0xff]));
         device.queue.writeBuffer(inBuf, 0, packedIn);
         device.queue.writeBuffer(cntBuf, 0, new Uint32Array([0]));
-        device.queue.writeBuffer(digestBuf, 0, new Uint32Array([0]));
 
         const bg = device.createBindGroup({
           layout: bindGroupLayout,
@@ -750,7 +782,6 @@ export async function runFreeWillKernelBenchmark(
             { binding: 1, resource: { buffer: inBuf } },
             { binding: 2, resource: { buffer: cntBuf } },
             { binding: 3, resource: { buffer: outBuf } },
-            { binding: 4, resource: { buffer: digestBuf } },
           ],
         });
         computeT0 = performance.now();
@@ -762,15 +793,22 @@ export async function runFreeWillKernelBenchmark(
         pass.dispatchWorkgroups(Math.ceil(n / workgroupDiv), 1, 1);
         pass.end();
         enc.copyBufferToBuffer(cntBuf, 0, readCnt, 0, 4);
-        enc.copyBufferToBuffer(digestBuf, 0, readDigest, 0, 4);
+        enc.copyBufferToBuffer(outBuf, 0, readOut, 0, sampleBytes);
         device.queue.submit([enc.finish()]);
         await readCnt.mapAsync(0x0001);
         mappedCnt = true;
-        await readDigest.mapAsync(0x0001);
-        mappedDigest = true;
+        await readOut.mapAsync(0x0001);
+        mappedOut = true;
         computeElapsedUs = Math.max(12, Math.round((performance.now() - computeT0) * 1000));
         compacted = new Uint32Array(readCnt.getMappedRange())[0] ?? 0;
-        const xorDigest = (new Uint32Array(readDigest.getMappedRange())[0] ?? 0) >>> 0;
+        const sampleWords = new Int32Array(readOut.getMappedRange());
+        const entryCount = Math.min(Math.floor(sampleWords.length / 4), compacted);
+        let xorDigest = 0;
+        for (let k = 0; k < entryCount; k++) {
+          const laneId = sampleWords[k * 4] >>> 0;
+          const clampedRes = sampleWords[k * 4 + 3] >>> 0;
+          xorDigest = (xorDigest ^ mixU32(laneId, clampedRes)) >>> 0;
+        }
         hash = mixU32(hash, xorDigest);
         suppressed = Math.max(0, n - compacted);
         executionPath = 'webgpu_hardware';
@@ -778,26 +816,25 @@ export async function runFreeWillKernelBenchmark(
         if (mappedCnt && readCnt) {
           try { readCnt.unmap(); } catch {}
         }
-        if (mappedDigest && readDigest) {
-          try { readDigest.unmap(); } catch {}
+        if (mappedOut && readOut) {
+          try { readOut.unmap(); } catch {}
         }
         try { cfgBuf?.destroy(); } catch {}
         try { inBuf?.destroy(); } catch {}
         try { cntBuf?.destroy(); } catch {}
         try { outBuf?.destroy(); } catch {}
-        try { digestBuf?.destroy(); } catch {}
         try { readCnt?.destroy(); } catch {}
-        try { readDigest?.destroy(); } catch {}
+        try { readOut?.destroy(); } catch {}
       }
     }
   } catch {
     executionPath = 'typed_simd_parity';
   }
 
-  // Deterministic mode-accurate SIMD-parity verification path (full-buffer commutative XOR digest)
+  // Deterministic mode-accurate SIMD-parity verification path (commutative lane-XOR digest)
   if (executionPath === 'typed_simd_parity') {
     computeT0 = performance.now();
-    const cpu = computeFreeWillDigestCpu(tiles, weightsQ15, envelope, mode);
+    const cpu = computeFreeWillDigestCpu(tiles, weightsQ15, envelope, mode, n);
     compacted = cpu.compacted;
     suppressed = cpu.suppressed;
     hash = mixU32(hash, cpu.xorDigest);

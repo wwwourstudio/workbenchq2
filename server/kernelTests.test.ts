@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { modelSilentPct, runKernelTests, testableKernels } from '../src/engine/kernelTests.ts';
 import type { PublicKernel } from '../src/engine/kernelsOfTruth.ts';
+import { hubTotals } from '../src/services/useKernelHub.ts';
 
 function kernel(over: Partial<PublicKernel> & { eps: number; pct: number }): PublicKernel {
   return {
@@ -63,4 +64,41 @@ test('only solved Q15 kernels with a regime are testable; no tiles means no pass
   assert.equal(testableKernels([kernel({ eps: 8, pct: 60, domain: 'lean_proof' })]).length, 0);
   const r = runKernelTests([kernel({ eps: 8, pct: 0 })], []);
   assert.equal(r.passed, 0);
+});
+
+test('hubTotals safely handles undefined, null, or non-iterable kernels without throwing', () => {
+  const zero = {
+    solved: 0,
+    open: 0,
+    waitingOnDevice: 0,
+    openBountyCents: 0,
+    openBountyShotsK: 0,
+    awardedCents: 0,
+  };
+  assert.deepEqual(hubTotals(undefined), zero);
+  assert.deepEqual(hubTotals(null), zero);
+  assert.deepEqual(hubTotals({ kernels: undefined, candidates: undefined }), zero);
+  assert.deepEqual(
+    hubTotals({
+      kernels: {} as unknown as PublicKernel[],
+      candidates: 'bad' as unknown as never[],
+    }),
+    zero,
+  );
+  assert.deepEqual(
+    hubTotals({
+      kernels: [
+        { ...kernel({ id: 'open-1', eps: 8, pct: 50, status: 'open' }), bounties: undefined as unknown as [] },
+      ],
+      candidates: [],
+    }),
+    { ...zero, open: 1 },
+  );
+  assert.deepEqual(
+    hubTotals({
+      kernels: new Set([kernel({ id: 'solved-1', eps: 8, pct: 80, status: 'solved' })]),
+      candidates: 'not-a-candidate-list' as unknown as never[],
+    }),
+    { ...zero, solved: 1 },
+  );
 });

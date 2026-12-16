@@ -8,6 +8,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import { buildApiHeaders } from '../lib/authHeaders';
 
 interface ManifestLockPayload {
   ok?: boolean;
@@ -85,7 +86,8 @@ export const FormalProofGraphAuditor: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const resp = await fetch('/api/manifest-lock', { cache: 'no-store' });
+      const headers = await buildApiHeaders();
+      const resp = await fetch('/api/manifest-lock', { cache: 'no-store', headers });
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status} loading /api/manifest-lock`);
       }

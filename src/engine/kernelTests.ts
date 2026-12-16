@@ -41,18 +41,20 @@ export interface KernelTestReport {
 }
 
 /** Kernels that carry a testable regime: solved, Q15 world model, with envelope and silent share. */
-export function testableKernels(kernels: PublicKernel[]): PublicKernel[] {
+export function testableKernels(kernels: PublicKernel[] | null | undefined): PublicKernel[] {
+  if (!Array.isArray(kernels)) return [];
   return kernels.filter(
     (k) =>
+      Boolean(k) &&
       k.status === 'solved' &&
       k.domain === 'q15_world_model' &&
-      k.proof.envelope !== undefined &&
-      typeof k.proof.silentPct === 'number',
+      k.proof?.envelope !== undefined &&
+      typeof k.proof?.silentPct === 'number',
   );
 }
 
-export function modelSilentPct(tiles: KernelTestTile[], epsQ15: number): number {
-  if (tiles.length === 0) return 0;
+export function modelSilentPct(tiles: KernelTestTile[] | null | undefined, epsQ15: number): number {
+  if (!Array.isArray(tiles) || tiles.length === 0) return 0;
   let silent = 0;
   for (const t of tiles) {
     const miss = typeof t.missQ15 === 'number' ? t.missQ15 : t.actualQ15 - t.predQ15;
@@ -61,11 +63,16 @@ export function modelSilentPct(tiles: KernelTestTile[], epsQ15: number): number 
   return Math.round((100 * silent) / tiles.length);
 }
 
-export function runKernelTests(kernels: PublicKernel[], tiles: KernelTestTile[], now = Date.now()): KernelTestReport {
+export function runKernelTests(
+  kernels: PublicKernel[] | null | undefined,
+  tiles: KernelTestTile[] | null | undefined,
+  now = Date.now(),
+): KernelTestReport {
+  const safeTiles = Array.isArray(tiles) ? tiles : [];
   const results: KernelTestResult[] = testableKernels(kernels).map((k) => {
     const env = k.proof.envelope!;
     const targetPct = k.proof.silentPct!;
-    const modelPct = modelSilentPct(tiles, env.epsQ15);
+    const modelPct = modelSilentPct(safeTiles, env.epsQ15);
     return {
       kernelId: k.id,
       title: k.title,
@@ -73,7 +80,7 @@ export function runKernelTests(kernels: PublicKernel[], tiles: KernelTestTile[],
       maxDeltaQ15: env.maxDeltaQ15,
       targetPct,
       modelPct,
-      passed: tiles.length > 0 && modelPct >= targetPct,
+      passed: safeTiles.length > 0 && modelPct >= targetPct,
     };
   });
   const passed = results.filter((r) => r.passed).length;

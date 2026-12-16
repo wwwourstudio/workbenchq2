@@ -831,7 +831,8 @@ export type KnowledgeStudioStage =
   | 'article'
   | 'compiler'
   | 'army'
-  | 'rna';
+  | 'rna'
+  | 'chip';
 
 export interface ChatKnowledgeAttachment {
   kind: 'wiki' | 'report';

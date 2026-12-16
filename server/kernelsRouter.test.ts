@@ -103,9 +103,13 @@ describe('Kernels of Truth registry', () => {
   });
 
   test('hunting marks a kernel in progress', async () => {
-    const { data } = await post('/kot-test-silent90-eps96/hunt', {}, { 'x-wb-session-id': 'session-a' });
+    assert.equal((await post('/kot-test-silent90-eps96/hunt', {}, { 'x-wb-session-id': 'session-a' })).status, 401);
+    signedIn = 'uid-hunter';
+    const { status, data } = await post('/kot-test-silent90-eps96/hunt', {}, { 'x-wb-session-id': 'session-a' });
+    assert.equal(status, 200);
     assert.equal(data.kernel.status, 'in_progress');
     assert.equal(data.kernel.hunters, 1);
+    signedIn = null;
   });
 
   test('bounties need sign-in, are range-checked, and are never charged', async () => {
@@ -131,6 +135,7 @@ describe('Kernels of Truth registry', () => {
   });
 
   test('a forged receipt solves nothing', async () => {
+    signedIn = 'uid-forger';
     const claim = await receiptFor(window(32, 32), 1);
     const forged = [...claim.publicSignals];
     forged[1] = (BigInt(forged[1]) + 1n).toString();
@@ -138,11 +143,14 @@ describe('Kernels of Truth registry', () => {
     assert.equal(res.status, 422);
     const listed = (await (await fetch(base)).json()) as { kernels: { status: string }[] };
     assert.ok(listed.kernels.every((k) => k.status !== 'solved'));
+    signedIn = null;
   });
 
   test('a mostly-noisy window is not a kernel', async () => {
+    signedIn = 'uid-solver';
     const res = await post('/claim', await receiptFor(window(32, 8), 2));
     assert.equal(res.data.outcome, 'not_a_kernel');
+    signedIn = null;
   });
 
   test('a verified receipt solves the matching open kernel, awards its bounties, and the solver picks credit', async () => {
@@ -185,6 +193,7 @@ describe('Kernels of Truth registry', () => {
   });
 
   test('a regime no kernel targets becomes a new discovered kernel, then is known', async () => {
+    signedIn = 'uid-discoverer';
     // At eps 96 the 100%-silent solve above covers every lower bucket, so nothing new is recorded there.
     const covered = await post('/claim', await receiptFor(window(32, 24, 5), 4));
     assert.equal(covered.data.outcome, 'known');
@@ -194,13 +203,14 @@ describe('Kernels of Truth registry', () => {
     assert.equal(res.status, 201);
     assert.equal(res.data.outcome, 'discovered');
     assert.equal(res.data.kernel.fingerprint, 'q15/m384/eps64/silent70');
-    assert.equal(res.data.canUseUsername, false, 'signed-out solvers can only be anonymous');
+    assert.equal(res.data.canUseUsername, true, 'signed-in solvers can pick username credit');
     const again = await post('/claim', await receiptFor(window(32, 24, 9, tight), 6, tight));
     assert.equal(again.data.outcome, 'known');
     // 20 of 32 = 62% at the same clamp and eps: the 70% kernel covers it, so it is not a near-duplicate.
     const weaker = await post('/claim', await receiptFor(window(32, 20, 13, tight), 7, tight));
     assert.equal(weaker.data.outcome, 'known');
     assert.equal(weaker.data.kernel.fingerprint, 'q15/m384/eps64/silent70');
+    signedIn = null;
   });
 
   test('seed targets are out of reach of the default envelope', () => {

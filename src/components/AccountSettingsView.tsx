@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { AddPasskeyButton } from './AddPasskeyButton';
 import { isPasskeyAccount, isVerifiedAccount } from '../lib/accountTrust';
+import { buildApiHeaders } from '../lib/authHeaders';
 import { LocalWorkPanel } from './LocalWorkPanel';
 import { BillingPanel } from './payments/BillingPanel';
 import { GUEST_OWNER_ID } from '../services/localWorkStore';
@@ -149,9 +150,10 @@ async function detectWebAuthnSupport(): Promise<Exclude<WebAuthnSupportState, 'c
 async function probeExternalQpuGateway(node: ConnectedQpuNode): Promise<NodePingResult> {
   const t0 = performance.now();
   try {
+    const headers = await buildApiHeaders();
     const resp = await fetch('/api/qpu/probe', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ providerId: node.providerId }),
     });
     const data = (await resp.json()) as {
@@ -666,43 +668,43 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
           {/* Right Column: Membership, Token Pool & PAYG Top-Ups */}
           <div className="space-y-4 sm:space-y-6 lg:col-span-5">
             <BillingPanel />
-            <div className="rounded-xl border border-white/[0.08] bg-[#181A21]/92 p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="wb-pricing-glass p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
+              <div className="relative z-10 flex items-center justify-between">
                 <h2 className="font-display text-base font-semibold text-white">
                   Membership &amp; Token Pool
                 </h2>
-                <span className="font-mono text-xs text-emphasis">
+                <span className="font-mono text-xs text-[#ff7a3d]">
                   {tierDef.name} · {userProfile.billingCycle}
                 </span>
               </div>
 
-              <div>
+              <div className="relative z-10">
                 <div className="flex justify-between text-xs">
-                  <span className="text-[#8E8E98]">Available tokens (Plan + PAYG)</span>
-                  <span className="font-mono text-cyan-300 tabular-nums">
+                  <span className="text-[#9BA5BD]">Available tokens (Plan + PAYG)</span>
+                  <span className="font-mono text-[#ff7a3d] tabular-nums">
                     {formatTokenCount(availableTokens)} tok
                   </span>
                 </div>
-                <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/[0.07]">
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/[0.08]">
                   <div
-                    className="h-full rounded-full bg-accent-muted transition-all"
+                    className="h-full rounded-full bg-gradient-to-r from-[#ff4d00] to-[#ff854d] transition-all"
                     style={{ width: `${tokenPoolPct}%` }}
                   />
                 </div>
-                <div className="mt-1.5 flex justify-between font-mono text-[10.5px] text-[#6B6B76] tabular-nums">
+                <div className="mt-1.5 flex justify-between font-mono text-[10.5px] text-[#8E98B0] tabular-nums">
                   <span>Plan: {formatTokenCount(userProfile.tokenBalance)}</span>
                   <span>PAYG: {formatTokenCount(userProfile.paygTokenBalance)}</span>
                   <span>Used: {formatTokenCount(userProfile.tokensUsed)}</span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-1 font-mono text-xs tabular-nums">
-                <div className="rounded-lg border border-white/[0.06] bg-[#111319] p-3">
-                  <div className="text-[11px] text-[#6B6B76]">Max 4D Batch Tiles</div>
+              <div className="relative z-10 grid grid-cols-2 gap-3 pt-1 font-mono text-xs tabular-nums">
+                <div className="rounded-lg border border-white/[0.08] bg-[#0B101D]/80 p-3">
+                  <div className="text-[11px] text-[#8E98B0]">Max 4D Batch Tiles</div>
                   <div className="mt-1 text-sm font-semibold text-white">{tierDef.maxTiles}</div>
                 </div>
-                <div className="rounded-lg border border-white/[0.06] bg-[#111319] p-3">
-                  <div className="text-[11px] text-[#6B6B76]">Membership Status</div>
+                <div className="rounded-lg border border-white/[0.08] bg-[#0B101D]/80 p-3">
+                  <div className="text-[11px] text-[#8E98B0]">Membership Status</div>
                   <div className={`mt-1 text-sm font-semibold ${memberActive ? 'text-emerald-400' : 'text-rose-400'}`}>
                     {userProfile.subscriptionStatus === 'trialing'
                       ? trialDaysLeft > 0
@@ -714,11 +716,11 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
               </div>
 
               {/* Membership-Gated PAYG Packs */}
-              <div className="border-t border-white/[0.07] pt-3.5">
+              <div className="relative z-10 border-t border-white/[0.08] pt-3.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-white">Pay-As-You-Go Token Packs</span>
-                  <span className={`font-mono text-[10.5px] ${memberActive ? 'text-emerald-400' : 'text-amber-300'}`}>
-                    {memberActive ? 'Unlocked for Member' : 'Membership Required'}
+                  <span className={`font-mono text-[10.5px] ${memberActive ? 'text-emerald-400' : 'text-[#ff7a3d]'}`}>
+                    {memberActive ? 'Unlocked' : 'Membership Required'}
                   </span>
                 </div>
                 <div className="mt-2 grid grid-cols-3 gap-2">
@@ -732,16 +734,14 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
                         setBuyingPackId(pack.id);
                         void onBuyPaygTokens(pack).finally(() => setBuyingPackId(null));
                       }}
-                      className={`rounded-lg border p-2.5 text-left font-mono transition-colors ${
-                        memberActive
-                          ? 'border-white/[0.12] bg-[#111319] hover:border-accent'
-                          : 'cursor-not-allowed border-white/[0.06] bg-[#111319] opacity-50'
+                      className={`wb-pricing-pack p-2.5 text-left font-mono ${
+                        !memberActive ? 'cursor-not-allowed opacity-55' : ''
                       }`}
                     >
-                      <div className="text-[11px] font-semibold text-white tabular-nums">
+                      <div className="relative z-10 text-[11px] font-semibold text-white tabular-nums">
                         +{formatTokenCount(pack.tokens)}
                       </div>
-                      <div className="mt-0.5 text-[10px] text-emphasis">
+                      <div className="relative z-10 mt-0.5 text-[10px] text-[#ff6e30]">
                         {buyingPackId === pack.id ? 'Adding...' : `$${pack.priceUsd}`}
                       </div>
                     </button>
@@ -749,11 +749,11 @@ export const AccountSettingsView: React.FC<AccountSettingsViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="relative z-10 flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={onOpenPricing}
-                  className="flex-1 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-[#050505] hover:bg-[#E4E4EA]"
+                  className="wb-orange-cta flex-1 rounded-lg px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
                 >
                   {memberActive ? 'Change Tier / View Fees' : 'Start 7-Day Free Trial'}
                 </button>

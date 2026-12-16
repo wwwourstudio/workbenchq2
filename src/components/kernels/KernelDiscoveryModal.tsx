@@ -191,7 +191,7 @@ export const KernelDiscoveryModal: React.FC<Props> = ({ discovery, displayName, 
   return (
     <>
       {origin && <KernelConfetti burstKey={discovery.kernel.id} origin={origin} />}
-      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div className="wb-lightbox-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4" onClick={onClose}>
         <div
           ref={dialogRef}
           tabIndex={-1}
@@ -199,7 +199,7 @@ export const KernelDiscoveryModal: React.FC<Props> = ({ discovery, displayName, 
           aria-modal="true"
           aria-labelledby="kernel-discovery-title"
           onClick={(e) => e.stopPropagation()}
-          className="kot-motion relative max-h-[96dvh] w-full max-w-[380px] overflow-hidden overflow-y-auto rounded-2xl border border-white/[0.1] bg-[#121318] px-5 pb-5 pt-7 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] outline-none motion-safe:animate-[wb-sheet-in_260ms_cubic-bezier(.2,.8,.2,1)]"
+          className="kot-motion wb-lightbox-surface relative max-h-[96dvh] w-full max-w-[380px] overflow-hidden overflow-y-auto rounded-2xl border px-5 pb-5 pt-7 outline-none motion-safe:animate-[wb-sheet-in_260ms_cubic-bezier(.2,.8,.2,1)]"
         >
           {/* One light sweep across the card as it lands. */}
           <span

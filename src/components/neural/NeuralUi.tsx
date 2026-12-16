@@ -56,9 +56,9 @@ export const PanelHeader: React.FC<{
       {step !== undefined && (
         <span
           aria-hidden="true"
-          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#ff4d00]/45 bg-[#ff4d00]/15 font-mono text-[10.5px] font-semibold text-[#ff6e30]"
+          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[#ff4d00]/40 bg-[#ff4d00]/12 font-mono text-[10px] font-semibold text-[#ff6e30]"
         >
-          {step}
+          0{step}
         </span>
       )}
       {icon && step === undefined && <span className="mt-0.5 shrink-0 text-[#ff4d00]">{icon}</span>}
@@ -184,14 +184,14 @@ export const StatusPill: React.FC<{ tone: Tone; children: React.ReactNode; class
   className = '',
 }) => (
   <span
-    className={`inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#111319] px-2 py-0.5 text-[11px] font-medium ${TONE_TEXT[tone]} ${className}`}
+    className={`inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111319] px-2.5 py-1 font-mono text-[11px] font-medium ${TONE_TEXT[tone]} ${className}`}
   >
-    <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${TONE_DOT[tone]}`} />
+    <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-sm ${TONE_DOT[tone]}`} />
     {children}
   </span>
 );
 
-/** Progressive disclosure: closed by default, shows a count/summary on the right. */
+/** Progressive disclosure: smooth grid-template-rows accordion transition. */
 export const Disclosure: React.FC<{
   title: React.ReactNode;
   summary?: React.ReactNode;
@@ -212,17 +212,17 @@ export const Disclosure: React.FC<{
       >
         <span className="flex items-center gap-2 text-[12.5px] font-medium text-[#D6DAE4] group-hover:text-white">
           <ChevronDown
-            className={`h-3.5 w-3.5 text-[#7E8494] transition-transform group-hover:text-[#ff4d00] ${open ? '' : '-rotate-90'}`}
+            className={`h-3.5 w-3.5 text-[#7E8494] transition-transform duration-150 group-hover:text-[#ff4d00] ${open ? '' : '-rotate-90'}`}
           />
           {title}
         </span>
         {summary && <span className="truncate font-mono text-[11px] text-[#7E8494]">{summary}</span>}
       </button>
-      {open && (
-        <div id={id} className="pb-3">
-          {children}
+      <div id={id} className={`wb-disclosure-grid ${open ? 'wb-disclosure-grid--open' : ''}`}>
+        <div>
+          <div className="pb-3">{children}</div>
         </div>
-      )}
+      </div>
     </div>
   );
 };

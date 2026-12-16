@@ -1,6 +1,6 @@
 import React from 'react';
 
-const WORKBENCH_LOGO_SRC = '/assets/aistudio/Untitled_fa079e28.png';
+const WORKBENCH_LOGO_SRC = '/brand/workbenchq-logo.png';
 
 interface WorkBenchLogoProps {
   size?: number;

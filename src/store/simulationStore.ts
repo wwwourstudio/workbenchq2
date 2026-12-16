@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { buildApiHeaders } from '../lib/authHeaders';
 import {
   AbBenchmarkComparison,
   CliRunSpec,
@@ -105,8 +106,12 @@ import {
   applyDynamicsForecast,
   carryOverDynamics,
   createDynamicsPredictor,
+  dynamicsFromPrior,
   type DynamicsPredictorState,
   learnedPeriodTicks,
+  parseDynamicsPrior,
+  type SavedDynamicsPrior,
+  serializeDynamicsPrior,
   updateDynamicsPredictor,
 } from '../engine/dynamicsPredictor';
 import {
@@ -122,6 +127,35 @@ import {
 
 /** localStorage slot for the last Universe Gym run (results only, never raw work). */
 const UNIVERSE_GYM_SLOT = 'wb_universe_gym_v1';
+/** localStorage slot for the rhythm predictor the Gym trained (coefficients only, no tile data). */
+const DYNAMICS_PRIOR_SLOT = 'wb_dynamics_prior_v1';
+
+function loadDynamicsPrior(): SavedDynamicsPrior | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : parseDynamicsPrior(localStorage.getItem(DYNAMICS_PRIOR_SLOT));
+  } catch {
+    return null;
+  }
+}
+
+function saveDynamicsPrior(state: DynamicsPredictorState): SavedDynamicsPrior | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = serializeDynamicsPrior(state);
+    localStorage.setItem(DYNAMICS_PRIOR_SLOT, raw);
+    return parseDynamicsPrior(raw);
+  } catch {
+    return null;
+  }
+}
+
+function clearSavedDynamicsPrior(): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(DYNAMICS_PRIOR_SLOT);
+  } catch {
+    /* storage blocked */
+  }
+}
 
 function loadGymRecord(): { runs: UniverseGymRun[]; links: UniverseLink[]; savedAt: number | null } {
   try {
@@ -331,14 +365,28 @@ export interface DynamicsPredictorSummary {
   coeffs: number[];
   samples: number;
   periodTicks: number | null;
+  /** The Gym-trained prior kept on this device, and whether new universes start from it. */
+  prior?: { savedAt: number; samples: number; periodTicks: number | null; inUse: boolean } | null;
 }
 
-function summarizeDynamics(d: DynamicsPredictorState): DynamicsPredictorSummary {
+function summarizeDynamics(
+  d: DynamicsPredictorState,
+  prior: SavedDynamicsPrior | null = null,
+  usePrior = true,
+): DynamicsPredictorSummary {
   return {
     enabled: d.enabled,
     coeffs: d.coeffs.map((c) => Number(c.toFixed(3))),
     samples: d.samples,
     periodTicks: learnedPeriodTicks(d),
+    prior: prior
+      ? {
+          savedAt: prior.savedAt,
+          samples: prior.samples,
+          periodTicks: learnedPeriodTicks(dynamicsFromPrior(prior)),
+          inUse: usePrior,
+        }
+      : null,
   };
 }
 
@@ -384,7 +432,11 @@ class SimulationStore {
   private failureSamples: Float32Array = new Float32Array(0);
   private anchorMap = new Map<number, number>();
   private anchorSet = new Set<number>();
-  private dynamics: DynamicsPredictorState = createDynamicsPredictor(true);
+  private dynamicsPrior: SavedDynamicsPrior | null = loadDynamicsPrior();
+  private useDynamicsPrior = true;
+  private dynamics: DynamicsPredictorState = this.dynamicsPrior
+    ? dynamicsFromPrior(this.dynamicsPrior, true)
+    : createDynamicsPredictor(true);
   private timerId: number | null = null;
   private jepaUnsub: (() => void) | null = null;
   private lastAppliedThrottleMs = 320;
@@ -561,7 +613,7 @@ class SimulationStore {
       universeGymProgress: 0,
       surpriseFrames: [],
       surpriseHistory: [],
-      dynamicsPredictor: summarizeDynamics(createDynamicsPredictor(true)),
+      dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
       openAiMathCorpus: {
         totalIndexedFiles: 0,
         ingestedFilesCount: 0,
@@ -1132,7 +1184,7 @@ class SimulationStore {
       if (rawMiss) this.dynamics = updateDynamicsPredictor(this.dynamics, rawMiss);
 
       this.patch({
-        dynamicsPredictor: summarizeDynamics(this.dynamics),
+        dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
         surpriseFrames,
         surpriseHistory,
         freeWillState: nextState,
@@ -1273,16 +1325,53 @@ class SimulationStore {
 
   /** Load a seeded universe (its regime, drift, crosstalk and hidden laws); null restores defaults. */
   setDynamicsPredictorEnabled = (enabled: boolean): void => {
-    this.dynamics = createDynamicsPredictor(enabled);
-    this.patch({ dynamicsPredictor: summarizeDynamics(this.dynamics), surpriseHistory: [] });
-    this.onToast?.(enabled ? 'Rhythm predictor on: learning this universe from scratch' : 'Rhythm predictor off');
+    this.dynamics =
+      enabled && this.useDynamicsPrior && this.dynamicsPrior
+        ? dynamicsFromPrior(this.dynamicsPrior, true)
+        : createDynamicsPredictor(enabled);
+    this.patch({
+      dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
+      surpriseHistory: [],
+    });
+    this.onToast?.(enabled ? 'Rhythm predictor on: learning this universe' : 'Rhythm predictor off');
+  };
+
+  setUseDynamicsPrior = (use: boolean): void => {
+    this.useDynamicsPrior = use;
+    this.dynamics =
+      this.dynamics.enabled && use && this.dynamicsPrior
+        ? dynamicsFromPrior(this.dynamicsPrior, true)
+        : createDynamicsPredictor(this.dynamics.enabled);
+    this.patch({
+      dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
+      surpriseHistory: [],
+    });
+    this.onToast?.(use ? 'New universes will start from the saved Gym prior' : 'New universes will learn from scratch');
+  };
+
+  clearDynamicsPrior = (): void => {
+    this.dynamicsPrior = null;
+    clearSavedDynamicsPrior();
+    this.dynamics = createDynamicsPredictor(this.dynamics.enabled);
+    this.patch({
+      dynamicsPredictor: summarizeDynamics(this.dynamics, null, this.useDynamicsPrior),
+      surpriseHistory: [],
+    });
+    this.onToast?.('Forgot saved Gym prior');
   };
 
   loadUniverse = (seed: number | null, opts: { quiet?: boolean } = {}): UniverseSpec | null => {
-    // A new universe starts with a fresh rhythm predictor, so gym results are honest per universe.
-    this.dynamics = createDynamicsPredictor(this.dynamics.enabled);
+    this.dynamics =
+      !opts.quiet && this.dynamics.enabled && this.useDynamicsPrior && this.dynamicsPrior
+        ? dynamicsFromPrior(this.dynamicsPrior, true)
+        : createDynamicsPredictor(this.dynamics.enabled);
     if (seed === null) {
-      this.patch({ universe: null, surpriseFrames: [], surpriseHistory: [] });
+      this.patch({
+        universe: null,
+        surpriseFrames: [],
+        surpriseHistory: [],
+        dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
+      });
       if (!opts.quiet) this.onToast?.('Back to the default universe');
       return null;
     }
@@ -1402,9 +1491,15 @@ class SimulationStore {
         });
         this.patch({ universeGymRuns: [...runs] });
       }
+      if (enabled && shared.samples >= 3) {
+        this.dynamicsPrior = saveDynamicsPrior(shared);
+      }
       const universeLinks = linkUniverses(runs.map((r) => ({ seed: r.seed, signature: r.signature })));
-      this.patch({ universeLinks });
-      this.patch({ universeGymSavedAt: saveGymRecord(runs, universeLinks) });
+      this.patch({
+        universeLinks,
+        universeGymSavedAt: saveGymRecord(runs, universeLinks),
+        dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
+      });
       this.onToast?.(
         `Universe Gym finished: ${runs.length} universes, ${universeLinks.length} ER=EPR link${universeLinks.length === 1 ? '' : 's'}`,
       );
@@ -2364,9 +2459,10 @@ class SimulationStore {
             ? window.setTimeout(() => ctrl.abort(), 2200)
             : null;
         try {
+          const headers = await buildApiHeaders();
           const resp = await fetch('/api/qpu/probe', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({ providerId }),
             signal: ctrl?.signal,
           });
@@ -3423,9 +3519,10 @@ class SimulationStore {
     try {
       let paths = opts.paths ?? [];
       let total = prev.totalIndexedFiles;
+      const apiHeaders = await buildApiHeaders();
       if (paths.length === 0) {
         const qs = new URLSearchParams({ kind: opts.kind ?? 'all', area: opts.area ?? 'all', limit: String(Math.min(20, opts.limit ?? 8)) });
-        const cat = (await (await fetch(`/api/openai-math/catalog?${qs}`)).json()) as { items?: Array<{ path: string }>; summary?: { totalLeanFiles: number }; error?: string };
+        const cat = (await (await fetch(`/api/openai-math/catalog?${qs}`, { headers: apiHeaders })).json()) as { items?: Array<{ path: string }>; summary?: { totalLeanFiles: number }; error?: string };
         if (!cat.items) throw new Error(cat.error ?? 'Catalog unavailable');
         paths = cat.items.map((i) => i.path);
         total = cat.summary?.totalLeanFiles ?? total;
@@ -3437,7 +3534,7 @@ class SimulationStore {
       let sorry = 0;
       const areas = new Set(prev.trainedAreas);
       for (const p of [...new Set(paths)].slice(0, 20)) {
-        const res = await fetch(`/api/openai-math/file?path=${encodeURIComponent(p)}`);
+        const res = await fetch(`/api/openai-math/file?path=${encodeURIComponent(p)}`, { headers: apiHeaders });
         if (!res.ok) continue;
         const f = (await res.json()) as { path: string; moduleName: string; area: string; sorryCount: number; declarations: unknown[]; q15TrajectoryMatrix: number[][] };
         for (let i = 0; i + 1 < f.q15TrajectoryMatrix.length; i++) frames.push({ stateQ15: f.q15TrajectoryMatrix[i], targetQ15: f.q15TrajectoryMatrix[i + 1] });
@@ -3535,9 +3632,10 @@ class SimulationStore {
     };
 
     try {
+      const headers = await buildApiHeaders();
       const resp = await fetch('/api/jepa-shard', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload),
       });
       const json = (await resp.json()) as Record<string, unknown>;

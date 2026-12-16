@@ -65,13 +65,17 @@ import { TOKEN_FEE_SCHEDULE } from '../config/tiers';
 import {
   compileAndRepairLeanApi,
   draftVerifyAndTeachPaper,
+  fetchLeanTheoremGraphApi,
   formatPaperBibTeX,
   formatPaperMarkdown,
   generateArticleQaEntry,
   JepaTeachResult,
   LeanCompileRepairResponse,
+  LeanGraphStatusSummary,
+  parseEnvelopeFromPaperWitness,
   processLocalWikiChat,
   sortWikiPapers,
+  synthesizeBenchmarkQasmFromPaper,
   WIKI_DOMAIN_META,
   WIKI_DOMAINS,
 } from '../engine/leanWikiEngine';
@@ -83,9 +87,11 @@ import {
   findRelatedWikiArticles,
   loadAgentArmyState,
   recordArmyTrainingCycle,
-  saveAgentArmyState,
   scaleAgentArmyBattalions,
   selectWeakestWikiDomain,
+  subscribeAgentArmyState,
+  toggleAgentDivisionActive,
+  updateAgentArmyState,
   WikiAgentArmyState,
 } from '../engine/wikiAgentArmyEngine';
 import {
@@ -94,6 +100,7 @@ import {
   extractShaFromMarkdown,
   extractTheoremNameFromMarkdown,
   findPublishedPaperForReport,
+  findSourceReportForPaper,
   formalizeSourceToWikiPaper,
   KNOWLEDGE_REPORT_TEMPLATES,
   KNOWLEDGE_RESEARCH_PRESETS,
@@ -129,6 +136,7 @@ import {
   loadEnvelopeRecords,
   recordPaperEnvelope,
   scoreClaims,
+  subscribeEnvelopeRecords,
 } from '../engine/knowledgeGraphEngine';
 import { Disclosure } from './neural/NeuralUi';
 import type { RnaOrganismId } from '../engine/rnaDesignEngine';
@@ -162,6 +170,7 @@ export interface KnowledgeStudioViewProps {
   onShowToast: (msg: string) => void;
   onBillTokenAction?: (action: TokenActionKey) => Promise<boolean>;
   onLoadQasmToComposer: (qasm: string) => void;
+  onApplyEnvelope?: (patch: Partial<GateEnvelope>) => void;
   // Shared Studio Chat bridge
   chatMessages: LocalChatMessage[];
   chatStreaming: boolean;
@@ -246,6 +255,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
   onShowToast,
   onBillTokenAction,
   onLoadQasmToComposer,
+  onApplyEnvelope,
   chatMessages,
   chatStreaming,
   onSendGroundedChat,
@@ -273,6 +283,9 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
   // Right Docked Copilot & Inspector state
   const [rightDockOpen, setRightDockOpen] = useState(true);
   const [mobileDockOpen, setMobileDockOpen] = useState(false);
+  const [isXlDesktop, setIsXlDesktop] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1280,
+  );
   const [rightTab, setRightTab] = useState<'copilot' | 'inspector'>('copilot');
   const [copilotMode, setCopilotMode] = useState<'studio_chat' | 'followup' | 'local_q15'>('studio_chat');
   const [copilotInput, setCopilotInput] = useState('');
@@ -295,9 +308,11 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
   // Article Reader state
   const [showProofCode, setShowProofCode] = useState(false);
+  const [showRepairTrace, setShowRepairTrace] = useState(false);
   const [expandedQaIds, setExpandedQaIds] = useState<Record<string, boolean>>({});
   const [articleQuestion, setArticleQuestion] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [leanGraphStatus, setLeanGraphStatus] = useState<LeanGraphStatusSummary | null>(null);
 
   // AGI Agent Army & Continuous Self-Writing state
   const [army, setArmy] = useState<WikiAgentArmyState>(() => loadAgentArmyState(papers, fabric));
@@ -525,10 +540,20 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
     return findRelatedWikiArticles(activePaper, papers);
   }, [activePaper, papers]);
 
+  const sourceReportForActivePaper = useMemo(() => {
+    if (!activePaper) return null;
+    return findSourceReportForPaper(activePaper, savedReports, lineage);
+  }, [activePaper, savedReports, lineage]);
+
+  const activePaperWitnessEnvelope = useMemo(() => {
+    if (!activePaper) return null;
+    return parseEnvelopeFromPaperWitness(activePaper);
+  }, [activePaper]);
+
   /** Remember which envelope an article was certified under, for re-verification. */
   const markCertified = useCallback(
-    (paperId: string) => {
-      setEnvelopeRecords(recordPaperEnvelope(paperId, envelopeFingerprint(envelope)));
+    (paperId: string, overrideEnvelope?: GateEnvelope) => {
+      setEnvelopeRecords(recordPaperEnvelope(paperId, envelopeFingerprint(overrideEnvelope ?? envelope)));
     },
     [envelope],
   );
@@ -543,6 +568,14 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
     [onShowToast],
   );
 
+  const applyArmyUpdate = useCallback(
+    (updater: (prev: WikiAgentArmyState) => WikiAgentArmyState) => {
+      const next = updateAgentArmyState(papers, fabric, updater);
+      setArmy(next);
+    },
+    [papers, fabric],
+  );
+
   // Autonomous Verified Paper Drafting (Agent Army / Local Q15 command)
   const triggerAutonomousPaperWrite = useCallback(
     async (opts?: {
@@ -552,7 +585,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
       /** Mission control reports its own progress, so skip the toast + stage jump. */
       silent?: boolean;
     }) => {
-      if (draftingRef.current) return null;
+      if (draftingRef.current || agentArmyRunner.getSnapshot().running) return null;
       draftingRef.current = true;
       setIsDrafting(true);
       setDraftStage('Synthesizing Pure Lean 4 Core candidate…');
@@ -591,7 +624,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
         setDraftStage('Distilling verified proof into JEPA & publishing…');
         await onPublishPaper(result.paper);
         markCertified(result.paper.id);
-        setArmy((prev) =>
+        applyArmyUpdate((prev) =>
           recordArmyTrainingCycle({
             army: prev,
             paper: result.paper!,
@@ -624,6 +657,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
       onTeachJepa,
       onPublishPaper,
       markCertified,
+      applyArmyUpdate,
       onSelectPaperId,
       onChangeStage,
       onShowToast,
@@ -640,7 +674,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
       domain?: WikiDomainId;
       reportId?: string;
     }) => {
-      if (draftingRef.current) return null;
+      if (draftingRef.current || agentArmyRunner.getSnapshot().running) return null;
       const label =
         opts.mode === 'rna' && rnaDesignLabel
           ? rnaDesignLabel
@@ -658,7 +692,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
   /** Take the next item off the standing work list and run it. */
   const runNextQueuedMission = useCallback(async () => {
-    if (draftingRef.current) return false;
+    if (draftingRef.current || agentArmyRunner.getSnapshot().running) return false;
     return agentArmyRunner.runNext();
   }, []);
 
@@ -692,8 +726,8 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
       priority: 'high' | 'normal',
       source: MissionSource,
     ) => {
-      agentArmyRunner.enqueue({ topic, domain, reason, priority, source });
-      onShowToast('Queued for the army.');
+      const added = agentArmyRunner.enqueue({ topic, domain, reason, priority, source });
+      onShowToast(added ? 'Queued for the army.' : 'Already in the standing work list.');
     },
     [onShowToast],
   );
@@ -741,6 +775,116 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
       setReverifying(false);
     }
   }, [reverifying, staleness.stale, markCertified, onUpdatePaper, onShowToast]);
+
+  const handleReverifySinglePaper = useCallback(
+    async (paper: WikiPaperDoc) => {
+      if (reverifying) return;
+      setReverifying(true);
+      try {
+        const res = await compileAndRepairLeanApi({
+          theoremName: paper.theoremName,
+          leanSource: paper.leanSource,
+          witnessSource: paper.witnessSource,
+          maxIterations: 5,
+          domain: paper.domain,
+        });
+        if (res.verified && res.axiomTier === 'tier1') {
+          markCertified(paper.id);
+          onUpdatePaper({
+            ...paper,
+            leanSource: (res.repairedLeanSource || paper.leanSource).slice(0, 12000),
+            witnessSource: (res.repairedWitnessSource || paper.witnessSource).slice(0, 6000),
+            statementSha256: (res.statementSha256 || paper.statementSha256).slice(0, 128),
+            compilerMode: res.compilerMode,
+            repairIterations: Math.max(0, Math.min(10, res.repairIterations)),
+            repairLog: res.repairLog.slice(0, 8),
+            updatedAtMs: Date.now(),
+          });
+          onShowToast(`Verified "${paper.theoremName}" (${res.compilerMode}, ${res.compileDurationMs}ms)`);
+        } else {
+          onShowToast('Verification gate flagged an issue — inspect in Lean Studio.');
+        }
+      } finally {
+        setReverifying(false);
+      }
+    },
+    [reverifying, markCertified, onUpdatePaper, onShowToast],
+  );
+
+  const handleDownloadPaperLean = useCallback(
+    (paper: WikiPaperDoc) => {
+      const content = [
+        `-- ${paper.title}`,
+        `-- SHA-256: ${paper.statementSha256}`,
+        '',
+        paper.leanSource,
+        '',
+        paper.witnessSource,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(paper.theoremName || 'verified_theorem').replace(/[^a-zA-Z0-9_-]/g, '_')}.lean`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onShowToast(`Downloaded ${paper.theoremName}.lean`);
+    },
+    [onShowToast],
+  );
+
+  const handleSendPaperToCompiler = useCallback(
+    (paper: WikiPaperDoc) => {
+      const extracted = extractQasmFromMarkdown(formatPaperMarkdown(paper));
+      const qasm = extracted ?? synthesizeBenchmarkQasmFromPaper(paper, envelope);
+      onLoadQasmToComposer(qasm);
+      onNavigate('compiler');
+      onShowToast(
+        extracted
+          ? 'Loaded embedded circuit into the Compiler.'
+          : `Synthesized ${WIKI_DOMAIN_META[paper.domain].shortLabel} OpenQASM 3.0 benchmark for Compiler.`,
+      );
+    },
+    [envelope, onLoadQasmToComposer, onNavigate, onShowToast],
+  );
+
+  const handleApplyPaperEnvelope = useCallback(
+    (paper: WikiPaperDoc) => {
+      const parsed = parseEnvelopeFromPaperWitness(paper);
+      if (!parsed || !onApplyEnvelope) {
+        onShowToast('No ShardEnvelope witness parameters found in this proof.');
+        return;
+      }
+      onApplyEnvelope({
+        epsQ15: parsed.epsQ15,
+        maxSqErrQ15: parsed.maxSqErrQ15,
+        minMarginQ15: parsed.minMarginQ15,
+        clampAlphaQ15: parsed.clampAlphaQ15,
+        subEpsDriftCapQ15: parsed.subEpsDriftCapQ15,
+        maxResyncTicks: parsed.maxResyncTicks,
+      });
+      markCertified(paper.id, { ...envelope, ...parsed });
+      onShowToast(
+        `Applied ${paper.theoremName} envelope (eps=${parsed.epsQ15}, alpha=${parsed.clampAlphaQ15})`,
+      );
+    },
+    [envelope, markCertified, onApplyEnvelope, onShowToast],
+  );
+
+  const handleHardenPaper = useCallback(
+    (paper: WikiPaperDoc) => {
+      queueMission(
+        `Harden and extend ${paper.theoremName}: tighter Q15 stability bounds & counter-examples`,
+        paper.domain,
+        `Hardening "${paper.title.slice(0, 64)}"`,
+        'high',
+        'manual',
+      );
+    },
+    [queueMission],
+  );
 
   // --- RNA Lab hand-offs ---
   const handleResearchConstruct = useCallback(
@@ -836,8 +980,25 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
   }, [digest]);
 
   useEffect(() => {
-    saveAgentArmyState(army);
-  }, [army]);
+    setArmy(loadAgentArmyState(papers, fabric));
+    const unsubArmy = subscribeAgentArmyState(setArmy);
+    const unsubEnv = subscribeEnvelopeRecords(setEnvelopeRecords);
+    return () => {
+      unsubArmy();
+      unsubEnv();
+    };
+  }, [papers, fabric]);
+
+  useEffect(() => {
+    if (!userProfile?.uid) return;
+    let cancelled = false;
+    void fetchLeanTheoremGraphApi().then((status) => {
+      if (!cancelled && status) setLeanGraphStatus(status);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile?.uid]);
 
   // Keyboard `/` focuses Unified Library search
   useEffect(() => {
@@ -945,7 +1106,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
         ? linkReportToWikiPaper(sess.interactionId, result.paper.id)
         : nextLineage;
       setLineage(nextLineage2);
-      setArmy((prev) =>
+      applyArmyUpdate((prev) =>
         recordArmyTrainingCycle({
           army: prev,
           paper: result.paper!,
@@ -1039,7 +1200,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
         };
         await onPublishPaper(paper);
         markCertified(paper.id);
-        setArmy((prev) =>
+        applyArmyUpdate((prev) =>
           recordArmyTrainingCycle({
             army: prev,
             paper,
@@ -1406,11 +1567,11 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void onDeleteReport(entry.report.id)}
-                        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#6F7484] opacity-75 transition-opacity hover:bg-white/[0.06] hover:text-rose-400 md:opacity-0 md:group-hover:opacity-100"
+                        className="mt-0.5 flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded text-[#6F7484] opacity-80 transition-opacity hover:bg-white/[0.06] hover:text-rose-400 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
                         title="Delete research report"
                         aria-label={`Delete ${entry.title}`}
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   );
@@ -1457,11 +1618,11 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void onDeletePaper(p.id)}
-                        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#6F7484] opacity-75 transition-opacity hover:bg-white/[0.06] hover:text-rose-400 md:opacity-0 md:group-hover:opacity-100"
+                        className="mt-0.5 flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded text-[#6F7484] opacity-80 transition-opacity hover:bg-white/[0.06] hover:text-rose-400 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
                         title="Delete paper"
                         aria-label={`Delete ${p.title}`}
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
@@ -1556,7 +1717,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
       {/* Quiet Sync & Quick Draft Footer */}
       <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] px-3.5 py-2.5 font-mono text-[10.5px] text-[#8C919F]">
-        <span>{cloudSynced ? 'Firestore synced' : 'Local vault active'}</span>
+        <span>{cloudSynced ? 'Local vault · Signed in' : 'Local vault active'}</span>
         <button
           type="button"
           disabled={isDrafting}
@@ -1607,7 +1768,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
           <button
             type="button"
             onClick={() => (isMobileDrawer ? setMobileDockOpen(false) : setRightDockOpen(false))}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] text-[#8C919F] hover:text-white"
+            className="flex min-h-[38px] min-w-[38px] sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] text-[#8C919F] hover:text-white"
             title="Collapse Copilot & Inspector"
             aria-label="Collapse Copilot & Inspector"
           >
@@ -1616,7 +1777,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
         </div>
 
         {rightTab === 'copilot' ? (
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {/* Active Grounded Context Line */}
             <div className="border-b border-white/[0.07] bg-[#161922] px-3 py-2">
               <div className="flex items-center justify-between gap-2">
@@ -1709,7 +1870,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                     chatMessages.slice(-12).map((m) => (
                       <div
                         key={m.id}
-                        className={`rounded-lg border px-2.5 py-2 text-[12px] leading-relaxed ${
+                        className={`min-w-0 overflow-hidden rounded-lg border px-2.5 py-2 text-[12px] leading-relaxed ${
                           m.role === 'user'
                             ? 'ml-4 border-line-strong bg-tint text-white'
                             : 'mr-2 border-white/[0.08] bg-[#181B24] text-[#E4E6EE]'
@@ -1718,7 +1879,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         <div className="mb-1 font-mono text-[10px] text-[#8C919F]">
                           {m.role === 'user' ? 'You' : 'WorkBenchQ Studio Chat'}
                         </div>
-                        <div className="max-h-[260px] overflow-y-auto">
+                        <div className="max-h-[260px] min-w-0 overflow-y-auto">
                           <MarkdownRenderer
                             markdown={m.content.replace(/\[\[WB_[A-Z_]+:[\s\S]*?\]\]/g, '').trim() || 'Synthesizing…'}
                             compact
@@ -1741,7 +1902,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                     research.followups.map((turn) => (
                       <div
                         key={turn.id}
-                        className={`rounded-lg border px-2.5 py-2 text-[12px] ${
+                        className={`min-w-0 overflow-hidden rounded-lg border px-2.5 py-2 text-[12px] ${
                           turn.role === 'user'
                             ? 'ml-4 border-line-strong bg-tint text-white'
                             : turn.error
@@ -1761,7 +1922,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   {localMessages.map((msg) => (
                     <div
                       key={msg.id}
-                      className={`rounded-lg border px-2.5 py-2 text-[12px] ${
+                      className={`min-w-0 overflow-hidden rounded-lg border px-2.5 py-2 text-[12px] ${
                         msg.role === 'user'
                           ? 'ml-4 border-line-strong bg-tint text-white'
                           : 'mr-2 border-white/[0.08] bg-[#181B24] text-[#E4E6EE]'
@@ -1780,8 +1941,9 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                                 onClick={() => {
                                   onSelectPaperId(refP.id);
                                   onChangeStage('article');
+                                  if (isMobileDrawer) setMobileDockOpen(false);
                                 }}
-                                className="font-mono text-[10.5px] text-cyan-300 underline-offset-2 hover:underline"
+                                className="max-w-full truncate text-left font-mono text-[10.5px] text-cyan-300 underline-offset-2 hover:underline"
                               >
                                 {refP.theoremName}
                               </button>
@@ -1819,13 +1981,13 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       ? 'Ask Research follow-up…'
                       : 'Local Q15 command (0 tokens)…'
                   }
-                  className="max-h-[96px] flex-1 resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-white placeholder-[#767B8A] focus:outline-none"
+                  className="max-h-[96px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1 text-[12.5px] text-white placeholder-[#767B8A] focus:outline-none"
                 />
                 {copilotMode === 'studio_chat' && chatStreaming ? (
                   <button
                     type="button"
                     onClick={onStopChatStreaming}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-white text-[#0B0C10]"
+                    className="flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-md bg-white text-[#0B0C10]"
                     aria-label="Stop response"
                   >
                     <Square className="h-3 w-3 fill-current" />
@@ -1876,7 +2038,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       : 'Ready for Tier-1 Lean Certification'}
                   </div>
                   {activeReportThm && (
-                    <div className="font-mono text-[11px] text-cyan-300">{activeReportThm}</div>
+                    <div className="break-all font-mono text-[11px] text-cyan-300">{activeReportThm}</div>
                   )}
                   {activeReportSha && (
                     <div className="truncate font-mono text-[10px] text-[#7D8291]">
@@ -2008,19 +2170,58 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                     <div className="truncate">
                       SHA-256: {activePaper.statementSha256.slice(0, 22)}…
                     </div>
-                    <div>Verifier: {activePaper.compilerMode}</div>
+                    <div>
+                      Verifier: {activePaper.compilerMode}
+                      {leanGraphStatus
+                        ? ` · ${leanGraphStatus.lakeAvailable ? 'lake ready' : 'AST engine'}${
+                            leanGraphStatus.theoremsCount > 0
+                              ? ` (${leanGraphStatus.theoremsCount} graph nodes)`
+                              : ''
+                          }`
+                        : ''}
+                    </div>
+                    {sourceReportForActivePaper && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          knowledgeResearchStore.loadSavedReport(sourceReportForActivePaper);
+                          onChangeStage('research');
+                        }}
+                        className="mt-0.5 inline-flex items-center gap-1 font-sans text-[11px] font-medium text-emphasis hover:text-white"
+                      >
+                        <ArrowRight className="h-3 w-3" />
+                        <span className="truncate">Source: {sourceReportForActivePaper.title}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                {/* Live GateEnvelope Reference */}
-                <div className="space-y-1.5 border-b border-white/[0.08] pb-3.5">
-                  <div className="font-mono text-[10.5px] text-[#8C919F]">Active Workspace Envelope</div>
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-[#C8CDD8]">
-                    <span>epsQ15: {envelope.epsQ15}</span>
-                    <span>maxDelta: {envelope.maxDeltaQ15}</span>
-                    <span>resync: {envelope.maxResyncTicks}t</span>
-                    <span>batchW: {envelope.batchWindowTicks}t</span>
+                {/* Live GateEnvelope Reference & Witness Sync */}
+                <div className="space-y-2 border-b border-white/[0.08] pb-3.5">
+                  <div className="flex items-center justify-between font-mono text-[10.5px] text-[#8C919F]">
+                    <span>{activePaperWitnessEnvelope ? 'Proven vs Live Envelope' : 'Active Workspace Envelope'}</span>
                   </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-[#C8CDD8]">
+                    <span>
+                      epsQ15: {activePaperWitnessEnvelope?.epsQ15 ?? envelope.epsQ15}
+                      {activePaperWitnessEnvelope && activePaperWitnessEnvelope.epsQ15 !== envelope.epsQ15
+                        ? ` (live ${envelope.epsQ15})`
+                        : ''}
+                    </span>
+                    <span>alpha: {activePaperWitnessEnvelope?.clampAlphaQ15 ?? envelope.clampAlphaQ15 ?? 12288}</span>
+                    <span>resync: {activePaperWitnessEnvelope?.maxResyncTicks ?? envelope.maxResyncTicks}t</span>
+                    <span>maxSq: {activePaperWitnessEnvelope?.maxSqErrQ15 ?? envelope.maxSqErrQ15 ?? 2048}</span>
+                  </div>
+                  {activePaperWitnessEnvelope && onApplyEnvelope && (
+                    <button
+                      type="button"
+                      onClick={() => handleApplyPaperEnvelope(activePaper)}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.08] px-3 py-1.5 text-[11.5px] font-medium text-emerald-300 transition-colors hover:border-emerald-400/50 hover:bg-emerald-500/15"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>Apply Witness Envelope</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Quick Actions */}
@@ -2031,7 +2232,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                     className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-control px-3 py-2 text-xs font-medium text-white hover:bg-accent"
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
-                    <span>Cite & Discuss in Chat</span>
+                    <span>Cite in Chat</span>
                   </button>
                   <button
                     type="button"
@@ -2046,8 +2247,49 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                     className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#181B24] px-3 py-2 text-xs font-medium text-[#D4D6DF] hover:border-white/25 hover:text-white"
                   >
                     <Wrench className="h-3.5 w-3.5 text-emphasis" />
-                    <span>Edit Proof in Lean Studio</span>
+                    <span>Open in Lean Studio</span>
                   </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSendPaperToCompiler(activePaper)}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11.5px] font-medium text-[#D4D6DF] hover:border-white/25 hover:text-white"
+                    >
+                      <Cpu className="h-3.5 w-3.5 text-cyan-300" />
+                      <span>Compiler</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reverifying}
+                      onClick={() => void handleReverifySinglePaper(activePaper)}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11.5px] font-medium text-[#D4D6DF] hover:border-white/25 hover:text-white disabled:opacity-50"
+                    >
+                      {reverifying ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      <span>Re-verify</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleHardenPaper(activePaper)}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11.5px] font-medium text-[#D4D6DF] hover:border-white/25 hover:text-white"
+                    >
+                      <Swords className="h-3.5 w-3.5 text-emphasis" />
+                      <span>Harden</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPaperLean(activePaper)}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B24] px-2.5 py-1.5 text-[11.5px] font-medium text-[#D4D6DF] hover:border-white/25 hover:text-white"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>.lean</span>
+                    </button>
+                  </div>
                 </div>
               </>
             ) : (
@@ -2084,6 +2326,8 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
       </div>
     );
   };
+
+  const isCopilotActive = isXlDesktop ? rightDockOpen : mobileDockOpen;
 
   return (
     <div className="flex h-full min-h-0 md:h-[calc(100vh-58px)] w-full min-w-0 flex-col overflow-hidden text-[#F4F5F7]">
@@ -2124,7 +2368,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onChangeStage(item.id)}
-                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`flex min-h-[36px] sm:h-8 items-center gap-1 sm:gap-1.5 rounded-md px-2 sm:px-2.5 text-[11.5px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                     active
                       ? 'bg-[#ff4d00] text-white shadow-[0_0_16px_-4px_rgba(255,77,0,0.65)]'
                       : 'text-[#9BA1B0] hover:bg-white/[0.04] hover:text-white'
@@ -2147,8 +2391,8 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              if (window.innerWidth < 1280) {
-                setMobileDockOpen(true);
+              if (!isXlDesktop) {
+                setMobileDockOpen((v) => !v);
               } else {
                 setRightDockOpen((v) => !v);
               }
@@ -2160,12 +2404,12 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
             }`}
             title="Toggle Copilot & Inspector panel"
           >
-            {rightDockOpen ? (
+            {isCopilotActive ? (
               <PanelRightClose className="h-3.5 w-3.5" />
             ) : (
               <PanelRightOpen className="h-3.5 w-3.5" />
             )}
-            <span className="hidden sm:inline">Copilot</span>
+            <span className="hidden min-[430px]:inline">Copilot</span>
           </button>
         </div>
       </div>
@@ -2191,7 +2435,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
         </MobileBottomSheet>
 
         {/* Center Main Stage Canvas */}
-        <div className="min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 lg:px-6">
+        <div className="min-w-0 flex-1 overflow-y-auto px-3 pt-2.5 pb-24 sm:px-5 sm:py-4 lg:px-6">
           {/* STAGE 1: DEEP RESEARCH */}
           {stage === 'research' && (
             <div className="mx-auto w-full max-w-5xl space-y-5">
@@ -2200,7 +2444,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h1 className="font-display text-lg font-semibold tracking-tight text-white sm:text-xl">
-                      Deep Research & Formal Synthesis
+                      Deep Research &amp; Formal Synthesis
                     </h1>
                     <p className="mt-0.5 text-xs text-[#9BA1B0]">
                       Ask a hard technical question. The studio researches it, then turns the answer into a
@@ -2210,7 +2454,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowResearchOptions((v) => !v)}
-                    className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0F1117] px-2.5 text-xs font-medium text-[#C8CDD8] whitespace-nowrap hover:text-white"
+                    className="inline-flex min-h-[36px] w-fit shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#0F1117] px-3 text-xs font-medium text-[#C8CDD8] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     <span>Options</span>
@@ -2489,7 +2733,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenChatWithAttachment(activeGroundedAttachment)}
-                            className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap hover:border-white/25 hover:text-white"
+                            className="flex min-h-[38px] sm:h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap hover:border-white/25 hover:text-white"
                           >
                             <MessageSquare className="h-3.5 w-3.5 text-emphasis" />
                             <span>Discuss in Chat</span>
@@ -2501,7 +2745,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                           onClick={() =>
                             copyText('report_md', research.session?.reportMarkdown ?? '', 'report Markdown')
                           }
-                          className="flex h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:text-white"
+                          className="flex min-h-[38px] sm:h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:text-white"
                         >
                           {copiedKey === 'report_md' ? (
                             <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -2514,7 +2758,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         <button
                           type="button"
                           onClick={handleDownloadResearchMd}
-                          className="flex h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:text-white"
+                          className="flex min-h-[38px] sm:h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:text-white"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>Export</span>
@@ -2554,7 +2798,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                                   key={cs.id}
                                   className="rounded-lg border border-white/[0.08] bg-[#0D0F14] p-3"
                                 >
-                                  <div className="flex items-center justify-between font-mono text-[10.5px] text-[#8C919F]">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] text-[#8C919F]">
                                     <span>{cs.language || 'code'}</span>
                                     {cs.code && /\btheorem\s+/.test(cs.code) && (
                                       <button
@@ -2581,7 +2825,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                                     </pre>
                                   )}
                                   {cs.output && (
-                                    <div className="mt-2 border-t border-white/[0.07] pt-2 font-mono text-[11px] text-emerald-300">
+                                    <div className="mt-2 overflow-x-auto break-words border-t border-white/[0.07] pt-2 font-mono text-[11px] text-emerald-300">
                                       {cs.output}
                                     </div>
                                   )}
@@ -2600,7 +2844,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                             {research.followups.map((turn) => (
                               <div
                                 key={turn.id}
-                                className={`rounded-lg border px-3 py-2.5 text-xs ${
+                                className={`min-w-0 overflow-hidden rounded-lg border px-3 py-2.5 text-xs ${
                                   turn.role === 'user'
                                     ? 'border-line-strong bg-tint text-white'
                                     : 'border-white/[0.08] bg-[#0F1218] text-[#E4E6EE]'
@@ -2631,7 +2875,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                           <button
                             type="submit"
                             disabled={!inlineFollowupInput.trim() || research.followupBusy}
-                            className="flex h-9 items-center gap-1.5 rounded-lg bg-[#1F232E] px-3.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[#2A2F3D] disabled:opacity-40"
+                            className="flex min-h-[38px] sm:h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#1F232E] px-3.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[#2A2F3D] disabled:opacity-40"
                           >
                             {research.followupBusy ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2669,21 +2913,37 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{activePaper.citationsCount} citations</span>
+                      {sourceReportForActivePaper && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              knowledgeResearchStore.loadSavedReport(sourceReportForActivePaper);
+                              onChangeStage('research');
+                            }}
+                            className="font-sans text-[11px] font-medium text-cyan-300 hover:text-white"
+                          >
+                            Source Report →
+                          </button>
+                        </>
+                      )}
                     </div>
 
                     <h1 className="mt-2 font-display text-xl font-semibold leading-snug tracking-tight text-white sm:text-2xl [text-wrap:balance]">
                       {activePaper.title}
                     </h1>
 
-                    {/* Single-Row Article Action Bar */}
-                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-3.5">
+                    {/* Single-Line Primary Action Bar */}
+                    <div className="no-scrollbar mt-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-white/[0.07] pt-3.5">
                       <button
                         type="button"
                         onClick={() => onOpenChatWithAttachment(wikiPaperToAttachment(activePaper))}
-                        className="flex h-8 items-center gap-1.5 rounded-lg bg-control px-3 text-xs font-medium text-white whitespace-nowrap hover:bg-accent"
+                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-control px-2.5 text-xs font-medium text-white whitespace-nowrap hover:bg-accent"
+                        title="Cite this verified paper in Studio Chat"
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
-                        <span>Cite in Chat</span>
+                        <span>Chat</span>
                       </button>
 
                       <button
@@ -2694,10 +2954,11 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                           );
                           onChangeStage('research');
                         }}
-                        className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-3 text-xs font-medium text-[#D4D6DF] whitespace-nowrap hover:border-white/25 hover:text-white"
+                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap hover:border-white/25 hover:text-white"
+                        title="Launch Deep Research seeded with this theorem"
                       >
                         <Compass className="h-3.5 w-3.5 text-emphasis" />
-                        <span>Deep Research This</span>
+                        <span>Research</span>
                       </button>
 
                       <button
@@ -2710,29 +2971,32 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                             domain: activePaper.domain,
                           })
                         }
-                        className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:text-white"
+                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
+                        title="Open theorem and witness in Lean 4 Studio"
                       >
                         <Wrench className="h-3.5 w-3.5" />
-                        <span>Lean Studio</span>
+                        <span>Lean</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => copyText('wiki_md', formatPaperMarkdown(activePaper), 'article Markdown')}
-                        className="flex h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:text-white"
+                        className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
+                        title="Copy formatted Markdown article"
                       >
                         {copiedKey === 'wiki_md' ? (
                           <Check className="h-3.5 w-3.5 text-emerald-400" />
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}
-                        <span>Markdown</span>
+                        <span>MD</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => copyText('wiki_bib', formatPaperBibTeX(activePaper), 'BibTeX citation')}
-                        className="flex h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:text-white"
+                        className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
+                        title="Copy BibTeX citation"
                       >
                         {copiedKey === 'wiki_bib' ? (
                           <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -2741,25 +3005,28 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         )}
                         <span>BibTeX</span>
                       </button>
-                    </div>
 
-                    {/* Cross-lab hand-offs */}
-                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-3">
-                      <span className="font-mono text-[10.5px] text-[#7D8291]">Send to:</span>
                       <button
                         type="button"
-                        onClick={() => {
-                          const qasm = extractQasmFromMarkdown(formatPaperMarkdown(activePaper));
-                          if (qasm) {
-                            onLoadQasmToComposer(qasm);
-                            onNavigate('compiler');
-                            onShowToast('Loaded this article\u2019s circuit into the Compiler.');
-                          } else {
-                            onNavigate('compiler');
-                            onShowToast('No circuit in this article \u2014 opening the Compiler so you can write one.');
-                          }
-                        }}
-                        className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                        onClick={() => handleDownloadPaperLean(activePaper)}
+                        className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-white/25 hover:text-white"
+                        title="Download Lean 4 theorem and witness source"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>.lean</span>
+                      </button>
+                    </div>
+
+                    {/* Single-Line Cross-Lab Hand-offs */}
+                    <div className="no-scrollbar mt-2.5 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-white/[0.07] pt-2.5">
+                      <span className="shrink-0 font-mono text-[10.5px] text-[#7D8291] whitespace-nowrap">
+                        Send to:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleSendPaperToCompiler(activePaper)}
+                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                        title="Load or synthesize OpenQASM 3.0 benchmark for the Quantum Compiler"
                       >
                         <Cpu className="h-3.5 w-3.5" />
                         <span>Compiler</span>
@@ -2774,10 +3041,31 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                           onNavigate('neural');
                           onShowToast('Distilled this proof into JEPA and opened the Neural Engine.');
                         }}
-                        className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                        title="Distill theorem bounds into live JEPA weights and open Neural Engine"
                       >
                         <Sparkles className="h-3.5 w-3.5" />
-                        <span>Neural Engine</span>
+                        <span>Neural</span>
+                      </button>
+                      {activePaperWitnessEnvelope && onApplyEnvelope && (
+                        <button
+                          type="button"
+                          onClick={() => handleApplyPaperEnvelope(activePaper)}
+                          className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-emerald-400/50 hover:text-white"
+                          title={`Apply witness bounds (epsQ15=${activePaperWitnessEnvelope.epsQ15}, alpha=${activePaperWitnessEnvelope.clampAlphaQ15}) to live simulator`}
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Envelope</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleHardenPaper(activePaper)}
+                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                        title="Queue Agent Army campaign to harden and extend this theorem"
+                      >
+                        <Swords className="h-3.5 w-3.5 text-emphasis" />
+                        <span>Harden</span>
                       </button>
                       <button
                         type="button"
@@ -2791,10 +3079,11 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                           });
                           onChangeStage('rna');
                         }}
-                        className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-xs text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#101218] px-2.5 text-[11.5px] text-[#C8CDD8] whitespace-nowrap hover:border-accent/50 hover:text-white"
+                        title="Open RNA Lab seeded with this study"
                       >
                         <FlaskConical className="h-3.5 w-3.5" />
-                        <span>RNA Lab</span>
+                        <span>RNA</span>
                       </button>
                     </div>
                   </div>
@@ -2845,37 +3134,35 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       <ul className="mt-2 space-y-2.5 text-[13.5px] leading-relaxed text-[#D4D6DF]">
                         {activeClaims.map((claim, idx) => {
                           const meta = CLAIM_CONFIDENCE_META[claim.confidence];
-                          const badgeTone =
+                          const labelTone =
                             meta.tone === 'positive'
-                              ? 'border-emerald-500/30 text-emerald-300'
+                              ? 'text-emerald-400'
                               : meta.tone === 'warning'
-                              ? 'border-amber-500/30 text-amber-300'
-                              : 'border-white/[0.14] text-[#C8CDD8]';
+                              ? 'text-amber-300'
+                              : 'text-[#9BA1B0]';
                           return (
                             <li key={idx} className="flex items-start gap-2">
-                              <span className="mt-1 font-mono text-[11px] text-emphasis">
+                              <span className="mt-1 font-mono text-[11px] text-emphasis tabular-nums">
                                 0{idx + 1}.
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span>{claim.text}</span>
-                                <span className="mt-1 flex flex-wrap items-center gap-2">
-                                  <span
-                                    title={claim.basis}
-                                    className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-px font-mono text-[10px] ${badgeTone}`}
-                                  >
+                                <span className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                                  <span title={claim.basis} className={`shrink-0 font-medium ${labelTone}`}>
                                     {meta.label}
                                   </span>
+                                  <span aria-hidden="true" className="text-[#5F6575]">·</span>
                                   {claim.sourceUrl ? (
                                     <a
                                       href={claim.sourceUrl}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="truncate text-[11px] text-[#8C919F] hover:text-white"
+                                      className="truncate font-sans text-[11px] text-[#8C919F] hover:text-white"
                                     >
                                       {claim.sourceTitle}
                                     </a>
                                   ) : (
-                                    <span className="min-w-0 truncate text-[11px] text-[#7D8291]">
+                                    <span className="min-w-0 truncate font-sans text-[11px] text-[#7D8291]">
                                       {claim.basis}
                                     </span>
                                   )}
@@ -2903,36 +3190,93 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Pure Lean 4 Core Proof & Witness */}
+                  {/* Pure Lean 4 Core Proof, Witness & CEGIS Repair Log */}
                   <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-5 sm:p-6">
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => setShowProofCode((v) => !v)}
-                        className="flex items-center gap-2 text-sm font-semibold text-white"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-semibold text-white"
                       >
                         {showProofCode ? (
-                          <ChevronDown className="h-4 w-4 text-[#8C919F]" />
+                          <ChevronDown className="h-4 w-4 shrink-0 text-[#8C919F]" />
                         ) : (
-                          <ChevronRight className="h-4 w-4 text-[#8C919F]" />
+                          <ChevronRight className="h-4 w-4 shrink-0 text-[#8C919F]" />
                         )}
-                        <Code2 className="h-4 w-4 text-cyan-300" />
-                        <span>Pure Lean 4 Core Proof · {activePaper.theoremName}</span>
+                        <Code2 className="h-4 w-4 shrink-0 text-cyan-300" />
+                        <span className="truncate">Pure Lean 4 Core Proof · {activePaper.theoremName}</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          copyText(
-                            'lean_src',
-                            `${activePaper.leanSource}\n\n${activePaper.witnessSource}`,
-                            'Lean 4 source',
-                          )
-                        }
-                        className="font-mono text-[11px] text-[#9BA1B0] hover:text-white"
-                      >
-                        {copiedKey === 'lean_src' ? 'Copied' : 'Copy Lean'}
-                      </button>
+                      <div className="flex shrink-0 items-center gap-3 font-mono text-[11px]">
+                        {activePaper.repairLog.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowRepairTrace((v) => !v)}
+                            className="whitespace-nowrap py-1 text-[#9BA1B0] hover:text-white"
+                          >
+                            {showRepairTrace ? 'Hide Trace' : `Trace (${activePaper.repairLog.length})`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(
+                              'lean_src',
+                              `${activePaper.leanSource}\n\n${activePaper.witnessSource}`,
+                              'Lean 4 source',
+                            )
+                          }
+                          className="whitespace-nowrap py-1 text-[#9BA1B0] hover:text-white"
+                        >
+                          {copiedKey === 'lean_src' ? 'Copied' : 'Copy Lean'}
+                        </button>
+                      </div>
                     </div>
+
+                    {activePaperWitnessEnvelope && (
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5 font-mono text-[11px] text-[#8C919F] tabular-nums">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span>epsQ15={activePaperWitnessEnvelope.epsQ15}</span>
+                          <span>maxSqErr={activePaperWitnessEnvelope.maxSqErrQ15}</span>
+                          <span>clampAlpha={activePaperWitnessEnvelope.clampAlphaQ15}</span>
+                          <span>resync={activePaperWitnessEnvelope.maxResyncTicks}t</span>
+                        </div>
+                        {onApplyEnvelope && (
+                          <button
+                            type="button"
+                            onClick={() => handleApplyPaperEnvelope(activePaper)}
+                            className="font-sans text-[11.5px] font-medium text-emerald-400 hover:text-emerald-300"
+                          >
+                            Apply to Live Simulator →
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {showRepairTrace && activePaper.repairLog.length > 0 && (
+                      <div className="mt-3 space-y-1.5 rounded-lg border border-white/[0.07] bg-[#0B0D12] p-3">
+                        <div className="font-mono text-[10.5px] text-[#8C919F]">
+                          CEGIS Verification &amp; Repair Trace ({activePaper.repairIterations} repair passes)
+                        </div>
+                        {activePaper.repairLog.map((entry, idx) => (
+                          <div
+                            key={`${entry.pass}_${idx}`}
+                            className="border-t border-white/[0.05] pt-1.5 text-[11.5px] text-[#C8CDD8]"
+                          >
+                            <div className="flex items-center justify-between gap-2 font-mono text-[10.5px]">
+                              <span className={entry.passed ? 'text-emerald-400' : 'text-amber-300'}>
+                                Pass {entry.pass} · {entry.passed ? 'VERIFIED' : 'REPAIRED'}
+                              </span>
+                              <span className="truncate text-[#8C919F]">{entry.appliedFix}</span>
+                            </div>
+                            {entry.diagnostics.length > 0 && (
+                              <div className="mt-1 font-mono text-[10.5px] text-amber-200/80">
+                                {entry.diagnostics.join(' · ')}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     {showProofCode && (
                       <div className="mt-3.5 space-y-3">
@@ -2975,21 +3319,25 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       <button
                         type="submit"
                         disabled={!articleQuestion.trim()}
-                        className="h-9 rounded-lg bg-[#1F232E] px-3.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[#2A2F3D] disabled:opacity-40"
+                        className="min-h-[38px] sm:h-9 shrink-0 rounded-lg bg-[#1F232E] px-3.5 text-xs font-medium text-white whitespace-nowrap hover:bg-[#2A2F3D] disabled:opacity-40"
                       >
                         Add Q&A
                       </button>
                     </form>
 
                     <div className="mt-3.5 divide-y divide-white/[0.06] border-t border-white/[0.07]">
-                      {activePaper.qaPairs.map((qa) => {
-                        const open = Boolean(expandedQaIds[qa.id]);
+                      {activePaper.qaPairs.map((qa, idx) => {
+                        const open =
+                          expandedQaIds[qa.id] === undefined ? idx === 0 : Boolean(expandedQaIds[qa.id]);
                         return (
                           <div key={qa.id} className="py-2.5">
                             <button
                               type="button"
                               onClick={() =>
-                                setExpandedQaIds((prev) => ({ ...prev, [qa.id]: !prev[qa.id] }))
+                                setExpandedQaIds((prev) => ({
+                                  ...prev,
+                                  [qa.id]: !(prev[qa.id] === undefined ? idx === 0 : prev[qa.id]),
+                                }))
                               }
                               className="flex w-full items-start justify-between gap-2 text-left text-[13px] font-medium text-[#ECEEF4] hover:text-white"
                             >
@@ -3003,8 +3351,21 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                             {open && (
                               <div className="mt-2 space-y-1.5 text-[13px] leading-relaxed text-[#B6BCCB]">
                                 <p>{qa.answer}</p>
-                                <div className="font-mono text-[10.5px] text-cyan-300">
-                                  Cited: {qa.citedTheorem}
+                                <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px]">
+                                  <span className="text-cyan-300">Cited: {qa.citedTheorem}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      copyText(
+                                        `qa_${qa.id}`,
+                                        `Q: ${qa.question}\nA: ${qa.answer}\n(Cited: ${qa.citedTheorem})`,
+                                        'Q&A entry',
+                                      )
+                                    }
+                                    className="text-[#8C919F] hover:text-white"
+                                  >
+                                    {copiedKey === `qa_${qa.id}` ? 'Copied' : 'Copy Q&A'}
+                                  </button>
                                 </div>
                               </div>
                             )}
@@ -3013,6 +3374,48 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       })}
                     </div>
                   </div>
+
+                  {/* Related Verified Proofs & Cross-References */}
+                  {relatedPapers.length > 0 && (
+                    <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-5 sm:p-6">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-sm font-semibold text-white">
+                          Related Proofs &amp; Cross-References ({relatedPapers.length})
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => setIndexMode('graph')}
+                          className="font-mono text-[10.5px] text-emphasis hover:text-white"
+                        >
+                          Open Graph Rail →
+                        </button>
+                      </div>
+                      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {relatedPapers.map(({ paper: rel, relation }) => (
+                          <button
+                            key={rel.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectPaperId(rel.id);
+                              setShowProofCode(false);
+                              setShowRepairTrace(false);
+                            }}
+                            className="flex items-start justify-between gap-2.5 rounded-lg border border-white/[0.07] bg-[#101218] p-3 text-left transition-colors hover:border-accent/45 hover:bg-[#171A23]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="line-clamp-1 text-[12.5px] font-medium text-white">
+                                {rel.title}
+                              </div>
+                              <div className="mt-1 truncate font-mono text-[10.5px] text-[#8C919F]">
+                                {WIKI_DOMAIN_META[rel.domain].shortLabel} · {relation} · Gen {rel.jepaGeneration}
+                              </div>
+                            </div>
+                            <ArrowRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emphasis" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="rounded-xl border border-white/[0.08] bg-[#151821]/92 p-10 text-center">
@@ -3053,7 +3456,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         setStudioWitnessSource('');
                         setStudioResult(null);
                       }}
-                      className="h-8 rounded-lg border border-white/[0.1] bg-[#0D0F14] px-2.5 text-xs text-[#C8CDD8] hover:text-white"
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/[0.08] px-3 text-xs font-medium text-amber-200 whitespace-nowrap transition-colors hover:border-amber-400/50 hover:bg-amber-500/15"
                     >
                       Repairable draft
                     </button>
@@ -3065,16 +3468,17 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                         setStudioWitnessSource('');
                         setStudioResult(null);
                       }}
-                      className="h-8 rounded-lg border border-white/[0.1] bg-[#0D0F14] px-2.5 text-xs text-[#C8CDD8] hover:text-white"
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0D0F14] px-3 text-xs font-medium text-[#D4D6DF] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                     >
                       Unsound probe
                     </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <label className="sm:col-span-2 block space-y-1">
-                    <span className="font-mono text-[10.5px] text-[#8C919F]">Paper Title</span>
+                {/* Full-Room Title & Domain Fields */}
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-12">
+                  <label className="block space-y-1.5 md:col-span-7">
+                    <span className="font-mono text-[11px] text-[#9BA1B0]">Paper Title</span>
                     <input
                       type="text"
                       value={studioTitle}
@@ -3082,12 +3486,12 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0D0F14] px-3 text-xs text-white focus:border-accent/60 focus:outline-none"
                     />
                   </label>
-                  <label className="block space-y-1">
-                    <span className="font-mono text-[10.5px] text-[#8C919F]">Domain</span>
+                  <label className="block space-y-1.5 md:col-span-5">
+                    <span className="font-mono text-[11px] text-[#9BA1B0]">Domain</span>
                     <select
                       value={studioDomain}
                       onChange={(e) => setStudioDomain(e.target.value as WikiDomainId)}
-                      className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#0D0F14] px-2.5 text-xs text-white focus:outline-none"
+                      className="min-h-[38px] w-full rounded-lg border border-white/[0.1] bg-[#0D0F14] px-3 text-xs text-white focus:border-[#FF5516]/60 focus:outline-none"
                     >
                       {WIKI_DOMAINS.map((d) => (
                         <option key={d} value={d}>
@@ -3154,9 +3558,9 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                   <div className="space-y-2 border-t border-white/[0.08] pt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs tabular-nums">
                       <span
-                        className={
+                        className={`break-all ${
                           studioResult.verified ? 'font-semibold text-emerald-400' : 'font-semibold text-rose-400'
-                        }
+                        }`}
                       >
                         {studioResult.verified
                           ? `${verificationLabel(studioResult.compilerMode).short} · ${studioResult.theoremName}`
@@ -3173,14 +3577,14 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                           key={pass.pass}
                           className="rounded-lg border border-white/[0.07] bg-[#0D0F14] px-3 py-2 font-mono text-[11px]"
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="text-white">Pass #{pass.pass}: {pass.appliedFix}</span>
-                            <span className={pass.passed ? 'text-emerald-400' : 'text-amber-400'}>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="min-w-0 break-words text-white">Pass #{pass.pass}: {pass.appliedFix}</span>
+                            <span className={`shrink-0 ${pass.passed ? 'text-emerald-400' : 'text-amber-400'}`}>
                               {pass.passed ? 'PASS' : 'REPAIRED'}
                             </span>
                           </div>
                           {pass.diagnostics.length > 0 && (
-                            <div className="mt-1 text-[#9BA1B0]">{pass.diagnostics.join(' · ')}</div>
+                            <div className="mt-1 break-words text-[#9BA1B0]">{pass.diagnostics.join(' · ')}</div>
                           )}
                         </div>
                       ))}
@@ -3193,7 +3597,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
           {/* STAGE 4: AGI AGENT ARMY */}
           {stage === 'army' && (
-            <div className="mx-auto max-w-6xl space-y-4">
+            <div className="mx-auto max-w-5xl space-y-4">
               <KnowledgeMapPanel
                 graph={knowledgeGraph}
                 staleness={staleness}
@@ -3213,136 +3617,140 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
                       knowledgeResearchStore.loadSavedReport(report);
                       onChangeStage('research');
                     }
+                  } else if (kind === 'domain') {
+                    const domainId = id as WikiDomainId;
+                    setDomainFilter(domainId);
+                    setLibraryFilter('wiki');
+                    setIndexMode('library');
+                    applyArmyUpdate((prev) => ({ ...prev, campaignFocus: domainId }));
+                    onShowToast(`Library & Mission Control focused on ${WIKI_DOMAIN_META[domainId].label}.`);
                   }
                 }}
                 onReverifyStale={() => void handleReverifyStale()}
               />
 
-              <div className="grid grid-cols-1 items-stretch gap-4 xl:grid-cols-12">
-                <div className="min-w-0 xl:col-span-7">
-                  <AgentArmyMissionControl
-                    running={missionRunning}
-                    steps={missionSteps}
-                    history={missionHistory}
-                    activeUnits={army.totalUnitsDeployed}
-                    generation={fabric.generation}
-                    verifiedStreak={army.freivaldsStreak}
-                    papers={papers}
-                    weakestDomain={selectWeakestWikiDomain(papers).domain}
-                    autoEvolve={autoEvolve}
-                    secondsToNextWrite={secondsToNextWrite}
-                    onToggleAutoEvolve={() => {
-                      setAutoEvolve((v) => !v);
-                      setSecondsToNextWrite(CADENCE_SECONDS[army.cadence]);
-                    }}
-                    onRunMission={runMission}
-                    onQueueMission={(topic, domain) => {
-                      queueMission(topic, domain, 'Queued from Mission Control', 'normal', 'manual');
-                    }}
-                    onCancelMission={() => {
-                      agentArmyRunner.cancelRunning();
-                      onShowToast('Campaign will stop after the current step.');
-                    }}
-                    onOpenPaper={(paperId) => {
-                      onSelectPaperId(paperId);
-                      onChangeStage('article');
-                    }}
-                    onOpenRnaLab={() => onChangeStage('rna')}
-                    onResearchTopic={(topic) => {
-                      knowledgeResearchStore.resetForNewResearch(topic);
-                      onChangeStage('research');
-                    }}
-                    rnaHandoffLabel={rnaDesignLabel}
-                    reports={savedReports.map((r) => ({
-                      id: r.id,
-                      title: r.title,
-                      citations: r.citations?.length ?? 0,
-                    }))}
-                  />
-                </div>
-
-                <div className="min-w-0 xl:col-span-5">
-                  <MissionQueuePanel
-                    queue={queue}
-                    schedule={schedule}
-                    running={missionRunning}
-                    onSetCadence={(cadence) => {
-                      agentArmyRunner.setCadence(cadence);
-                      onShowToast(
-                        cadence === 'off'
-                          ? 'Standing work list paused.'
-                          : `Army will pick up queued work: ${MISSION_CADENCE_LABEL[cadence].toLowerCase()}.`,
-                      );
-                    }}
-                    onToggleAutoRefill={() => agentArmyRunner.toggleAutoRefill()}
-                    onRefillFromDigest={() => {
-                      const added = agentArmyRunner.refillFromDigest(digest);
-                      onShowToast(
-                        added > 0
-                          ? `Queued ${added} mission${added === 1 ? '' : 's'} from the digest.`
-                          : 'Nothing new to queue \u2014 the digest is already covered.',
-                      );
-                    }}
-                    onPullBounties={() => void pullBountyMissions()}
-                    onRunNext={() => void runNextQueuedMission()}
-                    onPromote={(id) => agentArmyRunner.promote(id)}
-                    onRemove={(id) => agentArmyRunner.remove(id)}
-                    onClearFinished={() => agentArmyRunner.clearFinished()}
-                    onOpenPaper={(paperId) => {
-                      onSelectPaperId(paperId);
-                      onChangeStage('article');
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-white/[0.08] bg-[#161820]/94 px-4">
-                <Disclosure
-                  title="Full army roster, divisions & telemetry"
-                  summary={`${army.divisions.filter((d) => d.active).length}/5 divisions active`}
-                  className="border-t-0"
-                >
-                  <WikiAgentArmyPanel
-                army={army}
+              <AgentArmyMissionControl
+                running={missionRunning}
+                cancelling={runner.cancelling}
+                steps={missionSteps}
+                history={missionHistory}
+                activeUnits={army.totalUnitsDeployed}
+                generation={fabric.generation}
+                verifiedStreak={army.freivaldsStreak}
                 papers={papers}
-                fabric={fabric}
-                jepaState={jepaState}
+                weakestDomain={selectWeakestWikiDomain(papers).domain}
+                campaignFocus={army.campaignFocus}
+                onChangeFocus={(focus: ArmyCampaignFocus) =>
+                  applyArmyUpdate((prev) => ({ ...prev, campaignFocus: focus }))
+                }
                 autoEvolve={autoEvolve}
-                isDrafting={isDrafting}
-                draftStage={draftStage}
                 secondsToNextWrite={secondsToNextWrite}
                 onToggleAutoEvolve={() => {
                   setAutoEvolve((v) => !v);
                   setSecondsToNextWrite(CADENCE_SECONDS[army.cadence]);
                 }}
-                onDeployCampaign={async () => {
-                  await triggerAutonomousPaperWrite({ exerciseAutoRepair: true });
+                onRunMission={runMission}
+                onQueueMission={(topic, domain) => {
+                  queueMission(topic, domain, 'Queued from Mission Control', 'normal', 'manual');
                 }}
-                onToggleDivision={(id: ArmyDivisionId) =>
-                  setArmy((prev) => ({
-                    ...prev,
-                    divisions: prev.divisions.map((d) =>
-                      d.id === id ? { ...d, active: !d.active } : d,
-                    ),
-                  }))
-                }
-                onScaleBattalions={(targetUnits: number) =>
-                  setArmy((prev) => scaleAgentArmyBattalions(prev, targetUnits))
-                }
-                onChangeFocus={(focus: ArmyCampaignFocus) =>
-                  setArmy((prev) => ({ ...prev, campaignFocus: focus }))
-                }
-                onChangeCadence={(cadence: ArmyCadenceMode) => {
-                  setArmy((prev) => ({ ...prev, cadence }));
-                  setSecondsToNextWrite(CADENCE_SECONDS[cadence]);
+                onCancelMission={() => {
+                  agentArmyRunner.cancelRunning();
+                  onShowToast('Campaign will stop after the current step.');
                 }}
-                onSelectPaperByTheorem={(theoremName: string) => {
-                  const found = papers.find((p) => p.theoremName === theoremName);
-                  if (found) {
-                    onSelectPaperId(found.id);
-                    onChangeStage('article');
-                  }
+                onOpenPaper={(paperId) => {
+                  onSelectPaperId(paperId);
+                  onChangeStage('article');
                 }}
+                onOpenRnaLab={() => onChangeStage('rna')}
+                onResearchTopic={(topic) => {
+                  knowledgeResearchStore.resetForNewResearch(topic);
+                  onChangeStage('research');
+                }}
+                rnaHandoffLabel={rnaDesignLabel}
+                reports={savedReports.map((r) => ({
+                  id: r.id,
+                  title: r.title,
+                  citations: r.citations?.length ?? 0,
+                }))}
+              />
+
+              <MissionQueuePanel
+                queue={queue}
+                schedule={schedule}
+                running={missionRunning}
+                onSetCadence={(cadence) => {
+                  agentArmyRunner.setCadence(cadence);
+                  onShowToast(
+                    cadence === 'off'
+                      ? 'Standing work list paused.'
+                      : `Army will pick up queued work: ${MISSION_CADENCE_LABEL[cadence].toLowerCase()}.`,
+                  );
+                }}
+                onToggleAutoRefill={() => agentArmyRunner.toggleAutoRefill()}
+                onRefillFromDigest={() => {
+                  const added = agentArmyRunner.refillFromDigest(digest);
+                  onShowToast(
+                    added > 0
+                      ? `Queued ${added} mission${added === 1 ? '' : 's'} from the digest.`
+                      : 'Nothing new to queue \u2014 the digest is already covered.',
+                  );
+                }}
+                onPullBounties={() => void pullBountyMissions()}
+                onRunNext={() => void runNextQueuedMission()}
+                onPromote={(id) => agentArmyRunner.promote(id)}
+                onRemove={(id) => agentArmyRunner.remove(id)}
+                onClearFinished={() => agentArmyRunner.clearFinished()}
+                onOpenPaper={(paperId) => {
+                  onSelectPaperId(paperId);
+                  onChangeStage('article');
+                }}
+              />
+
+              <div className="rounded-xl border border-white/[0.08] bg-[#161820]/94 px-4">
+                <Disclosure
+                  title="Full army roster, divisions & telemetry"
+                  summary={`${army.divisions.filter((d) => d.active).length}/5 divisions active · ${army.totalUnitsDeployed} units`}
+                  className="border-t-0"
+                >
+                  <WikiAgentArmyPanel
+                    army={army}
+                    papers={papers}
+                    fabric={fabric}
+                    jepaState={jepaState}
+                    autoEvolve={autoEvolve}
+                    isDrafting={isDrafting || missionRunning}
+                    draftStage={draftStage || (missionRunning ? `Running: ${runner.runningLabel ?? 'campaign'}` : '')}
+                    secondsToNextWrite={secondsToNextWrite}
+                    onToggleAutoEvolve={() => {
+                      setAutoEvolve((v) => !v);
+                      setSecondsToNextWrite(CADENCE_SECONDS[army.cadence]);
+                    }}
+                    onDeployCampaign={async () => {
+                      await runMission({
+                        mode: 'weakest',
+                        domain: army.campaignFocus === 'auto_weakest' ? undefined : army.campaignFocus,
+                      });
+                    }}
+                    onToggleDivision={(id: ArmyDivisionId) =>
+                      applyArmyUpdate((prev) => toggleAgentDivisionActive(prev, id))
+                    }
+                    onScaleBattalions={(targetUnits: number) =>
+                      applyArmyUpdate((prev) => scaleAgentArmyBattalions(prev, targetUnits))
+                    }
+                    onChangeFocus={(focus: ArmyCampaignFocus) =>
+                      applyArmyUpdate((prev) => ({ ...prev, campaignFocus: focus }))
+                    }
+                    onChangeCadence={(cadence: ArmyCadenceMode) => {
+                      applyArmyUpdate((prev) => ({ ...prev, cadence }));
+                      setSecondsToNextWrite(CADENCE_SECONDS[cadence]);
+                    }}
+                    onSelectPaperByTheorem={(theoremName: string) => {
+                      const found = papers.find((p) => p.theoremName === theoremName);
+                      if (found) {
+                        onSelectPaperId(found.id);
+                        onChangeStage('article');
+                      }
+                    }}
                     onNavigate={onNavigate}
                   />
                 </Disclosure>
@@ -3365,7 +3773,7 @@ export const KnowledgeStudioView: React.FC<KnowledgeStudioViewProps> = ({
 
         {/* Desktop Collapsible Right Copilot & Inspector Dock */}
         {rightDockOpen && (
-          <aside className="hidden xl:flex w-[320px] 2xl:w-[356px] shrink-0 flex-col border-l border-white/[0.08]">
+          <aside className="hidden xl:flex w-[296px] 2xl:w-[336px] shrink-0 flex-col border-l border-white/[0.08]">
             {renderRightDockPane(false)}
           </aside>
         )}

@@ -324,7 +324,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-[2px]"
+      className="wb-lightbox-backdrop fixed inset-0 z-50 flex justify-end"
       role="dialog"
       aria-modal="true"
       aria-label="JEPA Neural Module Inspector"
@@ -332,7 +332,7 @@ export const JepaInspectorDrawer: React.FC<JepaInspectorDrawerProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <aside className="wb-drawer-enter flex h-full w-full max-w-[500px] flex-col border-l border-white/[0.1] bg-[#14161D] text-[#F4F5F7] shadow-2xl">
+      <aside className="wb-drawer-enter wb-lightbox-surface flex h-full w-full max-w-[500px] flex-col border-l text-[#F4F5F7] shadow-2xl">
         {/* Header with Module Switcher & View Jump */}
         <div className="border-b border-white/[0.08] px-5 py-4">
           <div className="flex items-start justify-between gap-3">

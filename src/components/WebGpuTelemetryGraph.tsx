@@ -658,9 +658,9 @@ export const WebGpuTelemetryGraph: React.FC<WebGpuTelemetryGraphProps> = ({
                   value={Math.round(smoothingStrength * 100)}
                   onChange={(e) => setSmoothingStrength(Number(e.target.value) / 100)}
                   aria-label="Frame smoothing strength"
-                  className="h-1 w-14 cursor-pointer accent-[#B8BDC5]"
+                  className="h-1 w-14 cursor-pointer accent-[#ff4d00]"
                 />
-                <span className="w-7 text-cyan-300">{Math.round(smoothingStrength * 100)}%</span>
+                <span className="w-7 text-[#ff6e30]">{Math.round(smoothingStrength * 100)}%</span>
               </label>
 
               <button
@@ -812,7 +812,7 @@ export const WebGpuTelemetryGraph: React.FC<WebGpuTelemetryGraphProps> = ({
             ref={svgRef}
             viewBox={`0 0 ${svgW} ${svgH}`}
             style={{ height }}
-            className={`w-full select-none rounded-lg border border-white/[0.07] bg-[#0D0F14] ${
+            className={`w-full select-none rounded-lg border border-[#94B3FF]/12 bg-[#080D1A] ${
               isZoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
             }`}
             onPointerDown={handlePointerDown}

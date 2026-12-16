@@ -24,6 +24,7 @@ import { useNodeTelemetryFlashes } from '../hooks/useNodeTelemetryFlashes';
 import { QPU_SYSTEM_BY_ID } from '../engine/qpuCatalogAndPricing';
 import { summarizeHoldings, systemIdForBackend } from '../engine/qpuMarket';
 import { useQpuMarket } from '../store/qpuMarketStore';
+import { buildApiHeaders } from '../lib/authHeaders';
 
 interface MultiQpuMeshModalProps {
   open: boolean;
@@ -221,9 +222,10 @@ export const MultiQpuMeshModal: React.FC<MultiQpuMeshModalProps> = ({
     setPingingNodeId(node.id);
     const t0 = performance.now();
     try {
+      const headers = await buildApiHeaders();
       const resp = await fetch('/api/qpu/probe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ providerId: node.providerId }),
       });
       const data = (await resp.json()) as {
@@ -276,14 +278,14 @@ export const MultiQpuMeshModal: React.FC<MultiQpuMeshModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:px-4 sm:py-6"
+      className="wb-lightbox-backdrop fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:px-4 sm:py-6"
       role="dialog"
       aria-modal="true"
       aria-label="Multi-QPU Online Sync Mesh"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-white/[0.12] bg-[#0B0B0E] shadow-2xl sm:rounded-xl"
+        className="wb-lightbox-surface flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:rounded-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

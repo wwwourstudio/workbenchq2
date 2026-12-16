@@ -119,6 +119,7 @@ export interface AgentArmyRunnerState {
   schedule: QueueSchedule;
   steps: MissionStepState[];
   running: boolean;
+  cancelling: boolean;
   /** What the running campaign is aimed at, for status shown outside the studio. */
   runningLabel: string | null;
   history: MissionRunRecord[];
@@ -141,6 +142,7 @@ class AgentArmyRunner {
       schedule: describeSchedule(queue),
       steps: freshSteps(),
       running: false,
+      cancelling: false,
       runningLabel: null,
       history: loadHistory(),
       ready: false,
@@ -240,8 +242,12 @@ class AgentArmyRunner {
     reason: string;
     priority: 'high' | 'normal';
     source: MissionSource;
-  }): void {
-    this.setQueue(enqueueMission(this.state.queue, args));
+  }): boolean {
+    const before = this.state.queue.missions.length;
+    const next = enqueueMission(this.state.queue, args);
+    if (next === this.state.queue || next.missions.length === before) return false;
+    this.setQueue(next);
+    return true;
   }
 
   promote(id: string): void {
@@ -257,7 +263,9 @@ class AgentArmyRunner {
   }
 
   cancelRunning(): void {
+    if (!this.state.running || this.cancelRequested) return;
     this.cancelRequested = true;
+    this.emit({ cancelling: true });
   }
 
   // --- running --------------------------------------------------------------
@@ -265,12 +273,12 @@ class AgentArmyRunner {
   /** Pop the next queued mission and run it. Resolves false when there was none. */
   async runNext(): Promise<boolean> {
     if (this.state.running || !this.executor) return false;
-    const next = nextQueuedMission(this.state.queue);
-    if (!next) {
-      // Nothing left: top up from the digest if the person asked us to.
-      if (this.state.queue.autoRefill && this.digest) this.refillFromDigest();
-      return false;
+    let next = nextQueuedMission(this.state.queue);
+    if (!next && this.state.queue.autoRefill && this.digest) {
+      const added = this.refillFromDigest();
+      if (added > 0) next = nextQueuedMission(this.state.queue);
     }
+    if (!next) return false;
     this.setQueue(markMissionRunning(this.state.queue, next.id));
     const paper = await this.runMission({
       mode: 'topic',
@@ -294,7 +302,7 @@ class AgentArmyRunner {
     this.cancelRequested = false;
     const startedAtMs = Date.now();
     const label = request.label ?? request.topic ?? 'campaign';
-    this.emit({ running: true, runningLabel: label, steps: freshSteps() });
+    this.emit({ running: true, cancelling: false, runningLabel: label, steps: freshSteps() });
 
     const onStep = (id: string, status: MissionStepStatus, result?: string) => {
       this.emit({
@@ -338,7 +346,7 @@ class AgentArmyRunner {
       return null;
     } finally {
       this.cancelRequested = false;
-      this.emit({ running: false, runningLabel: null });
+      this.emit({ running: false, cancelling: false, runningLabel: null });
     }
   }
 }

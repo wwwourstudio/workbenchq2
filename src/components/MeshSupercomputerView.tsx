@@ -6,6 +6,7 @@ import {
   Box,
   Check,
   CheckCircle2,
+  ChevronDown,
   Code2,
   Compass,
   Copy,
@@ -156,9 +157,9 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
   );
   const [guideOpen, setGuideOpen] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem(MESH_GUIDE_DISMISSED_KEY) !== '1';
+      return window.localStorage.getItem(MESH_GUIDE_DISMISSED_KEY) === 'open';
     } catch {
-      return true;
+      return false;
     }
   });
   const [syncBusy, setSyncBusy] = useState(false);
@@ -174,11 +175,7 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
   const handleToggleGuide = useCallback((next: boolean) => {
     setGuideOpen(next);
     try {
-      if (next) {
-        window.localStorage.removeItem(MESH_GUIDE_DISMISSED_KEY);
-      } else {
-        window.localStorage.setItem(MESH_GUIDE_DISMISSED_KEY, '1');
-      }
+      window.localStorage.setItem(MESH_GUIDE_DISMISSED_KEY, next ? 'open' : 'closed');
     } catch {
       // ignore storage errors
     }
@@ -349,21 +346,24 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Glassmorphic Hero Header */}
+    <div className="space-y-5">
+      {/* ===================================================================== */}
+      {/* BOLD EDITORIAL HERO HEADER & STAGE TABS                               */}
+      {/* ===================================================================== */}
       <QuantumHeroHeader
-        accent="emerald"
+        accent="copper"
         meta={
           <>
             {activeMesh ? (
               <button
                 type="button"
                 onClick={handleCopyJoin}
-                className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 font-mono text-white hover:text-[#ff9c6e] whitespace-nowrap"
               >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
                 <span>{activeMesh.name}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono">{activeMesh.joinCode}</span>
+                <span aria-hidden="true" className="text-white/25">·</span>
+                <span className="text-cyan-300">{activeMesh.joinCode}</span>
                 {copiedCode ? (
                   <Check className="h-3 w-3 text-emerald-400" />
                 ) : (
@@ -371,12 +371,15 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
                 )}
               </button>
             ) : (
-              <span className="text-[#D6DAE6]">Local cluster</span>
+              <span className="inline-flex items-center gap-1.5 font-mono text-white">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+                Local cluster
+              </span>
             )}
             <span aria-hidden="true" className="text-white/20">·</span>
-            <span className="font-mono">d={superState.compositeDistance}</span>
+            <span className="font-mono text-[#D6DAE6]">d={superState.compositeDistance}</span>
             <span aria-hidden="true" className="text-white/20">·</span>
-            <span className="font-mono">
+            <span className="font-mono text-cyan-300">
               {superState.totalPhysicalQubits} phys → {superState.logicalRegister.length} Q_L
             </span>
           </>
@@ -389,13 +392,13 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
               type="button"
               onClick={() => handleToggleGuide(!guideOpen)}
               aria-expanded={guideOpen}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition-colors ${
                 guideOpen
-                  ? 'border-cyan-400/35 bg-cyan-500/12 text-cyan-200'
+                  ? 'border-[#ff4d00]/50 bg-[#ff4d00]/12 text-white'
                   : 'border-white/[0.12] bg-white/[0.04] text-[#D6DAE6] hover:border-white/25 hover:bg-white/[0.08] hover:text-white'
               }`}
             >
-              <HelpCircle className="h-3.5 w-3.5 text-emerald-300" />
+              <HelpCircle className="h-3.5 w-3.5 text-[#ff6e30]" />
               <span>Guide</span>
             </button>
 
@@ -403,7 +406,7 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
               <button
                 type="button"
                 onClick={() => void handleSyncAll()}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 whitespace-nowrap"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 whitespace-nowrap transition-colors hover:bg-emerald-500/25"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 <span>QEC Heal</span>
@@ -412,9 +415,18 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
 
             <button
               type="button"
+              onClick={onOpenQpuWizard}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
+            >
+              <Plus className="h-3.5 w-3.5 text-cyan-300" />
+              <span>Link QPU</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleSyncAll()}
               disabled={syncBusy}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-control px-3.5 text-xs font-semibold text-white transition-colors hover:bg-accent disabled:opacity-60 whitespace-nowrap"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#ff4d00] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-[0_8px_24px_-10px_rgba(255,77,0,0.7)] transition-colors hover:bg-[#ff621f] disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? 'animate-spin' : ''}`} />
               <span>{fleetNodes.length === 0 ? 'Sync Cluster QPUs' : 'Re-sync Cluster'}</span>
@@ -423,195 +435,249 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
         }
         footer={
           <>
-            <div
-              role="tablist"
+            <nav
               aria-label="Mesh workspace mode"
-              className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.08] bg-black/25 p-1"
+              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0A0C12]/80 p-1"
             >
               <button
                 type="button"
-                role="tab"
-                aria-selected={meshMode === 'cluster'}
+                aria-pressed={meshMode === 'cluster'}
                 onClick={() => setMeshMode('cluster')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   meshMode === 'cluster'
-                    ? 'bg-control text-white'
+                    ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
                     : 'text-[#9BA1B0] hover:text-white'
                 }`}
               >
-                <Network className="h-3.5 w-3.5" />
+                <span className={`font-mono text-[10px] ${meshMode === 'cluster' ? 'text-[#ff6e30]' : 'opacity-65'}`}>
+                  01
+                </span>
                 <span>Live Cluster &amp; QEC</span>
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={meshMode === 'ftqc_solver'}
+                aria-pressed={meshMode === 'ftqc_solver'}
                 onClick={() => handleEnterFtqcMode()}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   meshMode === 'ftqc_solver'
-                    ? 'bg-control text-white'
+                    ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
                     : 'text-[#9BA1B0] hover:text-white'
                 }`}
               >
-                <Compass className="h-3.5 w-3.5" />
+                <span className={`font-mono text-[10px] ${meshMode === 'ftqc_solver' ? 'text-[#ff6e30]' : 'opacity-65'}`}>
+                  02
+                </span>
                 <span>FTQC Scale Solver</span>
               </button>
-            </div>
+            </nav>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenQpuWizard}
-                className="inline-flex min-h-[30px] items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 text-xs font-medium text-[#D6DAE6] hover:border-white/25 hover:text-white whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Link QPU</span>
-              </button>
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#9BA1B0]">
               <button
                 type="button"
                 onClick={onOpenMeshSync}
-                className="inline-flex min-h-[30px] items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 text-xs font-medium text-[#D6DAE6] hover:border-white/25 hover:text-white whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-white"
               >
                 <Network className="h-3.5 w-3.5 text-emphasis" />
                 <span>{activeMesh ? 'Mesh Room' : 'Shared Mesh'}</span>
               </button>
               {meshMode === 'cluster' && onConnectWebGpuNode && (
-                <button
-                  type="button"
-                  disabled={connectingWebGpuNode}
-                  onClick={() => void onConnectWebGpuNode()}
-                  title="Pre-compile WebGPU shaders, attach a local GPU QPU node, and verify telemetry sync"
-                  className="inline-flex min-h-[30px] items-center gap-1.5 rounded-md border border-cyan-400/35 bg-cyan-500/10 px-2.5 text-xs font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20 disabled:opacity-60 whitespace-nowrap"
-                >
-                  <Cpu className="h-3.5 w-3.5 text-cyan-300" />
-                  <span>{connectingWebGpuNode ? 'Adding…' : 'Add WebGPU'}</span>
-                </button>
+                <>
+                  <span aria-hidden="true" className="text-white/20">·</span>
+                  <button
+                    type="button"
+                    disabled={connectingWebGpuNode}
+                    onClick={() => void onConnectWebGpuNode()}
+                    title="Pre-compile WebGPU shaders, attach a local GPU QPU node, and verify telemetry sync"
+                    className="inline-flex items-center gap-1.5 text-cyan-200 whitespace-nowrap transition-colors hover:text-white disabled:opacity-60"
+                  >
+                    <Cpu className="h-3.5 w-3.5 text-cyan-300" />
+                    <span>{connectingWebGpuNode ? 'Adding…' : 'Add WebGPU'}</span>
+                  </button>
+                </>
               )}
               {meshMode === 'cluster' && onVerifyTelemetrySync && (
-                <button
-                  type="button"
-                  disabled={verifyingTelemetrySync}
-                  onClick={() => void onVerifyTelemetrySync()}
-                  title="Verify WebGPU parity, persistent shader cache, and mesh sync state"
-                  className="inline-flex min-h-[30px] items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 text-xs font-medium text-[#D6DAE6] transition-colors hover:border-emerald-400/40 hover:text-white disabled:opacity-60 whitespace-nowrap"
-                >
-                  <CheckCircle2
-                    className={`h-3.5 w-3.5 ${
-                      meshTelemetryVerification?.verified ? 'text-emerald-400' : 'text-[#8C919F]'
-                    }`}
-                  />
-                  <span>{verifyingTelemetrySync ? 'Verifying…' : 'Verify Sync'}</span>
-                </button>
+                <>
+                  <span aria-hidden="true" className="text-white/20">·</span>
+                  <button
+                    type="button"
+                    disabled={verifyingTelemetrySync}
+                    onClick={() => void onVerifyTelemetrySync()}
+                    title="Verify WebGPU parity, persistent shader cache, and mesh sync state"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-white disabled:opacity-60"
+                  >
+                    <CheckCircle2
+                      className={`h-3.5 w-3.5 ${
+                        meshTelemetryVerification?.verified ? 'text-emerald-400' : 'text-[#8C919F]'
+                      }`}
+                    />
+                    <span>{verifyingTelemetrySync ? 'Verifying…' : 'Verify Sync'}</span>
+                  </button>
+                </>
               )}
               {onNavigateTab && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('viewport')}
-                  className="inline-flex min-h-[30px] items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.03] px-2.5 text-xs font-medium text-[#D6DAE6] hover:border-white/25 hover:text-white whitespace-nowrap"
-                >
-                  <Box className="h-3.5 w-3.5 text-cyan-300" />
-                  <span>4D Lattice</span>
-                </button>
+                <>
+                  <span aria-hidden="true" className="text-white/20">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('viewport')}
+                    className="whitespace-nowrap transition-colors hover:text-white"
+                  >
+                    4D Lattice →
+                  </button>
+                </>
               )}
             </div>
           </>
         }
       />
 
-      {/* Collapsible 4-Step Workflow Guide */}
-      {guideOpen && (
-        <section
-          aria-label="Mesh and FTQC workflow guide"
-          className="rounded-xl border border-white/[0.08] bg-[#13161E] p-4 sm:p-5 space-y-4"
+      {/* ===================================================================== */}
+      {/* COMPACT GLASSMORPHIC EXPANDABLE GUIDE (ORANGE BLURS + ANIMATED BORDER) */}
+      {/* ===================================================================== */}
+      <section
+        aria-label="Mesh and FTQC workflow guide"
+        className={`wb-guide-glass ${guideOpen ? 'wb-guide-glass--expanded' : ''}`}
+      >
+        <div aria-hidden="true" className="wb-guide-blur-a" />
+        <div aria-hidden="true" className="wb-guide-blur-b" />
+
+        <button
+          type="button"
+          onClick={() => handleToggleGuide(!guideOpen)}
+          aria-expanded={guideOpen}
+          className="relative z-10 flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.02]"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-cyan-300 shrink-0" />
-              <div>
-                <h2 className="text-sm font-semibold text-white">How to use Mesh &amp; FTQC Scale</h2>
-                <p className="text-xs text-[#9AA0B0]">
-                  Unify hardware into one surface-code mesh, benchmark decoders, and project fault-tolerant facility requirements.
-                </p>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#ff4d00]/35 bg-[#ff4d00]/15 text-[#ff6e30]">
+              <BookOpen className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate font-display text-xs font-semibold text-white sm:text-[13px]">
+              How to use Mesh &amp; FTQC Scale
+            </span>
+            <span className="hidden truncate font-mono text-[11px] text-[#8E95A6] md:inline">
+              · 4-step workflow &amp; quick recipes
+            </span>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-[#B6BCCB]">
+            <span className="hidden sm:inline">{guideOpen ? 'Collapse' : 'Expand'}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#ff6e30] transition-transform duration-200 ${
+                guideOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </span>
+        </button>
+
+        <div className={`wb-guide-collapse relative z-10 ${guideOpen ? 'wb-guide-collapse--open' : ''}`}>
+          <div>
+            <div className="space-y-3 border-t border-white/[0.08] px-4 pb-3.5 pt-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMeshMode('cluster');
+                    void handleSyncAll();
+                  }}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-[#ff4d00]/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#ff6e30] tabular-nums">01</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Connect Cluster</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Sync starter QPUs or attach WebGPU.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMeshMode('cluster');
+                    setInspectorTab('lattice');
+                  }}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-cyan-400/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">02</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Probe Stabilizers</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Inject X/Z/Y faults on [[d²,1,d]] patches.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMeshMode('cluster');
+                    setInspectorTab('decoder');
+                  }}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-emerald-400/40 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-emerald-400 tabular-nums">03</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Stress &amp; Chaos</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Benchmark JEPA vs. MWPM recovery chains.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleEnterFtqcMode()}
+                  className="group flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#0B0D13]/75 px-3 py-2 text-left transition-colors hover:border-white/25 hover:bg-[#131620]"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#D4D4DC] tabular-nums">04</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Scale Backwards</div>
+                    <div className="truncate text-[11px] text-[#8E95A6]">Compute 100k Q_L facility &amp; Lean proofs.</div>
+                  </div>
+                </button>
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => handleToggleGuide(false)}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#8C919F] hover:text-white whitespace-nowrap"
-            >
-              <X className="h-3.5 w-3.5" />
-              Dismiss
-            </button>
-          </div>
 
-          <div className="grid grid-cols-1 gap-4 border-y border-white/[0.06] py-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="space-y-1">
-              <div className="font-mono text-[11px] text-cyan-300">01 · Connect cluster</div>
-              <div className="text-xs font-medium text-white">Sync or pick QPU patches</div>
-              <p className="text-xs leading-relaxed text-[#8C919F]">
-                Click Sync Cluster QPUs to spin up starter processors, add a local WebGPU node, or choose devices in Hardware Matchmaker.
-              </p>
-            </div>
-            <div className="space-y-1">
-              <div className="font-mono text-[11px] text-cyan-300">02 · Probe stabilizers</div>
-              <div className="text-xs font-medium text-white">Inject Pauli X, Z, Y faults</div>
-              <p className="text-xs leading-relaxed text-[#8C919F]">
-                Select any node in the 3D topology to inspect its [[d²,1,d]] surface patch, click qubits to inject errors, and compare JEPA vs. MWPM recovery chains.
-              </p>
-            </div>
-            <div className="space-y-1">
-              <div className="font-mono text-[11px] text-cyan-300">03 · Benchmark noise</div>
-              <div className="text-xs font-medium text-white">Run stress sweeps &amp; storms</div>
-              <p className="text-xs leading-relaxed text-[#8C919F]">
-                Run the Monte Carlo Stress Diagnostic (even with 0 QPUs synced) or launch a sandboxed Chaos Drill to score resilience.
-              </p>
-            </div>
-            <div className="space-y-1">
-              <div className="font-mono text-[11px] text-cyan-300">04 · Scale backwards</div>
-              <div className="text-xs font-medium text-white">Solve 100–100k Q_L FTQC</div>
-              <p className="text-xs leading-relaxed text-[#8C919F]">
-                Switch to the FTQC Backwards Solver to compute physical qubits, cryogenic watts, Terhal ratio ρ, and Lean 4 proofs from live mesh error rates.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="font-mono text-[11px] text-[#8C919F]">
-              p_L = logical error rate · [[d²,1,d]] = rotated surface code distance d · ε Q15 = fixed-point drift bound · w_MWPM vs w_JEPA = matched defect weight
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              {fleetNodes.length === 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 font-mono text-[10.5px] text-[#7D8496]">Recipes:</span>
                 <button
                   type="button"
                   onClick={() => void handleSyncAll()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-control px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-[#ff4d00]/55 hover:text-white"
                 >
-                  <Zap className="h-3.5 w-3.5" />
-                  Sync Cluster QPUs
+                  <Zap className="h-3 w-3 text-[#ff6e30]" />
+                  <span>Sync Cluster QPUs</span>
                 </button>
-              )}
-              {onNavigateTab && (
+
                 <button
                   type="button"
-                  onClick={() => onNavigateTab('qpus')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#161923] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08] whitespace-nowrap"
+                  onClick={() => {
+                    setMeshMode('cluster');
+                    void onFlipAllLogicalX();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-cyan-400/50 hover:text-white"
                 >
-                  Open Matchmaker
-                  <ArrowRight className="h-3 w-3" />
+                  <Flame className="h-3 w-3 text-cyan-300" />
+                  <span>Flip All X_L</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handleEnterFtqcMode()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#161923] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08] whitespace-nowrap"
-              >
-                <Compass className="h-3.5 w-3.5 text-emphasis" />
-                Size FTQC Stack
-              </button>
+
+                {onNavigateTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('qpus')}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-emerald-400/50 hover:text-white"
+                  >
+                    <Network className="h-3 w-3 text-emerald-400" />
+                    <span>Open Matchmaker</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleEnterFtqcMode()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#0B0D13]/85 px-2.5 py-1 text-[11.5px] font-medium text-[#E4E4EA] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <Compass className="h-3 w-3 text-[#ff6e30]" />
+                  <span>Size FTQC Stack</span>
+                </button>
+              </div>
             </div>
           </div>
-        </section>
-      )}
+        </div>
+      </section>
 
       {/* 5-Cell Flat Telemetry Strip (Cluster Mode) */}
       {meshMode === 'cluster' && (

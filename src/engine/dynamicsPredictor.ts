@@ -173,3 +173,72 @@ export function carryOverDynamics(trained: DynamicsPredictorState): DynamicsPred
     history: [],
   };
 }
+
+export interface SavedDynamicsPrior {
+  version: 1;
+  savedAt: number;
+  samples: number;
+  coeffs: number[];
+  xtx: number[];
+  xty: number[];
+}
+
+export function serializeDynamicsPrior(state: DynamicsPredictorState, savedAt = Date.now()): string {
+  const payload: SavedDynamicsPrior = {
+    version: 1,
+    savedAt,
+    samples: state.samples,
+    coeffs: state.coeffs.slice(0, PREDICTOR_ORDER),
+    xtx: state.xtx.slice(0, PREDICTOR_ORDER * PREDICTOR_ORDER),
+    xty: state.xty.slice(0, PREDICTOR_ORDER),
+  };
+  return JSON.stringify(payload);
+}
+
+export function parseDynamicsPrior(raw: string | null | undefined): SavedDynamicsPrior | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<SavedDynamicsPrior>;
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.savedAt !== 'number' ||
+      !Number.isFinite(parsed.savedAt) ||
+      typeof parsed.samples !== 'number' ||
+      !Number.isFinite(parsed.samples) ||
+      !Array.isArray(parsed.coeffs) ||
+      parsed.coeffs.length !== PREDICTOR_ORDER ||
+      !Array.isArray(parsed.xtx) ||
+      parsed.xtx.length !== PREDICTOR_ORDER * PREDICTOR_ORDER ||
+      !Array.isArray(parsed.xty) ||
+      parsed.xty.length !== PREDICTOR_ORDER
+    ) {
+      return null;
+    }
+    const allFinite = (arr: unknown[]): arr is number[] =>
+      arr.every((v) => typeof v === 'number' && Number.isFinite(v));
+    if (!allFinite(parsed.coeffs) || !allFinite(parsed.xtx) || !allFinite(parsed.xty)) {
+      return null;
+    }
+    return {
+      version: 1,
+      savedAt: parsed.savedAt,
+      samples: Math.max(0, Math.floor(parsed.samples)),
+      coeffs: parsed.coeffs.map((v) => Math.max(-4, Math.min(4, v))),
+      xtx: [...parsed.xtx],
+      xty: [...parsed.xty],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function dynamicsFromPrior(prior: SavedDynamicsPrior, enabled = true): DynamicsPredictorState {
+  return carryOverDynamics({
+    enabled,
+    coeffs: [...prior.coeffs],
+    xtx: [...prior.xtx],
+    xty: [...prior.xty],
+    samples: Math.max(3, prior.samples),
+    history: [],
+  });
+}

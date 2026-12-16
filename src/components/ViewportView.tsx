@@ -2,14 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
-  Box,
+  BookOpen,
   Camera,
   CheckCircle2,
+  ChevronDown,
   Cpu,
   Crosshair,
   Flame,
   GitBranch,
-  Grid2x2,
   HelpCircle,
   Layers,
   Maximize2,
@@ -25,7 +25,6 @@ import {
   Search,
   SkipForward,
   SlidersHorizontal,
-  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -69,8 +68,15 @@ export interface UniverseModelProps {
   envelope?: { epsQ15: number; maxDeltaQ15: number };
   surpriseFrames: FreeWillFrame[];
   surpriseHistory: number[];
-  dynamicsPredictor?: { enabled: boolean; samples: number; periodTicks: number | null };
+  dynamicsPredictor?: {
+    enabled: boolean;
+    samples: number;
+    periodTicks: number | null;
+    prior?: { savedAt: number; samples: number; periodTicks: number | null; inUse: boolean } | null;
+  };
   onToggleDynamics?: (enabled: boolean) => void;
+  onUseDynamicsPrior?: (use: boolean) => void;
+  onForgetDynamicsPrior?: () => void;
   onLoadUniverse: (seed: number | null) => void;
   onRunGym: (opts: { count: number; ticks: number; baseSeed: number }) => void;
 }
@@ -160,11 +166,11 @@ function formatTileStatusLabel(status: TileStatus): string {
 }
 
 function tileStatusTone(status: TileStatus): string {
-  if (status === 'divergent') return 'text-emphasis';
+  if (status === 'divergent') return 'text-[#ff6e30]';
   if (status === 'resync') return 'text-amber-300';
   if (status === 'anchored') return 'text-emerald-400';
   if (status === 'rolled_back') return 'text-rose-400';
-  return 'text-[#9BA1B0]';
+  return 'text-[#9BA4BA]';
 }
 
 export const ViewportView: React.FC<ViewportViewProps> = ({
@@ -222,7 +228,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
   const [theaterMode, setTheaterMode] = useState<boolean>(false);
   const [dockTab, setDockTab] = useState<DockTab>('inspector');
   const [telemetryMode, setTelemetryMode] = useState<TelemetryMode>('savings');
-  const [activeCameraPreset, setActiveCameraPreset] = useState<CameraPreset>('perspective');
+  const [activeCameraPreset, setActiveCameraPreset] = useState<CameraPreset | null>('perspective');
   const [cameraCmd, setCameraCmd] = useState<{ preset: CameraPreset; seq: number } | null>(null);
   const [ricciOverlay, setRicciOverlay] = useState<boolean>(false);
   const [snapshotSeq, setSnapshotSeq] = useState<number>(0);
@@ -233,34 +239,21 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
   const [showPipelinePanel, setShowPipelinePanel] = useState<boolean>(false);
   const [showGuide, setShowGuide] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem(GUIDE_DISMISSED_KEY) !== '1';
+      return window.localStorage.getItem(GUIDE_DISMISSED_KEY) === 'open';
     } catch {
-      return true;
+      return false;
     }
   });
 
-  const dismissGuide = useCallback(() => {
-    setShowGuide(false);
-    try {
-      window.localStorage.setItem(GUIDE_DISMISSED_KEY, '1');
-    } catch {
-      // Ignore storage failures
-    }
-  }, []);
-
-  const toggleGuide = useCallback(() => {
+  const toggleGuide = useCallback((next?: boolean) => {
     setShowGuide((prev) => {
-      const next = !prev;
+      const target = typeof next === 'boolean' ? next : !prev;
       try {
-        if (next) {
-          window.localStorage.removeItem(GUIDE_DISMISSED_KEY);
-        } else {
-          window.localStorage.setItem(GUIDE_DISMISSED_KEY, '1');
-        }
+        window.localStorage.setItem(GUIDE_DISMISSED_KEY, target ? 'open' : 'closed');
       } catch {
         // Ignore storage failures
       }
-      return next;
+      return target;
     });
   }, []);
 
@@ -298,7 +291,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
     return counts;
   }, [tiles]);
 
-  // Top-5 hottest tiles sorted by |actualQ15 - predQ15| for instant triage
+  // Top-5 hottest tiles sorted by |actualQ15 - predQ15|
   const hotTiles = useMemo(() => {
     const scored = tiles.map((t) => ({
       tile: t,
@@ -337,7 +330,6 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
 
   const effectiveQubits = tileCount * activeModalityMeta.qubits;
 
-  // Telemetry window & 3-mode series builder
   const telemetryWindow = useMemo(() => history.slice(-120), [history]);
   const telemetryTicks = useMemo(() => telemetryWindow.map((h) => h.tick), [telemetryWindow]);
 
@@ -347,7 +339,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         {
           id: 'savings',
           label: 'QPU savings',
-          color: '#83A793',
+          color: '#34D399',
           unit: '%',
           values: telemetryWindow.map((h) => h.savingsPct),
           areaFill: true,
@@ -355,7 +347,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         },
         {
           id: 'divergent',
-          label: 'Divergent tiles',
+          label: 'Divergent',
           color: '#ff4d00',
           unit: '%',
           values: telemetryWindow.map((h) =>
@@ -372,8 +364,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
       return [
         {
           id: 'total_ms',
-          label: 'Active dispatch',
-          color: '#B8BDC5',
+          label: 'Dispatch',
+          color: '#38BDF8',
           unit: ' ms',
           values: telemetryWindow.map((h) => Number((h.executionUs / 1000).toFixed(3))),
           areaFill: true,
@@ -381,7 +373,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         },
         {
           id: 'gpu_ms',
-          label: 'GPU pass',
+          label: 'GPU',
           color: '#ff4d00',
           unit: ' ms',
           values: telemetryWindow.map((h) => Number((h.gpuLatencyUs / 1000).toFixed(3))),
@@ -390,7 +382,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         {
           id: 'cpu_ms',
           label: 'CPU parity',
-          color: '#9DA1A9',
+          color: '#94A3B8',
           unit: ' ms',
           values: telemetryWindow.map((h) => Number((h.cpuLatencyUs / 1000).toFixed(3))),
           dashed: true,
@@ -401,8 +393,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
     return [
       {
         id: 'uncompacted_kb',
-        label: 'Full lattice baseline',
-        color: '#6E7485',
+        label: 'Dense baseline',
+        color: '#64748B',
         unit: ' KB',
         values: telemetryWindow.map((h) =>
           Number(((h.baselineBytes || h.totalTiles * 32) / 1024).toFixed(2)),
@@ -412,8 +404,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
       },
       {
         id: 'compacted_kb',
-        label: 'Compacted readback',
-        color: '#9ABFAA',
+        label: 'Compacted',
+        color: '#34D399',
         unit: ' KB',
         values: telemetryWindow.map((h) => Number((h.readbackBytes / 1024).toFixed(2))),
         areaFill: true,
@@ -478,7 +470,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
       try {
         const a = document.createElement('a');
         a.href = dataUrl;
-        a.download = `workbenchq-viewport-t${tick}-${viewMode3D ? '3d' : '2d'}.png`;
+        a.download = `workbenchq-lattice-t${tick}-${viewMode3D ? '3d' : '2d'}.png`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -486,14 +478,13 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         onShowToast?.('Saved 4D lattice frame as PNG.');
         window.setTimeout(() => setSnapshotFeedback(null), 2000);
       } catch {
-        setSnapshotFeedback('Export failed');
+        setSnapshotFeedback('Failed');
         window.setTimeout(() => setSnapshotFeedback(null), 2000);
       }
     },
     [onShowToast, tick, viewMode3D],
   );
 
-  // Share lattice snapshot, selected tile, or A/B verdict to Chat
   const handleShareLatticeToChat = useCallback(() => {
     if (!onDiscussInChat) return;
     const savingsText = latestReport ? `${latestReport.savingsPct.toFixed(1)}%` : '—';
@@ -555,7 +546,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
     [onDiscussInChat],
   );
 
-  // Keyboard shortcuts (safely ignored inside form controls)
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -595,7 +586,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
 
   const selectedResidual = selectedTile ? Math.abs(selectedTile.actualQ15 - selectedTile.predQ15) : 0;
   const boundRatioPct = selectedTile
-    ? Math.min(180, Math.round((selectedResidual / Math.max(1, envelope.epsQ15)) * 100))
+    ? Math.round((selectedResidual / Math.max(1, envelope.epsQ15)) * 100)
     : 0;
   const readbackSavedPct =
     latestReport && latestReport.baselineBytes > 0
@@ -609,11 +600,11 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
   const savingsPctVal = latestReport ? Math.max(0, Math.min(100, latestReport.savingsPct)) : 0;
 
   const activePresetKey = useMemo<'tight' | 'balanced' | 'throughput' | null>(() => {
-    if (envelope.epsQ15 <= 80) return 'tight';
-    if (envelope.epsQ15 >= 192) return 'throughput';
-    if (envelope.epsQ15 >= 112 && envelope.epsQ15 <= 144) return 'balanced';
+    if (envelope.epsQ15 <= 64 && envelope.maxDeltaQ15 <= 2048 && envelope.maxResyncTicks <= 16) return 'tight';
+    if (envelope.epsQ15 === 128 && envelope.maxDeltaQ15 === 4096 && envelope.maxResyncTicks === 32) return 'balanced';
+    if (envelope.epsQ15 >= 320 && envelope.maxDeltaQ15 >= 6144) return 'throughput';
     return null;
-  }, [envelope.epsQ15]);
+  }, [envelope.epsQ15, envelope.maxDeltaQ15, envelope.maxResyncTicks]);
 
   const scrollToExperimentLab = useCallback(() => {
     const el = document.getElementById('lattice-experiment-lab');
@@ -621,143 +612,139 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
   }, []);
 
   return (
-    <div className="space-y-3.5 sm:space-y-5">
-      {/* Row 1: Glassmorphic Hero Header */}
+    <div className="space-y-4 sm:space-y-5">
+      {/* ===================================================================== */}
+      {/* COMPACT HERO HEADER                                                   */}
+      {/* ===================================================================== */}
       <QuantumHeroHeader
-        accent="slate"
+        accent="copper"
         meta={
           <>
-            <span className="font-mono font-medium text-white">Tick {tick}</span>
+            <span className="inline-flex items-center gap-1.5 font-mono font-medium text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
+              Tick {tick}
+            </span>
             <span aria-hidden="true" className="text-white/20">·</span>
-            <span className="font-mono">{tileCount} tiles</span>
+            <span className="font-mono text-[#D6DAE6]">{tileCount} tiles</span>
             <span aria-hidden="true" className="text-white/20">·</span>
-            <span>{activeModalityMeta.label}</span>
+            <span className="font-mono text-[#D6DAE6]">{activeModalityMeta.label}</span>
             <span aria-hidden="true" className="text-white/20">·</span>
-            <span className={!forceCpu && backend === 'webgpu' ? 'text-cyan-300' : 'text-[#9BA1B0]'}>
-              {forceCpu ? 'CPU parity' : backend === 'webgpu' ? 'WebGPU' : 'CPU fallback'}
+            <span className={!forceCpu && backend === 'webgpu' ? 'font-mono text-cyan-300' : 'font-mono text-[#9BA4BA]'}>
+              {forceCpu ? 'CPU parity' : backend === 'webgpu' ? 'WebGPU' : 'CPU'}
             </span>
             {fleetOnlineCount > 0 && (
               <>
                 <span aria-hidden="true" className="text-white/20">·</span>
-                <span className="font-mono">
-                  {fleetOnlineCount}/{fleetNodesCount} mesh QPUs
-                  {activeMeshName ? ` (${activeMeshName})` : ''}
+                <span className="font-mono text-emerald-400">
+                  {fleetOnlineCount}/{fleetNodesCount} QPUs
+                  {activeMeshName ? ` · ${activeMeshName}` : ''}
                 </span>
               </>
             )}
           </>
         }
         title="4D Quantum Lattice"
-        subtitle="Stream Q15 lattice drift, slice 4D slabs, and A/B test bounds."
+        subtitle="Stream Q15 lattice drift, slice 4D slabs, and test speculative QPU bounds."
         actions={
           <>
             <button
               type="button"
-              onClick={toggleGuide}
+              onClick={() => toggleGuide()}
               aria-expanded={showGuide}
-              className={`inline-flex h-[34px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                 showGuide
-                  ? 'border-line-strong bg-tint text-white'
-                  : 'border-white/[0.12] bg-white/[0.04] text-[#D6DAE6] hover:border-white/25 hover:bg-white/[0.08] hover:text-white'
+                  ? 'border-[#ff4d00]/55 bg-[#ff4d00]/16 text-white'
+                  : 'border-white/[0.12] bg-white/[0.04] text-[#D6DAE6] hover:border-white/25 hover:text-white'
               }`}
-              title="Show or hide 4D Lattice workflow guide and shortcuts"
+              title="Toggle workflow guide and shortcuts"
             >
-              <HelpCircle className="h-3.5 w-3.5 text-emphasis" />
-              <span>Guide</span>
+              <HelpCircle className="h-3.5 w-3.5 text-[#ff6e30]" />
+              <span className="hidden xs:inline sm:inline">Guide</span>
             </button>
 
             <button
               type="button"
               onClick={onInjectAnomaly}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap shrink-0 transition-colors hover:border-accent/50 hover:bg-white/[0.08] hover:text-accent"
-              title="Inject a Q15 phase-drift anomaly into the lattice"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-[#ff4d00]/55 hover:text-white"
+              title="Inject a Q15 phase-drift spike"
             >
-              <Zap className="h-3.5 w-3.5 text-emphasis" />
+              <Zap className="h-3.5 w-3.5 text-[#ff6e30]" />
               <span>Spike</span>
             </button>
 
-            <div
-              role="group"
-              aria-label="Simulation playback transport"
-              className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.1] bg-black/30 p-0.5"
+            <button
+              type="button"
+              onClick={onStepOnce}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+              title="Step simulation 1 tick"
             >
-              <button
-                type="button"
-                onClick={onTogglePlay}
-                className={`inline-flex h-[28px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  isPlaying
-                    ? 'bg-control text-white hover:bg-accent'
-                    : 'bg-white/[0.12] text-white hover:bg-white/[0.18]'
-                }`}
-                title="Play or pause 4D lattice ticks (Space)"
-              >
-                {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                <span>{isPlaying ? 'Pause' : 'Live'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onStepOnce}
-                className="inline-flex h-[28px] items-center gap-1 rounded-md px-2 text-xs font-medium text-[#C8CDD9] whitespace-nowrap shrink-0 transition-colors hover:bg-white/[0.08] hover:text-white"
-                title="Advance simulation by one tick"
-              >
-                <SkipForward className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Step</span>
-              </button>
-              <button
-                type="button"
-                onClick={onResetStream}
-                className="inline-flex h-[28px] items-center justify-center rounded-md px-2 text-[#9BA1B0] whitespace-nowrap shrink-0 transition-colors hover:bg-white/[0.08] hover:text-white"
-                title="Reset lattice stream to tick 0"
-                aria-label="Reset lattice stream"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-            </div>
+              <SkipForward className="h-3.5 w-3.5 text-cyan-300" />
+              <span>Step</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onResetStream}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/[0.12] bg-white/[0.04] text-[#C8CDD9] transition-colors hover:border-white/25 hover:text-white"
+              title="Reset stream to tick 1"
+              aria-label="Reset stream"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#ff4d00] px-4 text-xs font-semibold text-white whitespace-nowrap shadow-[0_8px_24px_-10px_rgba(255,77,0,0.75)] transition-colors hover:bg-[#ff621f]"
+              title="Play or pause stream (Space)"
+            >
+              {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              <span>{isPlaying ? 'Pause' : 'Live'}</span>
+            </button>
           </>
         }
         footer={
           <>
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                role="group"
-                aria-label="Viewport projection mode"
-                className="inline-flex items-center gap-0.5 rounded-md border border-white/[0.09] bg-black/25 p-0.5 font-mono text-[11px]"
+            <nav
+              aria-label="Viewport projection mode"
+              className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#0A0E1B]/90 p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={viewMode3D}
+                onClick={() => {
+                  if (!viewMode3D) onToggleViewMode3D();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  viewMode3D
+                    ? 'bg-[#ff4d00] text-white shadow-[0_0_16px_-4px_rgba(255,77,0,0.65)]'
+                    : 'text-[#9BA1B0] hover:text-white'
+                }`}
               >
-                <button
-                  type="button"
-                  aria-pressed={viewMode3D}
-                  onClick={() => {
-                    if (!viewMode3D) onToggleViewMode3D();
-                  }}
-                  className={`inline-flex h-[26px] items-center gap-1 rounded px-2 whitespace-nowrap shrink-0 transition-colors ${
-                    viewMode3D ? 'bg-white/[0.14] font-semibold text-white' : 'text-[#8B91A2] hover:text-white'
-                  }`}
-                >
-                  <Box className="h-3 w-3" />
-                  <span>3D</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={!viewMode3D}
-                  onClick={() => {
-                    if (viewMode3D) onToggleViewMode3D();
-                  }}
-                  className={`inline-flex h-[26px] items-center gap-1 rounded px-2 whitespace-nowrap shrink-0 transition-colors ${
-                    !viewMode3D ? 'bg-white/[0.14] font-semibold text-white' : 'text-[#8B91A2] hover:text-white'
-                  }`}
-                >
-                  <Grid2x2 className="h-3 w-3" />
-                  <span>2D</span>
-                </button>
-              </div>
+                <span>3D Lattice</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={!viewMode3D}
+                onClick={() => {
+                  if (viewMode3D) onToggleViewMode3D();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  !viewMode3D
+                    ? 'bg-[#ff4d00] text-white shadow-[0_0_16px_-4px_rgba(255,77,0,0.65)]'
+                    : 'text-[#9BA1B0] hover:text-white'
+                }`}
+              >
+                <span>2D Slabs</span>
+              </button>
+            </nav>
 
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#9BA4BA]">
               <button
                 type="button"
                 onClick={() => setTheaterMode((v) => !v)}
-                className={`inline-flex h-[30px] items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  theaterMode
-                    ? 'border-line-strong bg-tint text-emphasis'
-                    : 'border-white/[0.09] bg-white/[0.03] text-[#D6DAE6] hover:border-white/25 hover:text-white'
+                className={`hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  theaterMode ? 'text-[#ff6e30]' : 'hover:text-white'
                 }`}
                 title="Toggle full-width stage focus (T)"
               >
@@ -765,19 +752,18 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 <span>{theaterMode ? 'Split view' : 'Focus stage'}</span>
               </button>
 
+              <span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span>
               <button
                 type="button"
                 onClick={onToggleForceCpu}
                 aria-pressed={!forceCpu && backend === 'webgpu'}
                 title={
                   wgpuAdapterName
-                    ? `Adapter: ${wgpuAdapterName}. Click to toggle WebGPU vs CPU parity`
-                    : 'Toggle WebGPU acceleration vs CPU parity fallback'
+                    ? `Adapter: ${wgpuAdapterName}. Toggle WebGPU vs CPU parity`
+                    : 'Toggle WebGPU vs CPU parity'
                 }
-                className={`inline-flex h-[30px] items-center gap-1.5 rounded-md border px-2.5 font-mono text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  !forceCpu && backend === 'webgpu'
-                    ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/18'
-                    : 'border-white/[0.09] bg-white/[0.03] text-[#C8CDD9] hover:border-white/25 hover:text-white'
+                className={`inline-flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap transition-colors ${
+                  !forceCpu && backend === 'webgpu' ? 'text-emerald-300 hover:text-emerald-200' : 'hover:text-white'
                 }`}
               >
                 <Cpu className="h-3.5 w-3.5 shrink-0" />
@@ -785,86 +771,73 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               </button>
 
               {onPrecompileWebGpu && (
-                <button
-                  type="button"
-                  disabled={webgpuPrecompileStatus === 'compiling'}
-                  onClick={() => {
-                    setShowPipelinePanel((v) => !v);
-                    if (webgpuPrecompileStatus !== 'ready') {
-                      void onPrecompileWebGpu(false);
-                    }
-                  }}
-                  title="Inspect persistent WebGPU WGSL pipeline cache"
-                  className={`inline-flex h-[30px] items-center gap-1.5 rounded-md border px-2.5 font-mono text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
-                    webgpuPrecompileStatus === 'ready'
-                      ? 'border-cyan-400/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/18'
-                      : webgpuPrecompileStatus === 'compiling'
-                        ? 'border-amber-400/35 bg-amber-500/12 text-amber-200'
-                        : 'border-white/[0.09] bg-white/[0.03] text-[#D6DAE6] hover:border-cyan-400/45 hover:text-white'
-                  }`}
-                >
-                  <RefreshCw
-                    className={`h-3 w-3 shrink-0 ${
-                      webgpuPrecompileStatus === 'compiling' ? 'animate-spin text-amber-300' : ''
+                <>
+                  <span aria-hidden="true" className="text-white/20">·</span>
+                  <button
+                    type="button"
+                    disabled={webgpuPrecompileStatus === 'compiling'}
+                    onClick={() => {
+                      setShowPipelinePanel((v) => !v);
+                      if (webgpuPrecompileStatus !== 'ready') {
+                        void onPrecompileWebGpu(false);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 font-mono text-[11px] whitespace-nowrap transition-colors disabled:opacity-60 ${
+                      webgpuPrecompileStatus === 'ready'
+                        ? 'text-cyan-300 hover:text-cyan-200'
+                        : webgpuPrecompileStatus === 'compiling'
+                          ? 'text-amber-300'
+                          : 'hover:text-white'
                     }`}
-                  />
-                  <span>
-                    {webgpuPrecompileStatus === 'compiling'
-                      ? 'Warming…'
-                      : webgpuPrecompileStatus === 'ready' && webgpuPrecompileReport
-                        ? `Cache ${webgpuPrecompileReport.warmedCount}/${webgpuPrecompileReport.totalKernels}`
-                        : 'Pipeline cache'}
-                  </span>
-                </button>
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 shrink-0 ${
+                        webgpuPrecompileStatus === 'compiling' ? 'animate-spin text-amber-300' : ''
+                      }`}
+                    />
+                    <span>
+                      {webgpuPrecompileStatus === 'compiling'
+                        ? 'Warming…'
+                        : webgpuPrecompileStatus === 'ready' && webgpuPrecompileReport
+                          ? `WGSL ${webgpuPrecompileReport.warmedCount}/${webgpuPrecompileReport.totalKernels}`
+                          : 'WGSL Cache'}
+                    </span>
+                  </button>
+                </>
               )}
 
               {onDiscussInChat && (
-                <button
-                  type="button"
-                  onClick={handleShareLatticeToChat}
-                  className="inline-flex h-[30px] items-center gap-1.5 rounded-md border border-white/[0.09] bg-white/[0.03] px-2.5 text-xs font-medium text-[#D6DAE6] whitespace-nowrap shrink-0 transition-colors hover:border-white/25 hover:text-white"
-                >
-                  <MessageSquare className="h-3.5 w-3.5 text-emphasis" />
-                  <span>Discuss</span>
-                </button>
+                <>
+                  <span aria-hidden="true" className="text-white/20">·</span>
+                  <button
+                    type="button"
+                    onClick={handleShareLatticeToChat}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-white"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5 text-[#ff6e30]" />
+                    <span>Discuss</span>
+                  </button>
+                </>
+              )}
+
+              {onNavigateTab && (
+                <>
+                  <span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('mesh')}
+                    className="whitespace-nowrap transition-colors hover:text-white"
+                  >
+                    Scale to Mesh →
+                  </button>
+                </>
               )}
             </div>
-
-            {onNavigateTab && (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#9BA1B0]">
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('compiler')}
-                  className="inline-flex items-center gap-1 hover:text-white whitespace-nowrap transition-colors"
-                >
-                  <span>Compiler</span>
-                  <ArrowUpRight className="h-3 w-3 opacity-70" />
-                </button>
-                <span aria-hidden="true" className="text-white/20">·</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('mesh')}
-                  className="inline-flex items-center gap-1 hover:text-white whitespace-nowrap transition-colors"
-                >
-                  <span>Mesh</span>
-                  <ArrowUpRight className="h-3 w-3 opacity-70" />
-                </button>
-                <span aria-hidden="true" className="text-white/20">·</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('qpus')}
-                  className="inline-flex items-center gap-1 hover:text-white whitespace-nowrap transition-colors"
-                >
-                  <span>Hardware</span>
-                  <ArrowUpRight className="h-3 w-3 opacity-70" />
-                </button>
-              </div>
-            )}
           </>
         }
         extra={
           (showPipelinePanel || webgpuPrecompileStatus === 'compiling') && (
-            <div className="rounded-xl border border-white/[0.08] bg-black/25 px-4 py-3">
+            <div className="wb-lattice-subcard px-3.5 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] tabular-nums">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-white">
@@ -877,21 +850,19 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                             : 'text-cyan-300'
                       }`}
                     />
-                    Persistent WebGPU Pipeline Cache
+                    WebGPU WGSL Cache
                   </span>
                   <span aria-hidden="true" className="text-white/20">·</span>
-                  <span className="text-[#9BA1B0]">
+                  <span className="text-[#9BA4BA]">
                     {webgpuPrecompileReport
                       ? `${webgpuPrecompileReport.adapterName} · ${
                           webgpuPrecompileReport.supported
-                            ? `${webgpuPrecompileReport.warmedCount}/${webgpuPrecompileReport.totalKernels} kernels warm · ${
-                                webgpuPrecompileReport.persistedShaderModules
-                              } IDB modules (${(
+                            ? `${webgpuPrecompileReport.warmedCount}/${webgpuPrecompileReport.totalKernels} warm · ${(
                                 webgpuPrecompileReport.persistedShaderBytes / 1024
-                              ).toFixed(1)} KB)`
-                            : 'Q15 CPU parity verified'
+                              ).toFixed(1)} KB IDB`
+                            : 'Q15 CPU parity active'
                         }`
-                      : 'Compiling WGSL shader modules…'}
+                      : 'Compiling shader modules…'}
                   </span>
                 </div>
 
@@ -901,10 +872,10 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       type="button"
                       disabled={connectingWebGpuNode}
                       onClick={() => void onConnectWebGpuNodeToMesh()}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-2.5 text-[11px] font-medium text-cyan-200 whitespace-nowrap transition-colors hover:bg-cyan-500/22 disabled:opacity-60"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#ff4d00]/45 bg-[#ff4d00]/14 px-2.5 text-[11px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#ff4d00]/25 disabled:opacity-60"
                     >
-                      <Network className="h-3 w-3" />
-                      <span>{connectingWebGpuNode ? 'Connecting…' : 'Attach to Mesh'}</span>
+                      <Network className="h-3 w-3 text-[#ff6e30]" />
+                      <span>{connectingWebGpuNode ? 'Attaching…' : 'Attach GPU'}</span>
                     </button>
                   )}
                   {onPrecompileWebGpu && (
@@ -912,12 +883,12 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       type="button"
                       disabled={webgpuPrecompileStatus === 'compiling'}
                       onClick={() => void onPrecompileWebGpu(true)}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#0F1117] px-2.5 font-mono text-[11px] text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white disabled:opacity-60"
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#0B1020] px-2.5 font-mono text-[11px] text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white disabled:opacity-60"
                     >
                       <RefreshCw
                         className={`h-3 w-3 ${webgpuPrecompileStatus === 'compiling' ? 'animate-spin' : ''}`}
                       />
-                      <span>Re-compile</span>
+                      <span>Re-warm</span>
                     </button>
                   )}
                   <button
@@ -939,30 +910,26 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         : kernel.status === 'compiled'
                           ? 'text-cyan-300'
                           : kernel.status === 'cpu_fallback'
-                            ? 'text-[#9BA1B0]'
+                            ? 'text-[#9BA4BA]'
                             : 'text-rose-400';
                     const statusLabel =
                       kernel.status === 'memory_hit'
-                        ? kernel.savedToIdbModuleStore
-                          ? 'L1 + IDB'
-                          : 'L1 Warm'
+                        ? 'L1 Warm'
                         : kernel.status === 'storage_warmed'
-                          ? 'IDB Hydrated'
+                          ? 'IDB Warm'
                           : kernel.status === 'compiled'
-                            ? `IDB Saved ${kernel.compileMs}ms`
+                            ? `${kernel.compileMs}ms`
                             : kernel.status === 'cpu_fallback'
-                              ? 'Q15 CPU'
+                              ? 'CPU Q15'
                               : 'Error';
                     return (
                       <div
                         key={kernel.cacheKey}
-                        className="flex items-center justify-between gap-2 bg-[#0F1117] px-3 py-2 font-mono text-[10.5px] tabular-nums"
+                        className="flex items-center justify-between gap-2 bg-[#0B1020] px-3 py-1.5 font-mono text-[10.5px] tabular-nums"
                       >
                         <div className="min-w-0">
                           <div className="truncate font-medium text-[#E4E7EF]">{kernel.label}</div>
-                          <div className="truncate text-[10px] text-[#7E8494]">
-                            {kernel.entryPoint} · {kernel.sourceHash.slice(0, 11)}
-                          </div>
+                          <div className="truncate text-[10px] text-[#7E89A1]">{kernel.entryPoint}</div>
                         </div>
                         <span className={`shrink-0 font-medium ${tone}`}>{statusLabel}</span>
                       </div>
@@ -975,139 +942,129 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         }
       />
 
-      {/* Collapsible 4-Step Workflow Guide + Glossary + Shortcuts */}
-      {showGuide && (
-        <section
-          aria-label="4D Lattice workflow guide"
-          className="rounded-xl border border-white/[0.08] bg-[#13161E] p-4 sm:p-5"
+      {/* ===================================================================== */}
+      {/* COLLAPSED-DEFAULT GLASSMORPHIC WORKFLOW GUIDE                         */}
+      {/* ===================================================================== */}
+      <section
+        aria-label="4D Lattice workflow guide"
+        className={`wb-guide-glass ${showGuide ? 'wb-guide-glass--expanded' : ''}`}
+      >
+        <div aria-hidden="true" className="wb-guide-blur-a" />
+        <div aria-hidden="true" className="wb-guide-blur-b" />
+
+        <button
+          type="button"
+          onClick={() => toggleGuide()}
+          aria-expanded={showGuide}
+          className="relative z-10 flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.02]"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="font-display text-sm font-semibold text-white">
-                How to use 4D Quantum Lattice
-              </h2>
-              <p className="mt-0.5 text-xs text-[#8E95A6]">
-                A speculative world-model predicts Q15 tile states so hardware only anchors tiles that drift outside the envelope.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={dismissGuide}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-[#0F1117] px-2.5 text-xs text-[#9BA1B0] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-              <span>Dismiss</span>
-            </button>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#ff4d00]/35 bg-[#ff4d00]/15 text-[#ff6e30]">
+              <BookOpen className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate font-display text-xs font-semibold text-white sm:text-[13px]">
+              Lattice Workflow &amp; Shortcuts
+            </span>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-lg border border-white/[0.07] bg-[#0F1117] p-3">
-              <div className="font-mono text-[11px] font-semibold text-emphasis">01 · Stream & stress drift</div>
-              <p className="mt-1 text-xs leading-relaxed text-[#9BA1B0]">
-                Run ticks or click <strong className="text-white">Spike</strong> to inject phase drift and observe QPU compute savings vs divergence.
-              </p>
-            </div>
-            <div className="rounded-lg border border-white/[0.07] bg-[#0F1117] p-3">
-              <div className="font-mono text-[11px] font-semibold text-white">02 · Slice 4D t-slabs</div>
-              <p className="mt-1 text-xs leading-relaxed text-[#9BA1B0]">
-                Filter <strong className="text-white">Divergent</strong> or <strong className="text-white">Rollback</strong>, slide <strong className="text-white">4D Explode</strong>, and inspect the watchlist.
-              </p>
-            </div>
-            <div className="rounded-lg border border-white/[0.07] bg-[#0F1117] p-3">
-              <div className="font-mono text-[11px] font-semibold text-white">03 · Tune bounds & Ricci</div>
-              <p className="mt-1 text-xs leading-relaxed text-[#9BA1B0]">
-                Adjust <strong className="text-white">eps_q15</strong> in Envelope or enable the <strong className="text-white">Ricci</strong> overlay in Spacetime to isolate unpredicted wells.
-              </p>
-            </div>
-            <div className="rounded-lg border border-white/[0.07] bg-[#0F1117] p-3">
-              <div className="font-mono text-[11px] font-semibold text-white">04 · Prove & hand off</div>
-              <p className="mt-1 text-xs leading-relaxed text-[#9BA1B0]">
-                Validate changes with an <strong className="text-white">A/B test</strong> below, then send findings to <strong className="text-white">Mesh</strong> or <strong className="text-white">Chat</strong>.
-              </p>
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-[#B6BCCB]">
+            <span className="hidden sm:inline">{showGuide ? 'Hide' : 'Expand'}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#ff6e30] transition-transform duration-200 ${
+                showGuide ? 'rotate-180' : ''
+              }`}
+            />
+          </span>
+        </button>
+
+        <div className={`wb-guide-collapse relative z-10 ${showGuide ? 'wb-guide-collapse--open' : ''}`}>
+          <div>
+            <div className="space-y-2.5 border-t border-white/[0.08] px-4 pb-3.5 pt-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={onInjectAnomaly}
+                  className="wb-lattice-subcard flex items-center gap-2.5 px-3 py-2 text-left transition-colors hover:border-[#ff4d00]/45"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#ff6e30] tabular-nums">01</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Inject Drift Spike</div>
+                    <div className="truncate text-[11px] text-[#8E98B0]">Test envelope clamp reaction.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={selectWorstTile}
+                  className="wb-lattice-subcard flex items-center gap-2.5 px-3 py-2 text-left transition-colors hover:border-cyan-400/45"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-cyan-300 tabular-nums">02</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Focus Peak Tile</div>
+                    <div className="truncate text-[11px] text-[#8E98B0]">Jump camera to max residual.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDockTab('physics');
+                    setRicciOverlay(true);
+                  }}
+                  className="wb-lattice-subcard flex items-center gap-2.5 px-3 py-2 text-left transition-colors hover:border-emerald-400/45"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-emerald-400 tabular-nums">03</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Inspect Ricci Curvature</div>
+                    <div className="truncate text-[11px] text-[#8E98B0]">Overlay prediction error field.</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={scrollToExperimentLab}
+                  className="wb-lattice-subcard flex items-center gap-2.5 px-3 py-2 text-left transition-colors hover:border-white/30"
+                >
+                  <span className="font-mono text-[11px] font-semibold text-[#D4D4DC] tabular-nums">04</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white">Run A/B Experiment</div>
+                    <div className="truncate text-[11px] text-[#8E98B0]">Benchmark tuning levers live.</div>
+                  </div>
+                </button>
+              </div>
+
+              <div className="hidden flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] text-[#7E89A1] lg:flex">
+                <span>Space Play · 1/2/3 Camera · F Focus · R Reset · G Ricci · T Theater</span>
+                <span>Drag Explode slider to separate 4D temporal t-slabs vertically</span>
+              </div>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-[#7E8494]">Try now:</span>
-            <button
-              type="button"
-              onClick={onInjectAnomaly}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#0F1117] px-2.5 text-xs text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-accent/50 hover:text-white"
-            >
-              <Zap className="h-3 w-3 text-emphasis" />
-              Inject drift spike
-            </button>
-            <button
-              type="button"
-              onClick={selectWorstTile}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#0F1117] px-2.5 text-xs text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
-            >
-              <Flame className="h-3 w-3 text-emphasis" />
-              Focus hottest tile
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDockTab('physics');
-                setRicciOverlay(true);
-              }}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#0F1117] px-2.5 text-xs text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
-            >
-              <Activity className="h-3 w-3 text-cyan-300" />
-              Inspect Spacetime & Ricci
-            </button>
-            {onRunExperiment && (
-              <button
-                type="button"
-                onClick={scrollToExperimentLab}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#0F1117] px-2.5 text-xs text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
-              >
-                Open Experiment Lab
-              </button>
-            )}
-          </div>
-
-          <div className="mt-3.5 grid grid-cols-1 gap-3 border-t border-white/[0.07] pt-3 text-[11.5px] text-[#8B91A2] md:grid-cols-2">
-            <div className="space-y-1">
-              <span className="font-medium text-[#C8CCD8]">Glossary:</span>{' '}
-              <span>
-                <strong className="text-white">Q15</strong> is deterministic signed fixed-point precision (±32,768).{' '}
-                <strong className="text-white">eps_q15</strong> sets how far a tile can drift from prediction before requiring hardware resync.{' '}
-                <strong className="text-white">50Q Anchor</strong> marks live physical readback tiles.
-              </span>
-            </div>
-            <div className="font-mono text-[11px] text-[#8B91A2] md:text-right">
-              <span className="font-sans font-medium text-[#C8CCD8]">Shortcuts:</span>{' '}
-              <kbd className="text-white">Space</kbd> Play/Pause · <kbd className="text-white">1/2/3</kbd> Camera ·{' '}
-              <kbd className="text-white">F</kbd> Focus · <kbd className="text-white">R</kbd> Reset ·{' '}
-              <kbd className="text-white">G</kbd> Ricci · <kbd className="text-white">T</kbd> Focus stage
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Row 2: Hairline 4-Cell Interactive KPI Rail */}
+      {/* ===================================================================== */}
+      {/* 4-CELL INTERACTIVE KPI RAIL                                           */}
+      {/* ===================================================================== */}
       <section
         aria-label="4D Lattice live telemetry metrics"
-        className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.08] lg:grid-cols-4"
+        className="wb-lattice-glass grid grid-cols-2 gap-px overflow-hidden bg-white/[0.08] lg:grid-cols-4"
       >
         <button
           type="button"
           onClick={() => setDockTab('envelope')}
-          className="group bg-[#13161E] px-3 py-2.5 text-left transition-colors hover:bg-[#171B25] sm:px-4 sm:py-3.5"
-          title="Open Envelope controls to scale tile count and modality"
+          className="group bg-[#0C1224] px-3 py-2.5 text-left transition-colors hover:bg-[#111933] sm:px-4 sm:py-3.5"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-[#8E95A6] group-hover:text-[#C8CCD8]">
+          <div className="flex items-center justify-between text-xs font-medium text-[#8E98B0] group-hover:text-white">
             <span>Lattice scale</span>
-            <span className="font-mono text-[10.5px] text-[#6E7485]">Envelope</span>
+            <span className="font-mono text-[10.5px] text-[#758099]">Tune</span>
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1.5 font-mono tabular-nums">
-            <span className="text-xl leading-none font-semibold text-white">
+          <div className="mt-1.5 flex items-baseline gap-1 font-mono tabular-nums">
+            <span className="text-lg sm:text-xl leading-none font-semibold text-white">
               {effectiveQubits.toLocaleString()}
             </span>
-            <span className="text-xs text-[#7E8494]">Q eff.</span>
+            <span className="text-xs text-[#7E89A1]">Q eff.</span>
           </div>
-          <div className="mt-1.5 font-mono text-[11px] tabular-nums text-[#858B9D]">
+          <div className="mt-1.5 truncate font-mono text-[11px] tabular-nums text-[#858F9E]">
             {tileCount} tiles · {activeModalityMeta.qubits}Q/tile
           </div>
         </button>
@@ -1115,28 +1072,27 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         <button
           type="button"
           onClick={() => setTelemetryMode('savings')}
-          className="group bg-[#13161E] px-4 py-3.5 text-left transition-colors hover:bg-[#171B25]"
-          title="Focus QPU Savings & Drift series in the telemetry graph below"
+          className="group bg-[#0C1224] px-3 py-2.5 text-left transition-colors hover:bg-[#111933] sm:px-4 sm:py-3.5"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-[#8E95A6] group-hover:text-[#C8CCD8]">
+          <div className="flex items-center justify-between text-xs font-medium text-[#8E98B0] group-hover:text-white">
             <span>QPU compute saved</span>
-            <span className="font-mono text-[10.5px] text-[#6E7485]">Chart</span>
+            <span className="font-mono text-[10.5px] text-[#758099]">Chart</span>
           </div>
           <div className="mt-1.5 flex items-baseline gap-1 font-mono tabular-nums">
-            <span className="text-xl leading-none font-semibold text-emerald-400">
+            <span className="text-lg sm:text-xl leading-none font-semibold text-emerald-400">
               {latestReport ? latestReport.savingsPct.toFixed(1) : '—'}
             </span>
             <span className="text-xs text-emerald-400/70">%</span>
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            <div className="h-1 w-14 overflow-hidden rounded-full bg-white/[0.08]">
+            <div className="h-1 w-12 sm:w-14 overflow-hidden rounded-full bg-white/[0.08]">
               <div
                 className="h-full bg-emerald-400 transition-all duration-300"
                 style={{ width: `${savingsPctVal}%` }}
               />
             </div>
-            <span className="truncate font-mono text-[11px] tabular-nums text-[#858B9D]">
-              {readbackSavedPct > 0 ? `${readbackSavedPct}% less readback` : 'prefix compact'}
+            <span className="truncate font-mono text-[11px] tabular-nums text-[#858F9E]">
+              {readbackSavedPct > 0 ? `-${readbackSavedPct}% IO` : 'prefix compact'}
             </span>
           </div>
         </button>
@@ -1146,36 +1102,35 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
           onClick={() =>
             setStatusFilter((prev) => (prev === 'divergent' ? 'all' : 'divergent'))
           }
-          className={`group px-4 py-3.5 text-left transition-colors ${
-            statusFilter === 'divergent' ? 'bg-[#191E29]' : 'bg-[#13161E] hover:bg-[#171B25]'
+          className={`group px-3 py-2.5 text-left transition-colors sm:px-4 sm:py-3.5 ${
+            statusFilter === 'divergent' ? 'bg-[#171E36]' : 'bg-[#0C1224] hover:bg-[#111933]'
           }`}
-          title="Filter 4D stage to divergent tiles"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-[#8E95A6] group-hover:text-[#C8CCD8]">
-            <span>Divergent tiles</span>
-            <span className={`font-mono text-[10.5px] ${statusFilter === 'divergent' ? 'text-emphasis' : 'text-[#6E7485]'}`}>
+          <div className="flex items-center justify-between text-xs font-medium text-[#8E98B0] group-hover:text-white">
+            <span>Divergent</span>
+            <span className={`font-mono text-[10.5px] ${statusFilter === 'divergent' ? 'text-[#ff6e30]' : 'text-[#758099]'}`}>
               {statusFilter === 'divergent' ? 'Filtered' : 'Filter'}
             </span>
           </div>
           <div className="mt-1.5 flex items-baseline gap-1 font-mono tabular-nums">
             <span
-              className={`text-xl leading-none font-semibold ${
-                statusCounts.divergent > 0 ? 'text-emphasis' : 'text-white'
+              className={`text-lg sm:text-xl leading-none font-semibold ${
+                statusCounts.divergent > 0 ? 'text-[#ff6e30]' : 'text-white'
               }`}
             >
               {statusCounts.divergent}
             </span>
-            <span className="text-xs text-[#7E8494]">/ {tileCount}</span>
+            <span className="text-xs text-[#7E89A1]">/ {tileCount}</span>
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            <div className="h-1 w-14 overflow-hidden rounded-full bg-white/[0.08]">
+            <div className="h-1 w-12 sm:w-14 overflow-hidden rounded-full bg-white/[0.08]">
               <div
-                className="h-full bg-accent-muted transition-all duration-300"
+                className="h-full bg-[#ff4d00] transition-all duration-300"
                 style={{ width: `${divergentPct}%` }}
               />
             </div>
-            <span className="truncate font-mono text-[11px] tabular-nums text-[#858B9D]">
-              RMSE {latestReport ? latestReport.rmseQ15.toFixed(1) : '0.0'} Q15
+            <span className="truncate font-mono text-[11px] tabular-nums text-[#858F9E]">
+              RMSE {latestReport ? latestReport.rmseQ15.toFixed(1) : '0.0'}
             </span>
           </div>
         </button>
@@ -1183,61 +1138,62 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         <button
           type="button"
           onClick={() => setDockTab('physics')}
-          className="group bg-[#13161E] px-4 py-3.5 text-left transition-colors hover:bg-[#171B25]"
-          title="Open Surprise Spacetime in the right inspector"
+          className="group bg-[#0C1224] px-3 py-2.5 text-left transition-colors hover:bg-[#111933] sm:px-4 sm:py-3.5"
         >
-          <div className="flex items-center justify-between text-xs font-medium text-[#8E95A6] group-hover:text-[#C8CCD8]">
-            <span>Surprise spacetime</span>
-            <span className="font-mono text-[10.5px] text-[#6E7485]">Inspect</span>
+          <div className="flex items-center justify-between text-xs font-medium text-[#8E98B0] group-hover:text-white">
+            <span>Spacetime</span>
+            <span className="font-mono text-[10.5px] text-[#758099]">Inspect</span>
           </div>
           <div className="mt-1.5 flex items-baseline gap-1 font-mono tabular-nums">
-            <span className="text-xl leading-none font-semibold text-white">
+            <span className="text-lg sm:text-xl leading-none font-semibold text-white">
               {(reggeSnapshot.flatnessPct ?? 0).toFixed(0)}
             </span>
-            <span className="text-xs text-[#7E8494]">% flat</span>
+            <span className="text-xs text-[#7E89A1]">% flat</span>
           </div>
-          <div className="mt-1.5 font-mono text-[11px] tabular-nums text-[#858B9D]">
-            Curvature {reggeSnapshot.meanRicciScalar.toFixed(2)} · ER=EPR {erEprCheck.integrityPct.toFixed(0)}%
+          <div className="mt-1.5 truncate font-mono text-[11px] tabular-nums text-[#858F9E]">
+            Ricci {reggeSnapshot.meanRicciScalar.toFixed(2)} · Mesh {erEprCheck.integrityPct.toFixed(0)}%
           </div>
         </button>
       </section>
 
-      {/* Row 3: 4D Constellation Stage + Tabbed Precision Inspector */}
+      {/* ===================================================================== */}
+      {/* 4D CONSTELLATION STAGE + PRECISION INSPECTOR                          */}
+      {/* ===================================================================== */}
       <div
-        className={`grid grid-cols-1 items-stretch gap-5 ${
+        className={`grid grid-cols-1 items-stretch gap-4 sm:gap-5 ${
           theaterMode ? 'lg:grid-cols-1' : 'lg:grid-cols-12'
         }`}
       >
         {/* Spatial 3D/2D Stage */}
         <section
           aria-label="4D quantum constellation viewport"
-          className={`flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#13161E] ${
+          className={`wb-lattice-glass flex flex-col overflow-hidden ${
             theaterMode ? 'lg:col-span-1' : 'lg:col-span-8'
           }`}
         >
           {/* Stage Top Control Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#13161E] px-3.5 py-2.5 sm:px-4">
+          <div className="flex flex-col gap-2 border-b border-white/[0.08] bg-[#0B1020]/90 px-3 py-2.5 sm:px-4 xl:flex-row xl:items-center xl:justify-between">
             {/* Status Filter Tabs */}
             <div
               role="tablist"
               aria-label="Filter lattice tiles by status"
-              className="no-scrollbar flex items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.07] bg-[#0F1117] p-0.5"
+              className="no-scrollbar flex items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#070B16] p-0.5"
             >
               {FILTER_OPTIONS.map((opt) => {
                 const count = statusCounts[opt.id];
                 const isActive = statusFilter === opt.id;
                 const countTone =
                   opt.id === 'divergent' && count > 0
-                    ? 'text-emphasis'
+                    ? 'text-[#ff6e30]'
                     : opt.id === 'resync' && count > 0
-                      ? 'text-cyan-300'
+                      ? 'text-amber-300'
                       : opt.id === 'anchored' && count > 0
                         ? 'text-emerald-300'
                         : opt.id === 'rolled_back' && count > 0
                           ? 'text-rose-300'
                           : isActive
-                            ? 'text-[#D6DAE6]'
-                            : 'text-[#6E7485]';
+                            ? 'text-white'
+                            : 'text-[#758099]';
 
                 return (
                   <button
@@ -1246,10 +1202,10 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setStatusFilter(opt.id)}
-                    className={`inline-flex h-[28px] items-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                       isActive
-                        ? 'bg-white/[0.11] text-white'
-                        : 'text-[#8B91A2] hover:text-white'
+                        ? 'bg-[#ff4d00]/22 text-white border border-[#ff4d00]/45'
+                        : 'text-[#8B95A8] hover:text-white border border-transparent'
                     }`}
                   >
                     <span>{opt.label}</span>
@@ -1262,17 +1218,17 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
             </div>
 
             {/* Right: t-Slab Slice + 4D Explode + Tile Jump */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {availableSlabs.length > 1 && (
-                <div className="inline-flex items-center gap-1 rounded-md border border-white/[0.07] bg-[#0F1117] px-1.5 py-0.5 font-mono text-[10.5px]">
-                  <span className="px-1 text-[#7E8494]">Slab</span>
+                <div className="no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-white/[0.08] bg-[#070B16] px-1.5 py-0.5 font-mono text-[10.5px]">
+                  <span className="px-1 text-[#7E89A1]">Slab</span>
                   <button
                     type="button"
                     onClick={() => setSlabSliceT(null)}
                     className={`rounded px-1.5 py-0.5 transition-colors ${
                       effectiveSlabT === null
                         ? 'bg-white/[0.14] text-white'
-                        : 'text-[#8C919F] hover:text-white'
+                        : 'text-[#8C95A8] hover:text-white'
                     }`}
                   >
                     All
@@ -1284,8 +1240,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       onClick={() => setSlabSliceT(tVal)}
                       className={`rounded px-1.5 py-0.5 transition-colors tabular-nums ${
                         effectiveSlabT === tVal
-                          ? 'bg-control text-white'
-                          : 'text-[#8C919F] hover:text-white'
+                          ? 'bg-[#ff4d00] text-white'
+                          : 'text-[#8C95A8] hover:text-white'
                       }`}
                     >
                       t{tVal}
@@ -1296,29 +1252,29 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
 
               {viewMode3D && availableSlabs.length > 1 && effectiveSlabT === null && (
                 <label
-                  title="Explode 4D temporal t-slabs vertically to inspect parallel spacetime layers"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.07] bg-[#0F1117] px-2 py-1 font-mono text-[10.5px] text-[#9AA0B0] tabular-nums"
+                  title="Explode 4D temporal t-slabs vertically"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#070B16] px-2 font-mono text-[10.5px] text-[#9AA4BA] tabular-nums"
                 >
-                  <Layers className="h-3 w-3 text-cyan-400" />
-                  <span className="hidden xl:inline">Explode</span>
+                  <Layers className="h-3 w-3 text-[#ff6e30]" />
+                  <span className="hidden sm:inline">Explode</span>
                   <input
                     type="range"
                     min={0}
                     max={100}
-                    step={5}
+                    step={2}
                     value={Math.round(slabExplode * 100)}
                     onChange={(e) => setSlabExplode(Number(e.target.value) / 100)}
-                    aria-label="4D temporal slab vertical separation"
-                    className="h-1 w-14 cursor-pointer accent-[#B8BDC5]"
+                    aria-label="4D temporal slab separation"
+                    className="h-1 w-14 cursor-pointer accent-[#ff4d00]"
                   />
-                  <span className="w-7 text-right text-cyan-300">
+                  <span className="w-7 text-right text-[#ff6e30]">
                     {Math.round(slabExplode * 100)}%
                   </span>
                 </label>
               )}
 
               <form onSubmit={handleTileJumpSubmit} className="relative flex items-center">
-                <Search className="pointer-events-none absolute left-2 h-3 w-3 text-[#6E7485]" />
+                <Search className="pointer-events-none absolute left-2 h-3 w-3 text-[#6E7891]" />
                 <input
                   type="text"
                   inputMode="numeric"
@@ -1329,10 +1285,10 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   }}
                   placeholder="Jump #id"
                   aria-label="Jump to tile ID"
-                  className={`h-[30px] w-[92px] rounded-md border bg-[#0F1117] pl-6 pr-2 font-mono text-[11px] text-white placeholder:text-[#6E7485] focus:outline-none ${
+                  className={`h-7 w-[86px] rounded-md border bg-[#070B16] pl-6 pr-2 font-mono text-[11px] text-white placeholder:text-[#6E7891] focus:outline-none ${
                     tileSearchError
                       ? 'border-rose-400/60 focus:border-rose-400'
-                      : 'border-white/[0.08] focus:border-accent/60'
+                      : 'border-white/[0.08] focus:border-[#ff4d00]/65'
                   }`}
                 />
               </form>
@@ -1356,8 +1312,37 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
           <MobileVisualizerFrame
             title="4D Quantum Lattice"
             subtitle={`Tick ${tick} · ${tileCount} tiles · ${activeModalityMeta.label}`}
-            previewHeightClass="h-[250px]"
-            className="flex-1 bg-[#07080C]"
+            previewHeightClass="h-[270px]"
+            className="flex-1 bg-[#080D1A]"
+            fullscreenControls={
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onInjectAnomaly}
+                  aria-label="Inject drift spike"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-white/[0.12] bg-[#161C31] px-2.5 text-[11px] text-white"
+                >
+                  <Zap className="h-3.5 w-3.5 text-[#ff6e30]" />
+                  <span className="hidden xs:inline">Spike</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onStepOnce}
+                  aria-label="Step one tick"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-white/[0.12] bg-[#161C31] px-2.5 text-[11px] text-white"
+                >
+                  <SkipForward className="h-3.5 w-3.5 text-cyan-300" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onTogglePlay}
+                  aria-label={isPlaying ? 'Pause stream' : 'Play stream'}
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[#ff4d00] px-3 text-[11px] font-semibold text-white"
+                >
+                  {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            }
           >
             <ConstellationCanvas
               tiles={tiles}
@@ -1372,41 +1357,41 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               autoOrbit={autoOrbit}
               snapshotSeq={snapshotSeq}
               onSnapshotReady={handleSnapshotReady}
+              onUserInteract={() => setActiveCameraPreset(null)}
               hideInternalHud
               externalCameraCommand={cameraCmd}
               externalRicciOverlay={ricciOverlay}
               heightClass={
                 theaterMode
-                  ? 'h-full md:h-[68vh] md:min-h-[440px]'
+                  ? 'h-full md:h-[64vh] md:min-h-[440px]'
                   : 'h-full md:h-[460px] lg:h-[550px]'
               }
             />
           </MobileVisualizerFrame>
 
-          {/* Stage Footer: Legend + Camera Controls + Ricci + Snapshot */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.07] bg-[#13161E] px-3.5 py-2.5 sm:px-4">
+          {/* Stage Footer: Unified Legend + Camera Controls + Ricci + PNG */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#0B1020]/90 px-3 py-2.5 sm:px-4">
             {ricciOverlay ? (
-              <div className="flex items-center gap-2 font-mono text-[11px] text-[#9AA0B0]">
-                <span className="text-amber-300">Ricci curvature</span>
-                <span className="text-[#7E8494]">Flat</span>
+              <div className="flex items-center gap-2 font-mono text-[11px] text-[#9AA4BA]">
+                <span className="text-cyan-300">Flat</span>
                 <span
                   aria-hidden="true"
                   className="h-2 w-24 rounded-sm"
                   style={{
                     background:
-                      'linear-gradient(90deg, rgb(179,183,191) 0%, rgb(187,146,123) 55%, rgb(184,143,120) 100%)',
+                      'linear-gradient(90deg, #38BDF8 0%, #818CF8 45%, #FF4D00 100%)',
                   }}
                 />
-                <span className="text-emphasis">High deficit</span>
+                <span className="text-[#ff6e30]">High surprise</span>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#9AA0B0]">
-                <span className="inline-flex items-center gap-1.5 text-white">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#D4D4DC]" aria-hidden="true" />
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#9AA4BA]">
+                <span className="inline-flex items-center gap-1.5 text-slate-200">
+                  <span className="h-1.5 w-1.5 rounded-full bg-slate-300" aria-hidden="true" />
                   Nominal
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-emphasis">
-                  <span className="h-1.5 w-1.5 rounded-full bg-accent-muted" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-[#ff6e30]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d00]" aria-hidden="true" />
                   Divergent
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-amber-300">
@@ -1424,7 +1409,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
+            <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto font-mono text-[11px]">
               {viewMode3D && (
                 <>
                   {(['perspective', 'top', 'front'] as CameraPreset[]).map((preset) => (
@@ -1434,8 +1419,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       onClick={() => issueCameraCommand(preset)}
                       className={`min-h-[28px] rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                         activeCameraPreset === preset
-                          ? 'bg-control font-medium text-white'
-                          : 'text-[#9AA0B0] hover:bg-white/[0.06] hover:text-white'
+                          ? 'bg-[#ff4d00] font-medium text-white'
+                          : 'text-[#9AA4BA] hover:bg-white/[0.06] hover:text-white'
                       }`}
                     >
                       {preset === 'top' ? 'Top' : preset === 'front' ? 'Front' : 'Persp'}
@@ -1445,11 +1430,11 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                     type="button"
                     onClick={() => issueCameraCommand('focus')}
                     disabled={!selectedTile}
-                    title="Fly camera to selected tile (F)"
+                    title="Focus selected tile (F)"
                     className={`inline-flex min-h-[28px] items-center gap-1 rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
                       activeCameraPreset === 'focus'
                         ? 'bg-white/[0.15] text-white'
-                        : 'text-[#9AA0B0] hover:bg-white/[0.06] hover:text-white'
+                        : 'text-[#9AA4BA] hover:bg-white/[0.06] hover:text-white'
                     }`}
                   >
                     <Crosshair className="h-3 w-3" />
@@ -1458,11 +1443,11 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setAutoOrbit((v) => !v)}
-                    title="Toggle smooth camera auto-orbit"
+                    title="Toggle camera auto-orbit"
                     className={`inline-flex min-h-[28px] items-center gap-1 rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                       autoOrbit
                         ? 'border border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
-                        : 'text-[#9AA0B0] hover:bg-white/[0.06] hover:text-white'
+                        : 'text-[#9AA4BA] hover:bg-white/[0.06] hover:text-white'
                     }`}
                   >
                     <Orbit className="h-3 w-3" />
@@ -1471,8 +1456,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   <button
                     type="button"
                     onClick={() => issueCameraCommand('reset')}
-                    title="Reset camera angle (R)"
-                    className="min-h-[28px] rounded px-2 py-1 text-[#9AA0B0] transition-colors hover:bg-white/[0.06] hover:text-white whitespace-nowrap shrink-0"
+                    title="Reset camera (R)"
+                    className="min-h-[28px] rounded px-2 py-1 text-[#9AA4BA] transition-colors hover:bg-white/[0.06] hover:text-white whitespace-nowrap shrink-0"
                   >
                     Reset
                   </button>
@@ -1483,11 +1468,11 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRicciOverlay((v) => !v)}
-                title="Toggle Regge Ricci curvature heatmap overlay (G)"
+                title="Toggle Ricci curvature heatmap (G)"
                 className={`min-h-[28px] rounded border px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                   ricciOverlay
-                    ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                    : 'border-white/[0.08] bg-transparent text-[#9AA0B0] hover:border-white/20 hover:text-white'
+                    ? 'border-[#ff4d00]/55 bg-[#ff4d00]/20 text-[#ff8a4c]'
+                    : 'border-white/[0.08] bg-transparent text-[#9AA4BA] hover:border-white/20 hover:text-white'
                 }`}
               >
                 Ricci {ricciOverlay ? 'ON' : 'OFF'}
@@ -1496,8 +1481,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSnapshotSeq((s) => s + 1)}
-                title="Download PNG snapshot of the current 4D lattice frame"
-                className="inline-flex min-h-[28px] items-center gap-1 rounded border border-white/[0.08] bg-transparent px-2 py-1 text-[#9AA0B0] transition-colors hover:border-white/20 hover:text-white whitespace-nowrap shrink-0"
+                title="Download PNG snapshot"
+                className="inline-flex min-h-[28px] items-center gap-1 rounded border border-white/[0.08] bg-transparent px-2 py-1 text-[#9AA4BA] transition-colors hover:border-white/20 hover:text-white whitespace-nowrap shrink-0"
               >
                 <Camera className="h-3 w-3" />
                 {snapshotFeedback ?? 'PNG'}
@@ -1509,57 +1494,57 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         {/* Tabbed Precision Inspector Rail */}
         <aside
           aria-label="Viewport precision inspector and envelope controls"
-          className={`flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#13161E] ${
-            theaterMode ? 'lg:col-span-1' : 'lg:col-span-4 lg:max-h-[650px]'
+          className={`wb-lattice-glass flex flex-col overflow-hidden ${
+            theaterMode ? 'lg:col-span-1 lg:max-h-[540px]' : 'lg:col-span-4 lg:h-[648px]'
           }`}
         >
           {/* Tab Switcher */}
           <div
             role="tablist"
             aria-label="Inspector tabs"
-            className={`grid ${universeModel ? 'grid-cols-4' : 'grid-cols-3'} border-b border-white/[0.07] bg-[#13161E]`}
+            className={`grid ${universeModel ? 'grid-cols-4' : 'grid-cols-3'} border-b border-white/[0.08] bg-[#0B1020]/90`}
           >
             <button
               type="button"
               role="tab"
               aria-selected={dockTab === 'inspector'}
               onClick={() => setDockTab('inspector')}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 dockTab === 'inspector'
-                  ? 'border-line-strong bg-[#0F1117] text-white'
-                  : 'border-transparent text-[#8C919F] hover:text-white'
+                  ? 'border-[#ff4d00] bg-white/[0.04] text-white'
+                  : 'border-transparent text-[#8E98B0] hover:text-white'
               }`}
             >
-              <Crosshair className="h-3.5 w-3.5" />
-              Inspector
+              <Crosshair className="h-3.5 w-3.5 shrink-0" />
+              <span>Inspector</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={dockTab === 'envelope'}
               onClick={() => setDockTab('envelope')}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 dockTab === 'envelope'
-                  ? 'border-line-strong bg-[#0F1117] text-white'
-                  : 'border-transparent text-[#8C919F] hover:text-white'
+                  ? 'border-[#ff4d00] bg-white/[0.04] text-white'
+                  : 'border-transparent text-[#8E98B0] hover:text-white'
               }`}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Envelope
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <span>Envelope</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={dockTab === 'physics'}
               onClick={() => setDockTab('physics')}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 dockTab === 'physics'
-                  ? 'border-line-strong bg-[#0F1117] text-white'
-                  : 'border-transparent text-[#8C919F] hover:text-white'
+                  ? 'border-[#ff4d00] bg-white/[0.04] text-white'
+                  : 'border-transparent text-[#8E98B0] hover:text-white'
               }`}
             >
-              <Activity className="h-3.5 w-3.5" />
-              Spacetime
+              <Activity className="h-3.5 w-3.5 shrink-0" />
+              <span>Spacetime</span>
             </button>
             {universeModel && (
               <button
@@ -1567,26 +1552,25 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 role="tab"
                 aria-selected={dockTab === 'gym'}
                 onClick={() => setDockTab('gym')}
-                className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 border-b-2 px-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   dockTab === 'gym'
-                    ? 'border-line-strong bg-[#0F1117] text-white'
-                    : 'border-transparent text-[#8C919F] hover:text-white'
+                    ? 'border-[#ff4d00] bg-white/[0.04] text-white'
+                    : 'border-transparent text-[#8E98B0] hover:text-white'
                 }`}
               >
-                <Orbit className="h-3.5 w-3.5" />
-                Gym
+                <Orbit className="h-3.5 w-3.5 shrink-0" />
+                <span>Gym</span>
               </button>
             )}
           </div>
 
           {/* Tab Panel Content */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto p-3.5 sm:p-4">
             {dockTab === 'inspector' && (
               <div className="space-y-3.5">
-                {/* Selected Tile Header & Quick Jump Actions */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-medium text-[#8B91A2]">Selected tile register</div>
+                    <div className="text-[11px] font-medium text-[#8E98B0]">Selected tile</div>
                     <div className="mt-0.5 flex items-center gap-2 font-mono text-sm font-semibold text-white tabular-nums">
                       <span>{selectedTile ? `Tile #${selectedTile.tileId}` : 'None'}</span>
                       {selectedTile && (
@@ -1600,14 +1584,14 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                     <button
                       type="button"
                       onClick={selectWorstTile}
-                      className="min-h-[28px] rounded-md border border-white/[0.1] bg-[#0F1117] px-2.5 py-1 text-xs text-[#C8CCD8] hover:border-accent/50 hover:text-white whitespace-nowrap shrink-0"
+                      className="min-h-[28px] rounded-md border border-white/[0.1] bg-[#090D1A] px-2.5 py-1 text-xs text-[#C8CCD8] hover:border-[#ff4d00]/55 hover:text-white whitespace-nowrap shrink-0"
                     >
                       Worst
                     </button>
                     <button
                       type="button"
                       onClick={selectNextAnchor}
-                      className="min-h-[28px] rounded-md border border-white/[0.1] bg-[#0F1117] px-2.5 py-1 text-xs text-emerald-300 hover:border-emerald-400/40 hover:text-emerald-200 whitespace-nowrap shrink-0"
+                      className="min-h-[28px] rounded-md border border-white/[0.1] bg-[#090D1A] px-2.5 py-1 text-xs text-emerald-300 hover:border-emerald-400/45 hover:text-emerald-200 whitespace-nowrap shrink-0"
                     >
                       Next anchor
                     </button>
@@ -1616,14 +1600,13 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
 
                 {selectedTile ? (
                   <>
-                    {/* Bound Proximity Gauge */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                        <span className="text-[#8C919F]">Envelope bound proximity</span>
+                        <span className="text-[#8E98B0]">Envelope saturation</span>
                         <span
                           className={
                             boundRatioPct >= 100
-                              ? 'font-semibold text-emphasis'
+                              ? 'font-semibold text-[#ff6e30]'
                               : boundRatioPct >= 75
                                 ? 'text-amber-300'
                                 : 'text-emerald-400'
@@ -1636,7 +1619,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         <div
                           className={`h-full transition-all duration-150 ${
                             boundRatioPct >= 100
-                              ? 'bg-accent-muted'
+                              ? 'bg-[#ff4d00]'
                               : boundRatioPct >= 75
                                 ? 'bg-amber-400'
                                 : 'bg-emerald-400'
@@ -1646,58 +1629,56 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Flat 2-Col Register Grid */}
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-y border-white/[0.06] py-2.5 font-mono text-[11.5px] tabular-nums">
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-y border-white/[0.07] py-2.5 font-mono text-[11.5px] tabular-nums">
                       <div>
-                        <dt className="text-[10.5px] text-[#7E8494]">4D coord (x,y,z,t)</dt>
+                        <dt className="text-[10.5px] text-[#7E89A1]">4D coord (x,y,z,t)</dt>
                         <dd className="text-white">({selectedTile.coord.join(', ')})</dd>
                       </div>
                       <div>
-                        <dt className="text-[10.5px] text-[#7E8494]">Anchor source</dt>
+                        <dt className="text-[10.5px] text-[#7E89A1]">Anchor source</dt>
                         <dd className="text-emerald-300">
                           {selectedTile.anchorSourceQubit !== null
-                            ? `QPU qubit #${selectedTile.anchorSourceQubit}`
+                            ? `QPU #${selectedTile.anchorSourceQubit}`
                             : 'JEPA projected'}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[10.5px] text-[#7E8494]">Predicted / actual</dt>
+                        <dt className="text-[10.5px] text-[#7E89A1]">Pred / Actual</dt>
                         <dd className="text-white">
                           {selectedTile.predQ15} / {selectedTile.actualQ15}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[10.5px] text-[#7E8494]">|Residual| Q15</dt>
+                        <dt className="text-[10.5px] text-[#7E89A1]">|Residual| Q15</dt>
                         <dd
                           className={
-                            selectedResidual > envelope.epsQ15 ? 'font-semibold text-emphasis' : 'text-white'
+                            selectedResidual > envelope.epsQ15 ? 'font-semibold text-[#ff6e30]' : 'text-white'
                           }
                         >
                           {selectedResidual} Q15
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-[10.5px] text-[#7E8494]">Clamped delta</dt>
+                        <dt className="text-[10.5px] text-[#7E89A1]">Clamped delta</dt>
                         <dd className="text-white">{selectedTile.clampedDeltaQ15} Q15</dd>
                       </div>
                       <div>
-                        <dt className="text-[10.5px] text-[#7E8494]">Resync horizon</dt>
+                        <dt className="text-[10.5px] text-[#7E89A1]">Resync horizon</dt>
                         <dd className="text-white">
                           {selectedTile.ticksSinceAnchor} / {envelope.maxResyncTicks} ticks
                         </dd>
                       </div>
                     </dl>
 
-                    {/* Tile Handoff Actions */}
                     {(onDiscussInChat || onNavigateTab) && (
                       <div className="flex flex-wrap items-center gap-1.5">
                         {onDiscussInChat && (
                           <button
                             type="button"
                             onClick={handleShareTileToChat}
-                            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#0F1117] px-2.5 text-[11px] font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#090D1A] px-2.5 text-[11px] font-medium text-[#D6DAE6] whitespace-nowrap transition-colors hover:border-[#ff4d00]/50 hover:text-white"
                           >
-                            <MessageSquare className="h-3 w-3 text-emphasis" />
+                            <MessageSquare className="h-3 w-3 text-[#ff6e30]" />
                             <span>Discuss tile</span>
                           </button>
                         )}
@@ -1706,7 +1687,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onNavigateTab('compiler')}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-[#0F1117] px-2 text-[11px] text-[#9BA1B0] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-[#090D1A] px-2 text-[11px] text-[#9BA4BA] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                             >
                               <span>Compiler</span>
                               <ArrowUpRight className="h-3 w-3" />
@@ -1714,7 +1695,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onNavigateTab('mesh')}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-[#0F1117] px-2 text-[11px] text-[#9BA1B0] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-[#090D1A] px-2 text-[11px] text-[#9BA4BA] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                             >
                               <span>Mesh</span>
                               <ArrowUpRight className="h-3 w-3" />
@@ -1725,23 +1706,23 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                     )}
                   </>
                 ) : (
-                  <p className="text-xs text-[#8C919F]">
-                    Select any tile in the 4D lattice to inspect its Q15 register.
+                  <p className="text-xs text-[#8E98B0]">
+                    Select a tile in the viewport to inspect its register.
                   </p>
                 )}
 
-                {/* Top-5 Hottest Divergent Tiles Watchlist */}
+                {/* Top-5 Hottest Tiles Watchlist */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9BA1B0]">
-                      <Flame className="h-3.5 w-3.5 text-emphasis" />
-                      Top divergent watchlist
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9BA4BA]">
+                      <Flame className="h-3.5 w-3.5 text-[#ff6e30]" />
+                      Hot tiles
                     </span>
-                    <span className="text-[11px] text-[#6E7485]">Click row to focus</span>
+                    <span className="text-[10.5px] text-[#78829A]">Click to focus</span>
                   </div>
-                  <div className="divide-y divide-white/[0.05] rounded-lg border border-white/[0.07] bg-[#0F1117]">
+                  <div className="wb-lattice-subcard divide-y divide-white/[0.05]">
                     {hotTiles.map(({ tile, residual }) => {
-                      const pct = Math.min(100, Math.round((residual / Math.max(1, envelope.epsQ15)) * 100));
+                      const pct = Math.round((residual / Math.max(1, envelope.epsQ15)) * 100);
                       const isSel = selectedTile?.tileId === tile.tileId;
                       return (
                         <button
@@ -1750,24 +1731,24 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                           onClick={() => handleSelectAndFocus(tile.tileId, true)}
                           className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left font-mono text-[11px] tabular-nums transition-colors ${
                             isSel
-                              ? 'bg-tint text-white'
+                              ? 'bg-[#ff4d00]/16 text-white'
                               : 'text-[#C8CCD8] hover:bg-white/[0.04] hover:text-white'
                           }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
                             <span className="font-semibold text-white">#{tile.tileId}</span>
                             <span className={`font-sans text-[11px] ${tileStatusTone(tile.status)}`}>
                               {formatTileStatusLabel(tile.status)}
                             </span>
-                            <span className="truncate text-[10.5px] text-[#7E8494]">
+                            <span className="truncate text-[10.5px] text-[#7E89A1]">
                               ({tile.coord[0]},{tile.coord[1]},{tile.coord[2]},t{tile.coord[3]})
                             </span>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className={residual > envelope.epsQ15 ? 'text-emphasis' : 'text-[#9AA0B0]'}>
-                              {residual} Q15
+                            <span className={residual > envelope.epsQ15 ? 'text-[#ff6e30]' : 'text-[#9AA4BA]'}>
+                              {residual}
                             </span>
-                            <span className="w-8 text-right text-[10.5px] text-[#7E8494]">{pct}%</span>
+                            <span className="w-10 text-right text-[10.5px] text-[#7E89A1]">{pct}%</span>
                           </div>
                         </button>
                       );
@@ -1778,11 +1759,9 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
             )}
 
             {dockTab === 'envelope' && (
-              <div className="space-y-4">
+              <div className="space-y-3.5">
                 <div className="space-y-2">
-                  <div className="text-xs font-medium text-[#9BA1B0]">
-                    Hardware modality & crosstalk
-                  </div>
+                  <div className="text-xs font-medium text-[#9BA4BA]">Modality &amp; crosstalk</div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {MODALITY_OPTIONS.map((m) => (
                       <button
@@ -1791,8 +1770,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         onClick={() => onChangeModality(m.id)}
                         className={`min-h-[34px] rounded-md border px-2 font-mono text-[11px] transition-colors whitespace-nowrap ${
                           modality === m.id
-                            ? 'border-line-strong bg-control font-semibold text-white'
-                            : 'border-white/[0.08] bg-[#0F1117] text-[#C8CCD8] hover:border-white/20 hover:text-white'
+                            ? 'border-[#ff4d00]/65 bg-[#ff4d00]/20 font-semibold text-white'
+                            : 'border-white/[0.08] bg-[#090D1A] text-[#C8CCD8] hover:border-white/25 hover:text-white'
                         }`}
                       >
                         {m.label}
@@ -1806,7 +1785,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors whitespace-nowrap ${
                         crosstalkActive
                           ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                          : 'border-white/[0.08] bg-[#0F1117] text-[#9AA0B0] hover:border-white/20 hover:text-white'
+                          : 'border-white/[0.08] bg-[#090D1A] text-[#9AA4BA] hover:border-white/25 hover:text-white'
                       }`}
                     >
                       <Radio className="h-3.5 w-3.5" />
@@ -1815,18 +1794,16 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onApplyPreset('balanced')}
-                      className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0F1117] px-2 text-xs font-medium text-[#D6DAE6] transition-colors hover:border-white/25 hover:text-white whitespace-nowrap"
+                      className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md border border-white/[0.08] bg-[#090D1A] px-2 text-xs font-medium text-[#D6DAE6] transition-colors hover:border-white/25 hover:text-white whitespace-nowrap"
                     >
-                      <RotateCcw className="h-3.5 w-3.5 text-[#8B91A2]" />
+                      <RotateCcw className="h-3.5 w-3.5 text-[#8E98B0]" />
                       Reset balanced
                     </button>
                   </div>
                 </div>
 
-                <div className="space-y-1.5 border-t border-white/[0.06] pt-3.5">
-                  <div className="text-xs font-medium text-[#9BA1B0]">
-                    Envelope profile preset
-                  </div>
+                <div className="space-y-1.5 border-t border-white/[0.06] pt-3">
+                  <div className="text-xs font-medium text-[#9BA4BA]">Envelope preset</div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
@@ -1841,8 +1818,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         onClick={() => onApplyPreset(preset.id)}
                         className={`min-h-[34px] rounded-md border px-2 text-xs whitespace-nowrap transition-colors ${
                           activePresetKey === preset.id
-                            ? 'border-line-strong bg-control font-semibold text-white'
-                            : 'border-white/[0.08] bg-[#0F1117] text-[#C8CCD8] hover:border-white/20 hover:text-white'
+                            ? 'border-[#ff4d00]/65 bg-[#ff4d00]/20 font-semibold text-white'
+                            : 'border-white/[0.08] bg-[#090D1A] text-[#C8CCD8] hover:border-white/25 hover:text-white'
                         }`}
                       >
                         {preset.label}
@@ -1851,44 +1828,44 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-3 border-y border-white/[0.06] py-3.5">
+                <div className="space-y-3 border-y border-white/[0.06] py-3">
                   <div>
                     <div className="mb-1 flex justify-between font-mono text-[11px] tabular-nums">
-                      <span className="text-[#9AA0B0]">eps_q15 (deviation bound)</span>
+                      <span className="text-[#9AA4BA]">eps_q15 (deviation bound)</span>
                       <span className="font-semibold text-white">{envelope.epsQ15}</span>
                     </div>
                     <input
                       type="range"
                       min={24}
-                      max={320}
-                      step={4}
+                      max={384}
+                      step={8}
                       value={envelope.epsQ15}
                       onChange={(e) => onUpdateEnvelope({ epsQ15: Number(e.target.value) })}
                       aria-label="Deviation bound eps_q15"
-                      className="w-full cursor-pointer accent-accent-muted"
+                      className="w-full cursor-pointer accent-[#ff4d00]"
                     />
                   </div>
 
                   <div>
                     <div className="mb-1 flex justify-between font-mono text-[11px] tabular-nums">
-                      <span className="text-[#9AA0B0]">max_delta_q15 (step velocity)</span>
+                      <span className="text-[#9AA4BA]">max_delta_q15 (step clamp)</span>
                       <span className="font-semibold text-white">{envelope.maxDeltaQ15}</span>
                     </div>
                     <input
                       type="range"
-                      min={16}
-                      max={200}
-                      step={4}
-                      value={envelope.maxDeltaQ15}
+                      min={256}
+                      max={8192}
+                      step={128}
+                      value={Math.min(8192, Math.max(256, envelope.maxDeltaQ15))}
                       onChange={(e) => onUpdateEnvelope({ maxDeltaQ15: Number(e.target.value) })}
-                      aria-label="Step velocity max_delta_q15"
-                      className="w-full cursor-pointer accent-accent-muted"
+                      aria-label="Step clamp max_delta_q15"
+                      className="w-full cursor-pointer accent-[#ff4d00]"
                     />
                   </div>
 
                   <div>
                     <div className="mb-1 flex justify-between font-mono text-[11px] tabular-nums">
-                      <span className="text-[#9AA0B0]">max_resync_ticks (horizon)</span>
+                      <span className="text-[#9AA4BA]">max_resync_ticks (horizon)</span>
                       <span className="font-semibold text-white">{envelope.maxResyncTicks}</span>
                     </div>
                     <input
@@ -1899,16 +1876,16 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       value={envelope.maxResyncTicks}
                       onChange={(e) => onUpdateEnvelope({ maxResyncTicks: Number(e.target.value) })}
                       aria-label="Resync horizon max_resync_ticks"
-                      className="w-full cursor-pointer accent-accent-muted"
+                      className="w-full cursor-pointer accent-[#ff4d00]"
                     />
                   </div>
 
                   <div>
                     <div className="mb-1 flex justify-between font-mono text-[11px] tabular-nums">
-                      <span className="text-[#9AA0B0]">Hardware drift intensity</span>
+                      <span className="text-[#9AA4BA]">Drift intensity</span>
                       <span
                         className={`font-semibold ${
-                          driftIntensity > 0.65 ? 'text-amber-300' : 'text-cyan-300'
+                          driftIntensity > 0.65 ? 'text-[#ff6e30]' : 'text-cyan-300'
                         }`}
                       >
                         {Math.round(driftIntensity * 100)}%
@@ -1922,15 +1899,15 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                       value={Math.round(driftIntensity * 100)}
                       onChange={(e) => onChangeDriftIntensity(Number(e.target.value) / 100)}
                       aria-label="Hardware drift intensity"
-                      className="w-full cursor-pointer accent-[#B8BDC5]"
+                      className="w-full cursor-pointer accent-[#ff4d00]"
                     />
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-medium text-[#9BA1B0]">
+                  <div className="flex items-center justify-between text-xs font-medium text-[#9BA4BA]">
                     <span>Active 4D tiles</span>
-                    <span className="font-mono text-[11px] text-[#7E8494] tabular-nums">
+                    <span className="font-mono text-[11px] text-[#7E89A1] tabular-nums">
                       {effectiveQubits.toLocaleString()}Q eff.
                     </span>
                   </div>
@@ -1942,8 +1919,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         onClick={() => onChangeTileCount(cnt)}
                         className={`min-h-[34px] rounded-md border font-mono text-[11px] tabular-nums transition-colors ${
                           tileCount === cnt
-                            ? 'border-line-strong bg-control font-semibold text-white'
-                            : 'border-white/[0.08] bg-[#0F1117] text-[#9AA0B0] hover:border-white/20 hover:text-white'
+                            ? 'border-[#ff4d00]/65 bg-[#ff4d00]/20 font-semibold text-white'
+                            : 'border-white/[0.08] bg-[#090D1A] text-[#9AA4BA] hover:border-white/25 hover:text-white'
                         }`}
                       >
                         {cnt}
@@ -1953,7 +1930,7 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-[#9BA1B0]">Coupling regime</div>
+                  <div className="text-xs font-medium text-[#9BA4BA]">Coupling regime</div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {REGIME_OPTIONS.map((r) => (
                       <button
@@ -1962,8 +1939,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         onClick={() => onChangeRegime(r.id)}
                         className={`min-h-[34px] rounded-md border text-xs transition-colors ${
                           regime === r.id
-                            ? 'border-line-strong bg-control font-semibold text-white'
-                            : 'border-white/[0.08] bg-[#0F1117] text-[#9AA0B0] hover:border-white/20 hover:text-white'
+                            ? 'border-[#ff4d00]/65 bg-[#ff4d00]/20 font-semibold text-white'
+                            : 'border-white/[0.08] bg-[#090D1A] text-[#9AA4BA] hover:border-white/25 hover:text-white'
                         }`}
                       >
                         {r.label}
@@ -1972,11 +1949,10 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                   </div>
                 </div>
 
-                {/* Mesh Bridge Status inside Envelope */}
-                <div className="rounded-lg border border-white/[0.07] bg-[#0F1117] p-3">
+                <div className="wb-lattice-subcard p-3">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-white">Mesh fleet bridge</span>
-                    <span className="font-mono text-[11px] text-[#8B91A2] tabular-nums">
+                    <span className="font-mono text-[11px] text-[#8E98B0] tabular-nums">
                       {fleetOnlineCount}/{fleetNodesCount} online
                     </span>
                   </div>
@@ -1986,19 +1962,19 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                         type="button"
                         disabled={connectingWebGpuNode}
                         onClick={() => void onConnectWebGpuNodeToMesh()}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-md border border-cyan-400/35 bg-cyan-500/10 px-2.5 text-[11px] font-medium text-cyan-200 whitespace-nowrap transition-colors hover:bg-cyan-500/20 disabled:opacity-60"
+                        className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#ff4d00]/45 bg-[#ff4d00]/14 px-2.5 text-[11px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#ff4d00]/25 disabled:opacity-60"
                       >
-                        <Network className="h-3 w-3" />
-                        <span>{connectingWebGpuNode ? 'Attaching…' : 'Attach WebGPU node'}</span>
+                        <Network className="h-3 w-3 text-[#ff6e30]" />
+                        <span>{connectingWebGpuNode ? 'Attaching…' : 'Attach GPU'}</span>
                       </button>
                     )}
                     {onNavigateTab && (
                       <button
                         type="button"
                         onClick={() => onNavigateTab('mesh')}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-[#13161E] px-2.5 text-[11px] text-[#C8CCD8] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.08] bg-[#0B1020] px-2.5 text-[11px] text-[#C8CCD8] whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                       >
-                        <span>Open Mesh & QEC</span>
+                        <span>Mesh Scale</span>
                         <ArrowUpRight className="h-3 w-3" />
                       </button>
                     )}
@@ -2019,6 +1995,8 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
                 surpriseHistory={universeModel?.surpriseHistory ?? []}
                 dynamicsPredictor={universeModel?.dynamicsPredictor}
                 onToggleDynamics={universeModel?.onToggleDynamics}
+                onUseDynamicsPrior={universeModel?.onUseDynamicsPrior}
+                onForgetDynamicsPrior={universeModel?.onForgetDynamicsPrior}
                 overlayOn={ricciOverlay}
                 onToggleOverlay={() => setRicciOverlay((v) => !v)}
                 onSelectTile={(id) => handleSelectAndFocus(id, true)}
@@ -2042,206 +2020,210 @@ export const ViewportView: React.FC<ViewportViewProps> = ({
         </aside>
       </div>
 
-      {/* Row 4: Analytical Telemetry + Speculative Syndrome Futures */}
-      <div className="grid grid-cols-1 items-stretch gap-3.5 sm:gap-5 lg:grid-cols-12">
+      {/* ===================================================================== */}
+      {/* TELEMETRY + SPECULATIVE SYNDROME FUTURES                              */}
+      {/* ===================================================================== */}
+      <div className="grid grid-cols-1 items-stretch gap-4 sm:gap-5 lg:grid-cols-12">
         <div className="lg:col-span-7">
           <MobileAccordion
-            title="WebGPU Pipeline Telemetry"
+            title="Pipeline Telemetry"
             summary={latestReport ? `${latestReport.savingsPct.toFixed(1)}% saved` : 'Live series'}
             defaultOpen={false}
             desktopExpanded
           >
             <section
               aria-label="WebGPU pipeline telemetry graph"
-              className="rounded-xl border border-white/[0.08] bg-[#13161E] p-3.5 sm:p-5"
+              className="wb-lattice-glass h-full p-3.5 sm:p-5"
             >
-          <WebGpuTelemetryGraph
-            title="WebGPU Pipeline Telemetry"
-            subtitle={
-              latestReport
-                ? `${latestReport.totalTiles} tiles · ${(latestReport.executionUs / 1000).toFixed(2)} ms/tick · ${latestReport.readbackBytes} B compacted`
-                : 'Awaiting WebGPU pipeline telemetry frames'
-            }
-            ticks={telemetryTicks}
-            series={telemetrySeries}
-            yUnit={
-              telemetryMode === 'savings'
-                ? '%'
-                : telemetryMode === 'latency'
-                  ? 'ms'
-                  : 'KB'
-            }
-            fixedYDomain={telemetryMode === 'savings' ? [0, 100] : undefined}
-            height={190}
-            defaultSmoothingMode="ema"
-            defaultSmoothingStrength={0.62}
-            headerRight={
-              <div className="inline-flex items-center rounded-md border border-white/[0.08] bg-[#0F1117] p-0.5 font-mono text-[10.5px]">
-                <button
-                  type="button"
-                  onClick={() => setTelemetryMode('savings')}
-                  className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    telemetryMode === 'savings'
-                      ? 'bg-control font-semibold text-white'
-                      : 'text-[#8C919F] hover:text-white'
-                  }`}
-                >
-                  Savings & drift
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTelemetryMode('latency')}
-                  className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    telemetryMode === 'latency'
-                      ? 'bg-control font-semibold text-white'
-                      : 'text-[#8C919F] hover:text-white'
-                  }`}
-                >
-                  Latency
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTelemetryMode('bandwidth')}
-                  className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    telemetryMode === 'bandwidth'
-                      ? 'bg-control font-semibold text-white'
-                      : 'text-[#8C919F] hover:text-white'
-                  }`}
-                >
-                  Readback
-                </button>
-              </div>
-            }
-          />
+              <WebGpuTelemetryGraph
+                title="Pipeline Telemetry"
+                subtitle={
+                  latestReport
+                    ? `${latestReport.totalTiles} tiles · ${(latestReport.executionUs / 1000).toFixed(2)} ms · ${latestReport.readbackBytes} B`
+                    : 'Awaiting frames'
+                }
+                ticks={telemetryTicks}
+                series={telemetrySeries}
+                yUnit={
+                  telemetryMode === 'savings'
+                    ? '%'
+                    : telemetryMode === 'latency'
+                      ? 'ms'
+                      : 'KB'
+                }
+                fixedYDomain={telemetryMode === 'savings' ? [0, 100] : undefined}
+                height={190}
+                defaultSmoothingMode="ema"
+                defaultSmoothingStrength={0.62}
+                headerRight={
+                  <div className="inline-flex items-center rounded-md border border-white/[0.08] bg-[#080D1A] p-0.5 font-mono text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={() => setTelemetryMode('savings')}
+                      className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                        telemetryMode === 'savings'
+                          ? 'bg-[#ff4d00] font-semibold text-white'
+                          : 'text-[#8E98B0] hover:text-white'
+                      }`}
+                    >
+                      Savings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTelemetryMode('latency')}
+                      className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                        telemetryMode === 'latency'
+                          ? 'bg-[#ff4d00] font-semibold text-white'
+                          : 'text-[#8E98B0] hover:text-white'
+                      }`}
+                    >
+                      Latency
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTelemetryMode('bandwidth')}
+                      className={`rounded px-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                        telemetryMode === 'bandwidth'
+                          ? 'bg-[#ff4d00] font-semibold text-white'
+                          : 'text-[#8E98B0] hover:text-white'
+                      }`}
+                    >
+                      Readback
+                    </button>
+                  </div>
+                }
+              />
             </section>
           </MobileAccordion>
         </div>
 
         <div className="lg:col-span-5">
           <MobileAccordion
-            title="Speculative Syndrome Futures"
+            title="Syndrome Futures"
             summary={`${latestReport?.branches.length ?? 0} branches · ${latestReport?.rollbackCount ?? 0} rollbacks`}
             defaultOpen={false}
             desktopExpanded
           >
             <section
               aria-label="Quantum speculative decoding branches"
-              className="flex flex-col justify-between rounded-xl border border-white/[0.08] bg-[#13161E] p-3.5 sm:p-5"
+              className="wb-lattice-glass flex h-full flex-col justify-between p-3.5 sm:p-5"
             >
-          <div>
-            <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-white">
-                  <GitBranch className="h-4 w-4 text-emphasis" />
-                  Speculative Syndrome Futures
-                </h3>
-                <p className="mt-0.5 text-xs text-[#8C919F]">
-                  Top-4 branch prediction with deterministic Q15 rollback
-                </p>
-              </div>
-              {statusCounts.rolled_back > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setStatusFilter((cur) => (cur === 'rolled_back' ? 'all' : 'rolled_back'))
-                  }
-                  className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors whitespace-nowrap shrink-0 ${
-                    statusFilter === 'rolled_back'
-                      ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
-                      : 'border-rose-400/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
-                  }`}
-                >
-                  {statusFilter === 'rolled_back'
-                    ? 'Showing rollbacks'
-                    : `Filter ${statusCounts.rolled_back} rollback`}
-                </button>
-              )}
-            </div>
-
-            {latestReport && latestReport.branches.length > 0 ? (
-              <div className="space-y-2">
-                {latestReport.branches.map((br, idx) => {
-                  const pct = Math.min(100, Math.round((br.probabilityQ15 / 32768) * 100));
-                  const isHovered = hoveredBranchIdx === idx;
-                  return (
-                    <div
-                      key={br.branchId}
-                      onMouseEnter={() => setHoveredBranchIdx(idx)}
-                      onMouseLeave={() => setHoveredBranchIdx(null)}
-                      className={`rounded-lg border px-3 py-2 transition-colors ${
-                        br.committed
-                          ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
-                          : isHovered
-                            ? 'border-white/15 bg-[#171B25]'
-                            : 'border-white/[0.07] bg-[#0F1117]'
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-white">
+                      <GitBranch className="h-4 w-4 text-[#ff6e30]" />
+                      Syndrome Futures
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[#8E98B0]">
+                      Top-4 speculative branches with Q15 rollback
+                    </p>
+                  </div>
+                  {statusCounts.rolled_back > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStatusFilter((cur) => (cur === 'rolled_back' ? 'all' : 'rolled_back'))
+                      }
+                      className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors whitespace-nowrap shrink-0 ${
+                        statusFilter === 'rolled_back'
+                          ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                          : 'border-rose-400/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
-                        <span className="truncate font-medium text-white">
-                          B{br.branchId} · {br.syndromePattern}
-                        </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[#9AA0B0]">{pct}%</span>
-                          <span
-                            className={
-                              br.committed
-                                ? 'font-semibold text-emerald-400'
-                                : br.rolledBack
-                                  ? 'text-rose-400'
-                                  : 'text-[#6E7485]'
-                            }
-                          >
-                            {br.committed ? 'Committed' : br.rolledBack ? 'Rolled back' : 'Pruned'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                        <div
-                          className={`h-full transition-all duration-200 ${
-                            br.committed ? 'bg-emerald-400' : 'bg-[#4B5263]'
-                          }`}
-                          style={{ width: `${Math.max(4, pct)}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="flex h-[180px] items-center justify-center rounded-lg border border-white/[0.07] bg-[#0F1117] text-xs text-[#8C919F]">
-                Press Live or Step to evaluate top-4 syndrome futures…
-              </div>
-            )}
-          </div>
+                      {statusFilter === 'rolled_back'
+                        ? 'Showing rollbacks'
+                        : `Filter ${statusCounts.rolled_back}`}
+                    </button>
+                  )}
+                </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5 font-mono text-[11px] text-[#7E8494] tabular-nums">
-            <span>
-              Committed:{' '}
-              <strong className="text-white">
-                {latestReport?.branches.find((b) => b.committed)?.syndromePattern ?? '—'}
-              </strong>
-            </span>
-            <span>
-              Rollbacks:{' '}
-              <strong
-                className={
-                  (latestReport?.rollbackCount ?? 0) > 0 ? 'text-rose-400' : 'text-emerald-400'
-                }
-              >
-                {latestReport?.rollbackCount ?? 0}
-              </strong>
-            </span>
-          </div>
+                {latestReport && latestReport.branches.length > 0 ? (
+                  <div className="space-y-2">
+                    {latestReport.branches.map((br, idx) => {
+                      const pct = Math.min(100, Math.round((br.probabilityQ15 / 32768) * 100));
+                      const isHovered = hoveredBranchIdx === idx;
+                      return (
+                        <div
+                          key={br.branchId}
+                          onMouseEnter={() => setHoveredBranchIdx(idx)}
+                          onMouseLeave={() => setHoveredBranchIdx(null)}
+                          className={`rounded-lg border px-3 py-2 transition-colors ${
+                            br.committed
+                              ? 'border-emerald-500/35 bg-emerald-500/[0.08]'
+                              : isHovered
+                                ? 'border-white/20 bg-[#121A32]'
+                                : 'border-white/[0.07] bg-[#080D1A]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
+                            <span className="truncate font-medium text-white">
+                              B{br.branchId} · {br.syndromePattern}
+                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-[#9AA4BA]">{pct}%</span>
+                              <span
+                                className={
+                                  br.committed
+                                    ? 'font-semibold text-emerald-400'
+                                    : br.rolledBack
+                                      ? 'text-rose-400'
+                                      : 'text-[#758099]'
+                                }
+                              >
+                                {br.committed ? 'Committed' : br.rolledBack ? 'Rolled back' : 'Pruned'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                            <div
+                              className={`h-full transition-all duration-200 ${
+                                br.committed ? 'bg-emerald-400' : 'bg-[#475569]'
+                              }`}
+                              style={{ width: `${Math.max(4, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="wb-lattice-subcard flex h-[180px] items-center justify-center text-xs text-[#8E98B0]">
+                    Press Live or Step to evaluate syndrome branches.
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5 font-mono text-[11px] text-[#7E89A1] tabular-nums">
+                <span>
+                  Committed:{' '}
+                  <strong className="text-white">
+                    {latestReport?.branches.find((b) => b.committed)?.syndromePattern ?? '—'}
+                  </strong>
+                </span>
+                <span>
+                  Rollbacks:{' '}
+                  <strong
+                    className={
+                      (latestReport?.rollbackCount ?? 0) > 0 ? 'text-rose-400' : 'text-emerald-400'
+                    }
+                  >
+                    {latestReport?.rollbackCount ?? 0}
+                  </strong>
+                </span>
+              </div>
             </section>
           </MobileAccordion>
         </div>
       </div>
 
-      {/* Row 5: Live Lattice Experiment Lab */}
+      {/* ===================================================================== */}
+      {/* A/B EXPERIMENT LAB                                                    */}
+      {/* ===================================================================== */}
       {onRunExperiment && onApplyLever && (
         <MobileAccordion
-          title="Lattice A/B Experiment Lab"
-          summary="Compare levers"
+          title="A/B Experiment Lab"
+          summary="Compare tuning levers"
           defaultOpen={false}
           desktopExpanded
         >

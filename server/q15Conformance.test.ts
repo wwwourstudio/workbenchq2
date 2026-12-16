@@ -122,10 +122,26 @@ test('clampQ15 saturates instead of wrapping beyond 32 bits', () => {
 
 test('POST /api/jepa-shard serves the conformance kernel (golden digest)', async () => {
   const express = (await import('express')).default;
+  const { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } = await import('jose');
+  const firebaseConfig = (await import('../firebase-applet-config.json', { with: { type: 'json' } })).default;
+  const { setFirebaseKeyResolverForTesting } = await import('./firebaseAuth.ts');
   const { createJepaShardRouter } = await import('./jepaShardRouter.ts');
   const golden = JSON.parse(
     fs.readFileSync(path.resolve(here, '..', 'artifacts', 'q15_golden_vectors.json'), 'utf-8'),
   );
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'q15-conf-key', alg: 'RS256' };
+  setFirebaseKeyResolverForTesting(createLocalJWKSet({ keys: [jwk] }));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const token = await new SignJWT({ email: 'conformance@example.com', email_verified: true, auth_time: nowSec - 10 })
+    .setProtectedHeader({ alg: 'RS256', kid: 'q15-conf-key' })
+    .setIssuer(`https://securetoken.google.com/${firebaseConfig.projectId}`)
+    .setAudience(firebaseConfig.projectId)
+    .setSubject('conformance-uid')
+    .setIssuedAt(nowSec - 10)
+    .setExpirationTime(nowSec + 3600)
+    .sign(privateKey);
+
   const app = express();
   app.use(express.json());
   app.use(createJepaShardRouter(path.resolve(here, '..'), (_req, _res, next) => next()));
@@ -133,23 +149,34 @@ test('POST /api/jepa-shard serves the conformance kernel (golden digest)', async
   try {
     const { port } = server.address() as import('node:net').AddressInfo;
     const e = golden.envelope;
-    const res = await fetch(`http://127.0.0.1:${port}/api/jepa-shard`, {
+    const payload = JSON.stringify({
+      q15_wire_format: 'i32_v1',
+      domain_hash: 'conformance',
+      window_nonce: 1,
+      eps_q15: e.eps_q15,
+      max_sq_err_q15: e.max_sq_err_q15,
+      min_margin_q15: e.min_margin_q15,
+      clamp_alpha_q15: e.clamp_alpha_q15,
+      sub_eps_drift_cap_q15: e.sub_eps_drift_cap_q15,
+      seed_id: e.seed_id,
+      state_q15: golden.state_q15,
+      target_q15: golden.target_q15,
+      weights_q15: golden.weights_q15,
+    });
+    const unauthRes = await fetch(`http://127.0.0.1:${port}/api/jepa-shard`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        q15_wire_format: 'i32_v1',
-        domain_hash: 'conformance',
-        window_nonce: 1,
-        eps_q15: e.eps_q15,
-        max_sq_err_q15: e.max_sq_err_q15,
-        min_margin_q15: e.min_margin_q15,
-        clamp_alpha_q15: e.clamp_alpha_q15,
-        sub_eps_drift_cap_q15: e.sub_eps_drift_cap_q15,
-        seed_id: e.seed_id,
-        state_q15: golden.state_q15,
-        target_q15: golden.target_q15,
-        weights_q15: golden.weights_q15,
-      }),
+      body: payload,
+    });
+    assert.equal(unauthRes.status, 401);
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/jepa-shard`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+      },
+      body: payload,
     });
     assert.equal(res.status, 200);
     const body = (await res.json()) as Record<string, unknown>;

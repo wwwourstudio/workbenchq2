@@ -228,6 +228,15 @@ export function createInitialAgentArmyState(
   };
 }
 
+const armyStateListeners = new Set<(next: WikiAgentArmyState) => void>();
+
+export function subscribeAgentArmyState(listener: (next: WikiAgentArmyState) => void): () => void {
+  armyStateListeners.add(listener);
+  return () => {
+    armyStateListeners.delete(listener);
+  };
+}
+
 export function loadAgentArmyState(
   papers: WikiPaperDoc[],
   fabric: AgentJepaFabricState,
@@ -240,19 +249,63 @@ export function loadAgentArmyState(
     if (!parsed || !Array.isArray(parsed.divisions) || parsed.divisions.length !== 5) {
       return createInitialAgentArmyState(papers, fabric);
     }
-    return parsed;
+    return {
+      ...parsed,
+      totalUnitsDeployed: parsed.divisions.reduce(
+        (acc, d) => acc + (d.active ? d.battalionUnits : 0),
+        0,
+      ),
+    };
   } catch {
     return createInitialAgentArmyState(papers, fabric);
   }
 }
 
 export function saveAgentArmyState(state: WikiAgentArmyState): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(ARMY_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore storage quota errors
+  const normalized: WikiAgentArmyState = {
+    ...state,
+    totalUnitsDeployed: state.divisions.reduce(
+      (acc, d) => acc + (d.active ? d.battalionUnits : 0),
+      0,
+    ),
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(ARMY_STORAGE_KEY, JSON.stringify(normalized));
+    } catch {
+      // ignore storage quota errors
+    }
   }
+  for (const fn of armyStateListeners) {
+    fn(normalized);
+  }
+}
+
+export function updateAgentArmyState(
+  papers: WikiPaperDoc[],
+  fabric: AgentJepaFabricState,
+  updater: (curr: WikiAgentArmyState) => WikiAgentArmyState,
+): WikiAgentArmyState {
+  const next = updater(loadAgentArmyState(papers, fabric));
+  saveAgentArmyState(next);
+  return next;
+}
+
+export function toggleAgentDivisionActive(
+  army: WikiAgentArmyState,
+  id: ArmyDivisionId,
+): WikiAgentArmyState {
+  const divisions = army.divisions.map((d) =>
+    d.id === id ? { ...d, active: !d.active } : d,
+  );
+  return {
+    ...army,
+    divisions,
+    totalUnitsDeployed: divisions.reduce(
+      (acc, d) => acc + (d.active ? d.battalionUnits : 0),
+      0,
+    ),
+  };
 }
 
 /**

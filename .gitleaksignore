@@ -1,0 +1,8 @@
+# Reviewed false positives: sha256 hashes of the public Zeptoverse circuit files, under fields
+# then named "zkey" and "vkey" (renamed since). They are not credentials.
+f23aba9f691784535a1031ccb70fdf6ffbeae1af:zk/artifacts/manifest.json:generic-api-key:21
+f23aba9f691784535a1031ccb70fdf6ffbeae1af:zk/artifacts/manifest.json:generic-api-key:22
+# Reviewed false positives: localStorage slot names ('wb_qpu_market_v1', 'wb_qpu_held_shots_v1')
+# under constants then named STORAGE_KEY / LEGACY_KEY (renamed to *_SLOT since). Not credentials.
+32123e56658aca39584078d7446c96756e4d8a8b:src/store/qpuMarketStore.ts:generic-api-key:35
+32123e56658aca39584078d7446c96756e4d8a8b:src/store/qpuMarketStore.ts:generic-api-key:36

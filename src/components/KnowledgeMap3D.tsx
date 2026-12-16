@@ -1,42 +1,48 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Compass, Pause, Play, RotateCcw } from 'lucide-react';
+import { Compass, ExternalLink, Pause, Play, RotateCcw } from 'lucide-react';
 import type { KnowledgeGraph } from '../engine/knowledgeGraphEngine';
+import { WIKI_DOMAIN_META } from '../engine/leanWikiEngine';
 import type { WikiDomainId } from '../types/workbench';
 
-interface KnowledgeMap3DProps {
+export interface KnowledgeMap3DProps {
   graph: KnowledgeGraph;
   onOpenNode: (nodeId: string) => void;
   onQueueDomain?: (domain: WikiDomainId, label: string) => void;
+  onFocusDomain?: (domain: WikiDomainId | 'all') => void;
 }
 
 interface Node3DData {
   id: string;
   kind: 'domain' | 'paper' | 'report';
   label: string;
+  shortLabel: string;
   detail: string;
   domain?: WikiDomainId;
   flagged: boolean;
   pos: THREE.Vector3;
   baseRadius: number;
+  colorHex: string;
 }
 
-interface ProjectedLabel {
-  id: string;
-  label: string;
-  x: number;
-  y: number;
-  opacity: number;
-  selected: boolean;
-}
+const DOMAIN_HEX: Record<WikiDomainId, string> = {
+  q15_core: '#34D399',
+  quantum_control: '#FF6E30',
+  dynamical_physics: '#38BDF8',
+  robotics_control: '#A78BFA',
+  materials_lattice: '#FB7185',
+};
+
+const REPORT_HEX = '#FBBF24';
+const FLAGGED_HEX = '#F43F5E';
 
 // Module-scope reusable scratch objects (zero GC in render loop)
 const _proj = new THREE.Vector3();
 const _targetScale = new THREE.Vector3();
-const _packetPos = new THREE.Vector3();
-const _defaultCamPos = new THREE.Vector3(0, 12.5, 22.5);
+const _curveMid = new THREE.Vector3();
+const _defaultCamPos = new THREE.Vector3(0, 11.5, 22.0);
 const _defaultTarget = new THREE.Vector3(0, 0, 0);
 
 function detectSoftwareGl(): boolean {
@@ -53,25 +59,65 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+/** Procedural soft radial glow sprite texture (0 external network assets). */
+function createGlowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const half = size / 2;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+    grad.addColorStop(0.22, 'rgba(255, 255, 255, 0.65)');
+    grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.14)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function disposeObjectTree(root: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    const maybeGeom = (obj as THREE.Mesh).geometry;
+    if (maybeGeom) geometries.add(maybeGeom);
+    const maybeMat = (obj as THREE.Mesh).material;
+    if (Array.isArray(maybeMat)) {
+      maybeMat.forEach((m) => materials.add(m));
+    } else if (maybeMat) {
+      materials.add(maybeMat);
+    }
+  });
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
+}
+
 /**
- * Deterministic 3D spherical-constellation layout:
- * - Domain hubs sit on an elevated tilted ring around the origin.
- * - Verified articles orbit their domain hub in a 3D Fibonacci mini-shell.
- * - Research reports float along an outer halo orbital ring.
+ * Deterministic 3D orbital constellation layout:
+ * - Domain hubs sit on an elevated tilted ring around the central origin.
+ * - Verified articles orbit their domain hub in a 3D golden-angle Fibonacci shell.
+ * - Research reports float along an outer beacon ring.
  */
 function buildLayout3D(graph: KnowledgeGraph): {
   nodes: Node3DData[];
   byId: Map<string, Node3DData>;
+  adjacency: Map<string, Set<string>>;
 } {
   const flaggedSet = new Set(graph.contradictions.flatMap((c) => c.nodeIds));
   const domains = graph.nodes.filter((n) => n.kind === 'domain');
   const nodes: Node3DData[] = [];
   const byId = new Map<string, Node3DData>();
 
-  const hubRadius = Math.max(6.2, Math.min(9.4, 5.2 + domains.length * 0.45));
+  const hubRadius = Math.max(6.0, Math.min(8.8, 5.0 + domains.length * 0.55));
   domains.forEach((d, i) => {
     const angle = (i / Math.max(1, domains.length)) * Math.PI * 2 - Math.PI / 2;
-    const yWave = Math.sin(angle * 2) * 1.45;
+    const yWave = Math.sin(angle * 2 + 0.4) * 1.15;
     const pos = new THREE.Vector3(
       Math.cos(angle) * hubRadius,
       yWave,
@@ -80,15 +126,18 @@ function buildLayout3D(graph: KnowledgeGraph): {
     const domainSlug = d.id.startsWith('domain:')
       ? (d.id.slice('domain:'.length) as WikiDomainId)
       : undefined;
+    const colorHex = domainSlug ? DOMAIN_HEX[domainSlug] : '#FF6E30';
     const item: Node3DData = {
       id: d.id,
       kind: 'domain',
       label: d.label,
+      shortLabel: domainSlug ? WIKI_DOMAIN_META[domainSlug].shortLabel : d.label,
       detail: d.detail,
       domain: domainSlug,
       flagged: false,
       pos,
-      baseRadius: 0.56 + Math.min(0.32, d.weight * 0.045),
+      baseRadius: 0.48 + Math.min(0.24, d.weight * 0.03),
+      colorHex,
     };
     nodes.push(item);
     byId.set(item.id, item);
@@ -104,25 +153,28 @@ function buildLayout3D(graph: KnowledgeGraph): {
     const idx = perDomain.get(domId) ?? 0;
     perDomain.set(domId, idx + 1);
 
-    const shellR = 2.0 + (idx % 3) * 0.72 + Math.floor(idx / 9) * 0.65;
+    const shellR = 1.9 + (idx % 3) * 0.68 + Math.floor(idx / 9) * 0.6;
     const theta = idx * goldenAngle;
     const phi = Math.acos(1 - 2 * (((idx % 9) + 0.5) / 9));
     const offset = new THREE.Vector3(
       Math.sin(phi) * Math.cos(theta) * shellR,
-      Math.cos(phi) * shellR * 0.85,
+      Math.cos(phi) * shellR * 0.82,
       Math.sin(phi) * Math.sin(theta) * shellR,
     );
     const center = hub ? hub.pos : new THREE.Vector3(0, 0, 0);
     const pos = center.clone().add(offset);
+    const colorHex = n.domain ? DOMAIN_HEX[n.domain] : '#38BDF8';
     const item: Node3DData = {
       id: n.id,
       kind: 'paper',
       label: n.label,
+      shortLabel: n.label.length > 28 ? `${n.label.slice(0, 26)}…` : n.label,
       detail: n.detail,
       domain: n.domain,
       flagged: flaggedSet.has(n.id),
       pos,
-      baseRadius: 0.25 + Math.min(0.14, n.weight * 0.025),
+      baseRadius: 0.21 + Math.min(0.11, n.weight * 0.018),
+      colorHex,
     };
     nodes.push(item);
     byId.set(item.id, item);
@@ -130,821 +182,933 @@ function buildLayout3D(graph: KnowledgeGraph): {
 
   // Reports on outer rim ring
   const reports = graph.nodes.filter((n) => n.kind === 'report');
-  const rimRadius = hubRadius + 4.4;
+  const rimRadius = hubRadius + 4.0;
   reports.forEach((n, i) => {
-    const angle = (i / Math.max(1, reports.length)) * Math.PI * 2 + 0.25;
+    const angle = (i / Math.max(1, reports.length)) * Math.PI * 2 + 0.3;
     const pos = new THREE.Vector3(
       Math.cos(angle) * rimRadius,
-      Math.cos(angle * 3) * 1.8,
+      Math.cos(angle * 3) * 1.4,
       Math.sin(angle) * rimRadius,
     );
     const item: Node3DData = {
       id: n.id,
       kind: 'report',
       label: n.label,
+      shortLabel: n.label.length > 26 ? `${n.label.slice(0, 24)}…` : n.label,
       detail: n.detail,
       domain: n.domain,
       flagged: false,
       pos,
-      baseRadius: 0.22,
+      baseRadius: 0.2,
+      colorHex: REPORT_HEX,
     };
     nodes.push(item);
     byId.set(item.id, item);
   });
 
-  return { nodes, byId };
+  const adjacency = new Map<string, Set<string>>();
+  for (const e of graph.edges) {
+    if (!adjacency.has(e.source)) adjacency.set(e.source, new Set());
+    if (!adjacency.has(e.target)) adjacency.set(e.target, new Set());
+    adjacency.get(e.source)!.add(e.target);
+    adjacency.get(e.target)!.add(e.source);
+  }
+
+  return { nodes, byId, adjacency };
 }
 
 export const KnowledgeMap3D: React.FC<KnowledgeMap3DProps> = ({
   graph,
   onOpenNode,
   onQueueDomain,
+  onFocusDomain,
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedDomain, setFocusedDomain] = useState<WikiDomainId | 'all'>('all');
+  const [paused, setPaused] = useState(false);
 
-  const [hovered, setHovered] = useState<Node3DData | null>(null);
-  const [selectedDomain, setSelectedDomain] = useState<Node3DData | null>(null);
-  const [autoRotate, setAutoRotate] = useState(true);
-  const [labels, setLabels] = useState<ProjectedLabel[]>([]);
-  const [contextLost, setContextLost] = useState(false);
+  const selectedIdRef = useRef<string | null>(null);
+  const hoveredIdRef = useRef<string | null>(null);
+  const focusedDomainRef = useRef<WikiDomainId | 'all'>('all');
+  const pausedRef = useRef(false);
 
-  const layout = useMemo(() => buildLayout3D(graph), [graph]);
-
-  // Refs so React callbacks & state never tear down WebGL
   const onOpenNodeRef = useRef(onOpenNode);
   onOpenNodeRef.current = onOpenNode;
-  const autoRotateRef = useRef(autoRotate);
-  autoRotateRef.current = autoRotate;
-  const selectedDomainRef = useRef<string | null>(null);
-  const cameraGoalRef = useRef<{
-    cam: THREE.Vector3;
-    target: THREE.Vector3;
+
+  // Refs to Three.js scene controllers for decoupled rebuilds & camera glides
+  const sceneCtrlRef = useRef<{
+    scene: THREE.Scene;
+    constellationGroup: THREE.Group;
+    glowTexture: THREE.CanvasTexture;
+    reticleGroup: THREE.Group;
+    nodeMeshes: THREE.Mesh[];
+    nodeVisuals: Map<
+      string,
+      {
+        group: THREE.Group;
+        core: THREE.Mesh;
+        ringA?: THREE.Mesh;
+        ringB?: THREE.Mesh;
+        halo: THREE.Sprite;
+        baseScale: number;
+        baseHaloOpacity: number;
+        node: Node3DData;
+      }
+    >;
+    edgeVisuals: Array<{
+      line: THREE.Line;
+      source: string;
+      target: string;
+      sourceDomain?: WikiDomainId;
+      targetDomain?: WikiDomainId;
+      baseOpacity: number;
+    }>;
+    glideTo?: { pos: THREE.Vector3; target: THREE.Vector3 } | null;
+    resetView: () => void;
+    focusOnPoint: (target: THREE.Vector3, distance?: number) => void;
   } | null>(null);
 
-  const handleResetView = () => {
-    selectedDomainRef.current = null;
-    setSelectedDomain(null);
-    cameraGoalRef.current = {
-      cam: _defaultCamPos.clone(),
-      target: _defaultTarget.clone(),
-    };
-  };
+  // Direct DOM refs for 60fps 2D projected labels (zero React setState in rAF loop)
+  const labelRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const setLabelRef = useCallback(
+    (id: string) => (el: HTMLButtonElement | null) => {
+      if (el) labelRefs.current.set(id, el);
+      else labelRefs.current.delete(id);
+    },
+    [],
+  );
+
+  const layout = useMemo(() => buildLayout3D(graph), [graph]);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
 
   useEffect(() => {
-    const mount = canvasMountRef.current;
-    const container = containerRef.current;
-    if (!mount || !container) return;
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+  useEffect(() => {
+    hoveredIdRef.current = hoveredId;
+  }, [hoveredId]);
+  useEffect(() => {
+    focusedDomainRef.current = focusedDomain;
+  }, [focusedDomain]);
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
 
-    const isSoftwareGl = detectSoftwareGl();
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  const domainHubs = useMemo(
+    () => layout.nodes.filter((n) => n.kind === 'domain' && n.domain),
+    [layout],
+  );
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0a0c12');
-    scene.fog = new THREE.FogExp2('#0a0c12', 0.019);
+  // Labels shown as clean projected anchors: domain hubs + currently hovered/selected satellite
+  const projectedLabelNodes = useMemo(() => {
+    const out = [...domainHubs];
+    const extraIds = new Set<string>();
+    if (selectedId) extraIds.add(selectedId);
+    if (hoveredId) extraIds.add(hoveredId);
+    for (const id of extraIds) {
+      const node = layout.byId.get(id);
+      if (node && node.kind !== 'domain') out.push(node);
+    }
+    return out;
+  }, [domainHubs, layout.byId, selectedId, hoveredId]);
 
-    const width = Math.max(320, mount.clientWidth || 720);
-    const height = Math.max(320, mount.clientHeight || 420);
+  const handleDomainFocus = useCallback(
+    (domain: WikiDomainId | 'all') => {
+      setFocusedDomain(domain);
+      onFocusDomain?.(domain);
+      const ctrl = sceneCtrlRef.current;
+      if (!ctrl) return;
+      if (domain === 'all') {
+        ctrl.resetView();
+        return;
+      }
+      const hub = layoutRef.current.byId.get(`domain:${domain}`);
+      if (hub) {
+        setSelectedId(hub.id);
+        ctrl.focusOnPoint(hub.pos, 11.5);
+      }
+    },
+    [onFocusDomain],
+  );
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 140);
-    camera.position.copy(_defaultCamPos);
+  // Effect 1: Mount WebGLRenderer, Lights, RoomEnvironment, OrbitControls, and rAF loop once
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const width = Math.max(320, container.clientWidth);
+    const height = Math.max(240, container.clientHeight);
+    const isSoftware = detectSoftwareGl();
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftware,
+      alpha: false,
       powerPreference: 'high-performance',
     });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftware ? 1 : 2));
+    renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = false;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
 
-    mount.innerHTML = '';
-    mount.appendChild(renderer.domElement);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#07090F');
 
-    const handleContextLost = (e: Event) => {
-      e.preventDefault();
-      setContextLost(true);
-    };
-    const handleContextRestored = () => setContextLost(false);
-    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
-    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
-
-    // Studio environment reflections (PMREM + RoomEnvironment)
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envTarget.texture;
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
     pmrem.dispose();
 
-    // Balanced 3-point + hemisphere studio lighting
-    const hemi = new THREE.HemisphereLight('#c4d4ff', '#1b1412', 0.72);
-    scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight('#fff2e6', 1.45);
-    keyLight.position.set(14, 20, 12);
-    scene.add(keyLight);
-    const rimLight = new THREE.PointLight('#ff4d00', 22, 42, 1.6);
-    rimLight.position.set(-10, 6, -12);
-    scene.add(rimLight);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 160);
+    camera.position.copy(_defaultCamPos);
 
-    // Orbit controls
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.065;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
     controls.enablePan = true;
     controls.minDistance = 6;
     controls.maxDistance = 42;
     controls.maxPolarAngle = Math.PI * 0.85;
-    controls.autoRotate = !isSoftwareGl && !reducedMotion && autoRotateRef.current;
-    controls.autoRotateSpeed = 0.52;
     controls.target.copy(_defaultTarget);
 
-    // Cancel camera fly-to when user grabs controls
+    // Three-point scientific lighting
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x090d16, 0.65);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xfff1e6, 2.0);
+    keyLight.position.set(12, 18, 12);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.25);
+    rimLight.position.set(-14, 7, -14);
+    scene.add(rimLight);
+
+    const glowTexture = createGlowTexture();
+
+    // Polar Celestial Astrolabe floor & subtle starfield (persistent)
+    const ambientGroup = new THREE.Group();
+    scene.add(ambientGroup);
+
+    const ringRadii = [4.5, 8.2, 12.2, 16.0];
+    for (const r of ringRadii) {
+      const ringGeo = new THREE.TorusGeometry(r, 0.014, 8, 96);
+      ringGeo.rotateX(Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: r === 8.2 ? 0x38bdf8 : 0x334155,
+        transparent: true,
+        opacity: r === 8.2 ? 0.16 : 0.1,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.y = -2.8;
+      ambientGroup.add(ring);
+    }
+
+    // Fine radial astrolabe spokes
+    const spokePositions: number[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * Math.PI * 2;
+      spokePositions.push(Math.cos(a) * 2.5, -2.8, Math.sin(a) * 2.5);
+      spokePositions.push(Math.cos(a) * 16.0, -2.8, Math.sin(a) * 16.0);
+    }
+    const spokeGeo = new THREE.BufferGeometry();
+    spokeGeo.setAttribute('position', new THREE.Float32BufferAttribute(spokePositions, 3));
+    ambientGroup.add(
+      new THREE.LineSegments(
+        spokeGeo,
+        new THREE.LineBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.35 }),
+      ),
+    );
+
+    // Subtle deep-space dust stars
+    const starCount = 260;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i += 1) {
+      const r = 20 + ((i * 73) % 32);
+      const theta = i * 2.39996;
+      const y = (((i * 37) % 100) / 100 - 0.5) * 26;
+      starPos[i * 3] = Math.cos(theta) * r;
+      starPos[i * 3 + 1] = y;
+      starPos[i * 3 + 2] = Math.sin(theta) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      size: 0.24,
+      map: glowTexture,
+      transparent: true,
+      opacity: 0.45,
+      color: 0xcbd5e1,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    ambientGroup.add(new THREE.Points(starGeo, starMat));
+
+    // Selection reticle (dual orbital arc + beacon ring)
+    const reticleGroup = new THREE.Group();
+    reticleGroup.visible = false;
+    const retRing1 = new THREE.Mesh(
+      new THREE.TorusGeometry(0.65, 0.022, 12, 48),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.9 }),
+    );
+    retRing1.rotation.x = Math.PI / 2;
+    const retRing2 = new THREE.Mesh(
+      new THREE.TorusGeometry(0.84, 0.014, 10, 48),
+      new THREE.MeshBasicMaterial({ color: 0xff6e30, transparent: true, opacity: 0.75 }),
+    );
+    retRing2.rotation.x = Math.PI / 3;
+    reticleGroup.add(retRing1, retRing2);
+    scene.add(reticleGroup);
+
+    const constellationGroup = new THREE.Group();
+    scene.add(constellationGroup);
+
+    const ctrl = {
+      scene,
+      constellationGroup,
+      glowTexture,
+      reticleGroup,
+      nodeMeshes: [] as THREE.Mesh[],
+      nodeVisuals: new Map<
+        string,
+        {
+          group: THREE.Group;
+          core: THREE.Mesh;
+          ringA?: THREE.Mesh;
+          ringB?: THREE.Mesh;
+          halo: THREE.Sprite;
+          baseScale: number;
+          baseHaloOpacity: number;
+          node: Node3DData;
+        }
+      >(),
+      edgeVisuals: [] as Array<{
+        line: THREE.Line;
+        source: string;
+        target: string;
+        sourceDomain?: WikiDomainId;
+        targetDomain?: WikiDomainId;
+        baseOpacity: number;
+      }>,
+      glideTo: null as { pos: THREE.Vector3; target: THREE.Vector3 } | null,
+      resetView: () => {
+        ctrl.glideTo = {
+          pos: _defaultCamPos.clone(),
+          target: _defaultTarget.clone(),
+        };
+      },
+      focusOnPoint: (target: THREE.Vector3, distance = 11.5) => {
+        const dir = target.clone().normalize();
+        if (dir.lengthSq() < 0.01) dir.set(0, 0.4, 1).normalize();
+        const camPos = target
+          .clone()
+          .add(new THREE.Vector3(dir.x * distance * 0.85, distance * 0.45, dir.z * distance * 0.85));
+        ctrl.glideTo = { pos: camPos, target: target.clone() };
+      },
+    };
+    sceneCtrlRef.current = ctrl;
+
+    // Stop camera glide if user grabs orbit controls
     const onControlStart = () => {
-      cameraGoalRef.current = null;
+      ctrl.glideTo = null;
     };
     controls.addEventListener('start', onControlStart);
 
-    // Collect disposable resources
-    const geometries: THREE.BufferGeometry[] = [];
-    const materials: THREE.Material[] = [];
-    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-      geometries.push(g);
-      return g;
-    };
-    const trackMat = <T extends THREE.Material>(m: T): T => {
-      materials.push(m);
-      return m;
-    };
-
-    // Subtle polar reference grid plane at y = -4.2 (grounded spatial reference)
-    const floorGroup = new THREE.Group();
-    floorGroup.position.y = -4.2;
-    const ringRadii = [4, 8, 12, 16];
-    const ringMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: '#ff4d00',
-        transparent: true,
-        opacity: 0.11,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    ringRadii.forEach((r, idx) => {
-      const geo = trackGeo(new THREE.RingGeometry(r - 0.025, r + 0.025, 72));
-      geo.rotateX(-Math.PI / 2);
-      const mesh = new THREE.Mesh(geo, idx === 1 ? ringMat : trackMat(new THREE.MeshBasicMaterial({
-        color: '#ffffff',
-        transparent: true,
-        opacity: 0.045,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })));
-      floorGroup.add(mesh);
-    });
-    // Cross-axis hairlines
-    const axisPoints = [
-      new THREE.Vector3(-16, 0, 0),
-      new THREE.Vector3(16, 0, 0),
-      new THREE.Vector3(0, 0, -16),
-      new THREE.Vector3(0, 0, 16),
-    ];
-    const axisGeo = trackGeo(new THREE.BufferGeometry().setFromPoints(axisPoints));
-    const axisMat = trackMat(new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.05 }));
-    floorGroup.add(new THREE.LineSegments(axisGeo, axisMat));
-    scene.add(floorGroup);
-
-    // Ambient starfield dust via InstancedMesh
-    const dustCount = 96;
-    const dustGeo = trackGeo(new THREE.OctahedronGeometry(0.04, 0));
-    const dustMat = trackMat(
-      new THREE.MeshBasicMaterial({ color: '#ffd5c2', transparent: true, opacity: 0.28 }),
-    );
-    const dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, dustCount);
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < dustCount; i++) {
-      const a = i * 2.39996;
-      const r = 10 + (i % 13) * 1.65;
-      const y = ((i * 7) % 19) - 9;
-      dummy.position.set(Math.cos(a) * r, y * 0.9, Math.sin(a) * r);
-      const s = 0.65 + (i % 4) * 0.25;
-      dummy.scale.setScalar(s);
-      dummy.updateMatrix();
-      dustMesh.setMatrixAt(i, dummy.matrix);
-    }
-    dustMesh.instanceMatrix.needsUpdate = true;
-    dustMesh.computeBoundingSphere();
-    scene.add(dustMesh);
-
-    // Central core beacon (composite 3-part anchor at origin)
-    const originGroup = new THREE.Group();
-    const coreGeo = trackGeo(new THREE.OctahedronGeometry(0.42, 0));
-    const coreMat = trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: '#ff4d00',
-        emissive: '#ff4d00',
-        emissiveIntensity: 0.65,
-        metalness: 0.35,
-        roughness: 0.22,
-        clearcoat: 1,
-      }),
-    );
-    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-    const coreRingGeo = trackGeo(new THREE.TorusGeometry(0.95, 0.018, 12, 48));
-    const coreRingMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#ff8a55',
-        metalness: 0.85,
-        roughness: 0.25,
-        transparent: true,
-        opacity: 0.55,
-      }),
-    );
-    const coreRingA = new THREE.Mesh(coreRingGeo, coreRingMat);
-    coreRingA.rotation.x = Math.PI / 2.6;
-    const coreRingB = new THREE.Mesh(coreRingGeo, coreRingMat);
-    coreRingB.rotation.y = Math.PI / 3;
-    originGroup.add(coreMesh, coreRingA, coreRingB);
-    scene.add(originGroup);
-
-    // Shared geometries for nodes
-    const hubCoreGeo = trackGeo(new THREE.IcosahedronGeometry(1, 2));
-    const hubCageGeo = trackGeo(new THREE.IcosahedronGeometry(1.32, 1));
-    const hubHaloGeo = trackGeo(new THREE.TorusGeometry(1.52, 0.036, 10, 40));
-    const hubCapGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.08, 16));
-    const paperGeo = trackGeo(new THREE.OctahedronGeometry(1, 0));
-    const reportGeo = trackGeo(new THREE.DodecahedronGeometry(1, 0));
-
-    // Shared materials (varied roughness & metalness >= 0.25 contrast)
-    const titaniumCageMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#9aa4ba',
-        metalness: 0.9,
-        roughness: 0.28,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.38,
-      }),
-    );
-    const hubHaloMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#ff7a40',
-        emissive: '#ff4d00',
-        emissiveIntensity: 0.45,
-        metalness: 0.85,
-        roughness: 0.2,
-      }),
-    );
-    const capMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: '#d4d8e2',
-        metalness: 0.92,
-        roughness: 0.18,
-      }),
-    );
-
-    const interactiveHitTargets: THREE.Object3D[] = [];
-    const nodeGroups = new Map<
-      string,
-      {
-        data: Node3DData;
-        group: THREE.Group;
-        coreMat: THREE.MeshPhysicalMaterial;
-        halo?: THREE.Mesh;
-        phase: number;
-      }
-    >();
-
-    // Build all 3D nodes
-    layout.nodes.forEach((n, i) => {
-      const group = new THREE.Group();
-      group.position.copy(n.pos);
-
-      if (n.kind === 'domain') {
-        // Composite 4-part Domain Hub: glowing orange core + brushed titanium geodesic cage + spinning halo + polar caps
-        const coreMaterial = trackMat(
-          new THREE.MeshPhysicalMaterial({
-            color: '#ff4d00',
-            emissive: '#ff4d00',
-            emissiveIntensity: 0.55,
-            metalness: 0.25,
-            roughness: 0.32,
-            clearcoat: 0.9,
-          }),
-        );
-        const core = new THREE.Mesh(hubCoreGeo, coreMaterial);
-        core.scale.setScalar(n.baseRadius);
-        core.userData.nodeId = n.id;
-
-        const cage = new THREE.Mesh(hubCageGeo, titaniumCageMat);
-        cage.scale.setScalar(n.baseRadius);
-
-        const halo = new THREE.Mesh(hubHaloGeo, hubHaloMat);
-        halo.scale.setScalar(n.baseRadius);
-        halo.rotation.x = Math.PI / 2.2;
-
-        const capTop = new THREE.Mesh(hubCapGeo, capMat);
-        capTop.scale.setScalar(n.baseRadius);
-        capTop.position.y = n.baseRadius * 1.05;
-
-        const capBot = new THREE.Mesh(hubCapGeo, capMat);
-        capBot.scale.setScalar(n.baseRadius);
-        capBot.position.y = -n.baseRadius * 1.05;
-
-        // Invisible larger collision proxy for effortless picking
-        const hitGeo = trackGeo(new THREE.SphereGeometry(n.baseRadius * 1.85, 10, 10));
-        const hitMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
-        const hitProxy = new THREE.Mesh(hitGeo, hitMat);
-        hitProxy.userData.nodeId = n.id;
-
-        group.add(core, cage, halo, capTop, capBot, hitProxy);
-        interactiveHitTargets.push(hitProxy);
-        nodeGroups.set(n.id, { data: n, group, coreMat: coreMaterial, halo, phase: i * 0.7 });
-      } else {
-        const isConflict = n.flagged;
-        const isReport = n.kind === 'report';
-        const baseColor = isConflict ? '#fb7185' : isReport ? '#7fa4d4' : '#e4e7f0';
-        const emissiveColor = isConflict ? '#f43f5e' : isReport ? '#3b82f6' : '#ff6e30';
-        const coreMaterial = trackMat(
-          new THREE.MeshPhysicalMaterial({
-            color: baseColor,
-            emissive: emissiveColor,
-            emissiveIntensity: isConflict ? 0.85 : isReport ? 0.25 : 0.14,
-            metalness: isReport ? 0.55 : 0.72,
-            roughness: isConflict ? 0.2 : 0.3,
-            clearcoat: 0.75,
-          }),
-        );
-        const mesh = new THREE.Mesh(isReport ? reportGeo : paperGeo, coreMaterial);
-        mesh.scale.setScalar(n.baseRadius);
-        mesh.userData.nodeId = n.id;
-
-        const hitGeo = trackGeo(new THREE.SphereGeometry(n.baseRadius * 2.2, 8, 8));
-        const hitMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
-        const hitProxy = new THREE.Mesh(hitGeo, hitMat);
-        hitProxy.userData.nodeId = n.id;
-
-        group.add(mesh, hitProxy);
-        interactiveHitTargets.push(hitProxy);
-        nodeGroups.set(n.id, { data: n, group, coreMat: coreMaterial, phase: i * 0.55 });
-      }
-
-      scene.add(group);
-    });
-
-    // Build curved QuadraticBezierCurve3 edges & animated photon packets
-    const edgeCurves: Array<{ curve: THREE.QuadraticBezierCurve3; conflict: boolean; speed: number; phase: number }> = [];
-    const standardLineMat = trackMat(
-      new THREE.LineBasicMaterial({
-        color: '#ff8a55',
-        transparent: true,
-        opacity: 0.22,
-      }),
-    );
-    const derivedLineMat = trackMat(
-      new THREE.LineBasicMaterial({
-        color: '#8ba4c8',
-        transparent: true,
-        opacity: 0.19,
-      }),
-    );
-    const conflictLineMat = trackMat(
-      new THREE.LineBasicMaterial({
-        color: '#fb7185',
-        transparent: true,
-        opacity: 0.78,
-      }),
-    );
-
-    // Also link domain hubs gently to central origin core
-    layout.nodes
-      .filter((n) => n.kind === 'domain')
-      .forEach((hub, idx) => {
-        const mid = hub.pos.clone().multiplyScalar(0.5);
-        mid.y += 0.9;
-        const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, 0), mid, hub.pos);
-        const pts = curve.getPoints(20);
-        const geo = trackGeo(new THREE.BufferGeometry().setFromPoints(pts));
-        scene.add(new THREE.Line(geo, standardLineMat));
-        edgeCurves.push({ curve, conflict: false, speed: 0.16, phase: idx * 0.21 });
-      });
-
-    graph.edges.forEach((edge, idx) => {
-      const a = layout.byId.get(edge.source);
-      const b = layout.byId.get(edge.target);
-      if (!a || !b) return;
-      const mid = a.pos.clone().add(b.pos).multiplyScalar(0.5);
-      const conflict = edge.relation === 'contradicts';
-      mid.y += conflict ? 1.85 : 0.65;
-      const curve = new THREE.QuadraticBezierCurve3(a.pos, mid, b.pos);
-      const pts = curve.getPoints(conflict ? 26 : 18);
-      const geo = trackGeo(new THREE.BufferGeometry().setFromPoints(pts));
-      const mat = conflict
-        ? conflictLineMat
-        : edge.relation === 'derived_from'
-        ? derivedLineMat
-        : standardLineMat;
-      scene.add(new THREE.Line(geo, mat));
-      if (conflict || idx % 2 === 0) {
-        edgeCurves.push({
-          curve,
-          conflict,
-          speed: conflict ? 0.42 : 0.22,
-          phase: (idx * 0.37) % 1,
-        });
-      }
-    });
-
-    // Instanced photon packets moving along edges
-    const packetCount = Math.min(48, edgeCurves.length);
-    const packetGeo = trackGeo(new THREE.SphereGeometry(0.065, 8, 8));
-    const packetMat = trackMat(new THREE.MeshBasicMaterial({ color: '#ffffff' }));
-    const packetMesh = new THREE.InstancedMesh(packetGeo, packetMat, Math.max(1, packetCount));
-    packetMesh.frustumCulled = false;
-    const orangeColor = new THREE.Color('#ff6e30');
-    const roseColor = new THREE.Color('#fb7185');
-    for (let i = 0; i < packetCount; i++) {
-      packetMesh.setColorAt(i, edgeCurves[i].conflict ? roseColor : orangeColor);
-    }
-    if (packetMesh.instanceColor) packetMesh.instanceColor.needsUpdate = true;
-    if (packetCount > 0) scene.add(packetMesh);
-
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
-
-    // Raycasting state (throttled pointermove + click)
+    // Raycasting
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    let hoveredId: string | null = null;
-    let lastRaycastMs = 0;
-    let pointerDownPos: { x: number; y: number } | null = null;
+    let downX = 0;
+    let downY = 0;
 
-    const updatePointer = (ev: PointerEvent) => {
+    const pickAt = (clientX: number, clientY: number): string | null => {
       const rect = renderer.domElement.getBoundingClientRect();
-      pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
-    };
-
-    const pickNodeId = (): string | null => {
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(interactiveHitTargets, false);
-      if (hits.length === 0) return null;
-      return (hits[0].object.userData.nodeId as string | undefined) ?? null;
+      const hits = raycaster.intersectObjects(ctrl.nodeMeshes, false);
+      return (hits[0]?.object.userData?.nodeId as string | undefined) ?? null;
     };
 
-    const onPointerMove = (ev: PointerEvent) => {
-      const now = performance.now();
-      if (now - lastRaycastMs < 36) return;
-      lastRaycastMs = now;
-      updatePointer(ev);
-      const hitId = pickNodeId();
-      if (hitId !== hoveredId) {
-        hoveredId = hitId;
-        renderer.domElement.style.cursor = hitId ? 'pointer' : 'grab';
-        setHovered(hitId ? layout.byId.get(hitId) ?? null : null);
+    const onPointerMove = (e: PointerEvent) => {
+      const id = pickAt(e.clientX, e.clientY);
+      renderer.domElement.style.cursor = id ? 'pointer' : 'grab';
+      if (id !== hoveredIdRef.current) {
+        hoveredIdRef.current = id;
+        setHoveredId(id);
       }
     };
-
-    const onPointerDown = (ev: PointerEvent) => {
-      pointerDownPos = { x: ev.clientX, y: ev.clientY };
+    const onPointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
     };
-
-    const onPointerUp = (ev: PointerEvent) => {
-      if (!pointerDownPos) return;
-      const dist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
-      pointerDownPos = null;
-      if (dist > 6) return; // Dragged camera, not a click
-      updatePointer(ev);
-      const hitId = pickNodeId();
-      if (!hitId) return;
-      const node = layout.byId.get(hitId);
-      if (!node) return;
-      if (node.kind === 'domain') {
-        selectedDomainRef.current = node.id;
-        setSelectedDomain(node);
-        // Fly camera smoothly toward the clicked domain hub
-        const dir = node.pos.clone().normalize();
-        const camDest = node.pos
-          .clone()
-          .add(dir.multiplyScalar(7.2))
-          .add(new THREE.Vector3(0, 3.6, 0));
-        cameraGoalRef.current = {
-          cam: camDest,
-          target: node.pos.clone(),
-        };
-      } else {
-        onOpenNodeRef.current(node.id);
+    const onPointerUp = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+      const id = pickAt(e.clientX, e.clientY);
+      setSelectedId(id);
+      selectedIdRef.current = id;
+      if (id) {
+        const n = layoutRef.current.byId.get(id);
+        if (n?.kind === 'domain' && n.domain) {
+          focusedDomainRef.current = n.domain;
+          setFocusedDomain(n.domain);
+        }
       }
     };
-
-    const onPointerLeave = () => {
-      hoveredId = null;
-      renderer.domElement.style.cursor = 'grab';
-      setHovered(null);
+    const onDoubleClick = (e: MouseEvent) => {
+      const id = pickAt(e.clientX, e.clientY);
+      if (id) onOpenNodeRef.current(id);
     };
 
-    renderer.domElement.style.cursor = 'grab';
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
-    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
+    renderer.domElement.addEventListener('dblclick', onDoubleClick);
 
-    // ResizeObserver for crisp container responsiveness
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const w = Math.max(260, Math.round(entry.contentRect.width));
-      const h = Math.max(260, Math.round(entry.contentRect.height));
+    const onResize = () => {
+      const w = Math.max(320, container.clientWidth);
+      const h = Math.max(240, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-    });
-    ro.observe(mount);
+    };
+    const ro = new ResizeObserver(onResize);
+    ro.observe(container);
 
-    // Software WebGL fence-sync pacing helper
-    let frameId = 0;
+    const clock = new THREE.Clock();
+    let rafId = 0;
     let disposed = false;
-    function afterDraw(cb: () => void) {
+
+    const frame = () => {
       if (disposed) return;
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
-      gl.flush();
-      if (!sync) {
-        frameId = window.setTimeout(cb, 80);
-        return;
+      const dt = Math.min(0.05, clock.getDelta());
+      const elapsed = clock.elapsedTime;
+
+      if (!pausedRef.current) {
+        constellationGroup.rotation.y += dt * 0.042;
       }
-      const poll = () => {
-        if (disposed) {
-          gl.deleteSync(sync);
-          return;
-        }
-        const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (status === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
-        } else {
-          gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
-        }
-      };
-      frameId = window.setTimeout(poll, 5);
-    }
 
-    const domainNodes = layout.nodes.filter((n) => n.kind === 'domain');
-    let lastTime = performance.now();
-    let elapsed = 0;
-    let lastLabelSync = 0;
-    const packetDummy = new THREE.Object3D();
-
-    function tick() {
-      if (disposed) return;
-      const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
-      elapsed += dt;
-
-      controls.autoRotate = !isSoftwareGl && !reducedMotion && autoRotateRef.current && !hoveredId;
-
-      // Smooth exponential camera fly-to
-      const goal = cameraGoalRef.current;
-      if (goal) {
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, goal.cam.x, 4.5, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, goal.cam.y, 4.5, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, goal.cam.z, 4.5, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, goal.target.x, 5.0, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, goal.target.y, 5.0, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, goal.target.z, 5.0, dt);
+      // Smooth camera glide when focusing domain or resetting
+      if (ctrl.glideTo) {
+        camera.position.lerp(ctrl.glideTo.pos, 0.08);
+        controls.target.lerp(ctrl.glideTo.target, 0.08);
         if (
-          camera.position.distanceToSquared(goal.cam) < 0.02 &&
-          controls.target.distanceToSquared(goal.target) < 0.01
+          camera.position.distanceTo(ctrl.glideTo.pos) < 0.08 &&
+          controls.target.distanceTo(ctrl.glideTo.target) < 0.08
         ) {
-          cameraGoalRef.current = null;
+          ctrl.glideTo = null;
         }
       }
 
       controls.update();
 
-      // Gentle core beacon animation
-      if (!reducedMotion) {
-        coreMesh.rotation.y += dt * 0.45;
-        coreRingA.rotation.z += dt * 0.35;
-        coreRingB.rotation.x -= dt * 0.28;
-        dustMesh.rotation.y += dt * 0.015;
-      }
+      const activeFocus = focusedDomainRef.current;
+      const selId = selectedIdRef.current;
+      const hovId = hoveredIdRef.current;
+      const highlightId = hovId ?? selId;
+      const neighbors = highlightId ? layoutRef.current.adjacency.get(highlightId) : undefined;
 
-      // Animate nodes (smooth hover/select scale + subtle orbital breathing)
-      nodeGroups.forEach((entry, id) => {
-        const isHover = hoveredId === id;
-        const isSel = selectedDomainRef.current === id;
-        const desiredScale = isHover ? 1.32 : isSel ? 1.18 : 1.0;
-        const curScale = THREE.MathUtils.damp(entry.group.scale.x, desiredScale, 9, dt);
-        _targetScale.setScalar(curScale);
-        entry.group.scale.copy(_targetScale);
-
-        if (!reducedMotion) {
-          entry.group.position.y =
-            entry.data.pos.y + Math.sin(elapsed * 0.9 + entry.phase) * (entry.data.kind === 'domain' ? 0.14 : 0.09);
-          if (entry.halo) {
-            entry.halo.rotation.z += dt * (isHover ? 1.6 : 0.45);
-          } else {
-            entry.group.rotation.y += dt * 0.4;
-          }
+      // Animate domain gyroscopes, hover/selection scale, and domain focus dimming
+      ctrl.nodeVisuals.forEach((v, id) => {
+        if (v.ringA && !pausedRef.current) {
+          v.ringA.rotation.z += dt * 0.55;
+          v.ringA.rotation.x += dt * 0.22;
+        }
+        if (v.ringB && !pausedRef.current) {
+          v.ringB.rotation.y -= dt * 0.42;
         }
 
-        const baseEmissive =
-          entry.data.kind === 'domain'
-            ? 0.55
-            : entry.data.flagged
-            ? 0.85
-            : entry.data.kind === 'report'
-            ? 0.25
-            : 0.14;
-        const targetEmissive = isHover ? 1.45 : isSel ? 1.05 : baseEmissive;
-        entry.coreMat.emissiveIntensity = THREE.MathUtils.damp(
-          entry.coreMat.emissiveIntensity,
-          targetEmissive,
-          8,
-          dt,
-        );
+        const isSel = id === selId;
+        const isHov = id === hovId;
+        const isNeighbor = Boolean(highlightId && (id === highlightId || neighbors?.has(id)));
+        const matchesDomain =
+          activeFocus === 'all' || v.node.domain === activeFocus || isNeighbor;
+
+        const scaleMult = isSel ? 1.38 : isHov ? 1.24 : isNeighbor ? 1.12 : matchesDomain ? 1.0 : 0.72;
+        _targetScale.setScalar(scaleMult);
+        v.core.scale.lerp(_targetScale, 0.16);
+
+        const haloPulse = v.node.flagged ? 0.16 * Math.sin(elapsed * 4.2) : 0;
+        const targetHaloOp =
+          (isSel || isHov ? 0.72 : matchesDomain ? v.baseHaloOpacity : 0.08) + haloPulse;
+        v.halo.material.opacity += (targetHaloOp - v.halo.material.opacity) * 0.16;
+
+        const coreMat = v.core.material as THREE.MeshPhysicalMaterial;
+        const targetMatOpacity = matchesDomain ? 1.0 : 0.28;
+        if (coreMat.transparent !== (targetMatOpacity < 0.99)) {
+          coreMat.transparent = targetMatOpacity < 0.99;
+        }
+        coreMat.opacity += (targetMatOpacity - coreMat.opacity) * 0.14;
       });
 
-      // Stream photon packets along curved edges
-      if (packetCount > 0 && !reducedMotion) {
-        for (let i = 0; i < packetCount; i++) {
-          const e = edgeCurves[i];
-          const t = (elapsed * e.speed + e.phase) % 1;
-          e.curve.getPoint(t, _packetPos);
-          packetDummy.position.copy(_packetPos);
-          packetDummy.scale.setScalar(e.conflict ? 1.35 : 0.9);
-          packetDummy.updateMatrix();
-          packetMesh.setMatrixAt(i, packetDummy.matrix);
-        }
-        packetMesh.instanceMatrix.needsUpdate = true;
+      // Animate edge brightness on hover/selection/focus
+      for (const ev of ctrl.edgeVisuals) {
+        const isConnected =
+          Boolean(highlightId) && (ev.source === highlightId || ev.target === highlightId);
+        const matchesFocus =
+          activeFocus === 'all' ||
+          ev.sourceDomain === activeFocus ||
+          ev.targetDomain === activeFocus;
+        const targetOp = highlightId
+          ? isConnected
+            ? Math.min(0.95, ev.baseOpacity * 2.4)
+            : 0.06
+          : matchesFocus
+          ? ev.baseOpacity
+          : 0.06;
+        const mat = ev.line.material as THREE.LineBasicMaterial;
+        mat.opacity += (targetOp - mat.opacity) * 0.16;
+      }
+
+      // Position & spin selection reticle around selected node
+      const selVisual = selId ? ctrl.nodeVisuals.get(selId) : undefined;
+      if (selVisual) {
+        reticleGroup.visible = true;
+        selVisual.group.getWorldPosition(reticleGroup.position);
+        const rScale = selVisual.node.baseRadius * 2.1;
+        reticleGroup.scale.setScalar(rScale);
+        reticleGroup.rotation.y += dt * 1.1;
+      } else {
+        reticleGroup.visible = false;
       }
 
       renderer.render(scene, camera);
 
-      // Project domain labels to DOM at ~18Hz (clean semantic HTML overlay)
-      if (now - lastLabelSync > 55) {
-        lastLabelSync = now;
-        const w = renderer.domElement.clientWidth;
-        const h = renderer.domElement.clientHeight;
-        const nextLabels: ProjectedLabel[] = [];
-        for (const d of domainNodes) {
-          _proj.copy(d.pos);
-          _proj.y += d.baseRadius + 0.72;
-          _proj.project(camera);
-          if (_proj.z > 1) continue;
-          const x = ((_proj.x + 1) / 2) * w;
-          const y = ((-_proj.y + 1) / 2) * h;
-          const dist = camera.position.distanceTo(d.pos);
-          const opacity = THREE.MathUtils.clamp(1.25 - dist / 34, 0.35, 1);
-          nextLabels.push({
-            id: d.id,
-            label: d.label.length > 22 ? `${d.label.slice(0, 21)}…` : d.label,
-            x,
-            y,
-            opacity,
-            selected: selectedDomainRef.current === d.id || hoveredId === d.id,
-          });
+      // Direct DOM 2D label projection (zero React setState!)
+      constellationGroup.updateMatrixWorld();
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      labelRefs.current.forEach((el, id) => {
+        const node = layoutRef.current.byId.get(id);
+        if (!node) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          return;
         }
-        setLabels(nextLabels);
+        _proj.copy(node.pos).applyMatrix4(constellationGroup.matrixWorld);
+        _proj.y += node.baseRadius * 1.35 + 0.18;
+        _proj.project(camera);
+        if (_proj.z > 1 || _proj.z < -1) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          return;
+        }
+        const x = (_proj.x * 0.5 + 0.5) * cw;
+        const y = (-_proj.y * 0.5 + 0.5) * ch;
+        const inBounds = x > 36 && x < cw - 36 && y > 28 && y < ch - 28;
+        const isPriority = id === selId || id === hovId;
+        const matchesFocus = activeFocus === 'all' || node.domain === activeFocus || isPriority;
+        const op = !inBounds ? 0 : isPriority ? 1 : matchesFocus ? 0.92 : 0.25;
+
+        el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        el.style.opacity = op.toFixed(2);
+        el.style.pointerEvents = op > 0.35 ? 'auto' : 'none';
+      });
+
+      if (isSoftware) {
+        setTimeout(() => {
+          if (!disposed) rafId = requestAnimationFrame(frame);
+        }, 40);
+      } else {
+        rafId = requestAnimationFrame(frame);
       }
+    };
 
-      if (isSoftwareGl) afterDraw(tick);
-      else frameId = requestAnimationFrame(tick);
-    }
-
-    tick();
+    rafId = requestAnimationFrame(frame);
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
+      cancelAnimationFrame(rafId);
       ro.disconnect();
       controls.removeEventListener('start', onControlStart);
-      controls.dispose();
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
-      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
-      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
-      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
-      envTarget.dispose();
-      geometries.forEach((g) => g.dispose());
-      materials.forEach((m) => m.dispose());
+      renderer.domElement.removeEventListener('dblclick', onDoubleClick);
+      controls.dispose();
+      disposeObjectTree(scene);
+      glowTexture.dispose();
+      envTex.dispose();
       renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      sceneCtrlRef.current = null;
     };
+  }, []);
+
+  // Effect 2: Rebuild constellation nodes & curved splines when graph updates without tearing down WebGL
+  useEffect(() => {
+    const ctrl = sceneCtrlRef.current;
+    if (!ctrl) return;
+
+    const { constellationGroup, glowTexture } = ctrl;
+    // Dispose old constellation children cleanly
+    while (constellationGroup.children.length > 0) {
+      const child = constellationGroup.children[0];
+      constellationGroup.remove(child);
+      disposeObjectTree(child);
+    }
+    ctrl.nodeMeshes = [];
+    ctrl.nodeVisuals.clear();
+    ctrl.edgeVisuals = [];
+
+    // Build shared curved filaments
+    for (const e of graph.edges) {
+      const a = layout.byId.get(e.source);
+      const b = layout.byId.get(e.target);
+      if (!a || !b) continue;
+
+      _curveMid.copy(a.pos).add(b.pos).multiplyScalar(0.5);
+      const dist = a.pos.distanceTo(b.pos);
+      const lift = e.relation === 'in_domain' ? 0.32 : Math.min(2.2, dist * 0.22);
+      _curveMid.y += lift;
+
+      const curve = new THREE.QuadraticBezierCurve3(a.pos, _curveMid.clone(), b.pos);
+      const pts = curve.getPoints(16);
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+
+      const baseHex =
+        e.relation === 'contradicts'
+          ? FLAGGED_HEX
+          : e.relation === 'derived_from'
+          ? REPORT_HEX
+          : e.relation === 'shares_theorem'
+          ? '#38BDF8'
+          : a.domain
+          ? DOMAIN_HEX[a.domain]
+          : '#64748B';
+
+      const baseOpacity =
+        e.relation === 'contradicts'
+          ? 0.85
+          : e.relation === 'derived_from'
+          ? 0.58
+          : e.relation === 'shares_theorem'
+          ? 0.62
+          : 0.34;
+
+      const line = new THREE.Line(
+        geo,
+        new THREE.LineBasicMaterial({
+          color: baseHex,
+          transparent: true,
+          opacity: baseOpacity,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      constellationGroup.add(line);
+      ctrl.edgeVisuals.push({
+        line,
+        source: e.source,
+        target: e.target,
+        sourceDomain: a.domain,
+        targetDomain: b.domain,
+        baseOpacity,
+      });
+    }
+
+    // Build node assemblies
+    for (const n of layout.nodes) {
+      const group = new THREE.Group();
+      group.position.copy(n.pos);
+
+      const color = new THREE.Color(n.flagged ? FLAGGED_HEX : n.colorHex);
+      let coreGeo: THREE.BufferGeometry;
+      if (n.kind === 'domain') {
+        coreGeo = new THREE.OctahedronGeometry(n.baseRadius, 0);
+      } else if (n.kind === 'report') {
+        coreGeo = new THREE.OctahedronGeometry(n.baseRadius, 0);
+        coreGeo.scale(0.82, 1.48, 0.82);
+      } else {
+        coreGeo = new THREE.SphereGeometry(n.baseRadius, 24, 24);
+      }
+
+      const coreMat = new THREE.MeshPhysicalMaterial({
+        color,
+        emissive: color,
+        emissiveIntensity: n.kind === 'domain' ? 0.55 : n.flagged ? 0.65 : 0.32,
+        roughness: n.kind === 'domain' ? 0.14 : 0.22,
+        metalness: n.kind === 'domain' ? 0.28 : 0.14,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.12,
+      });
+
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.userData.nodeId = n.id;
+      group.add(core);
+      ctrl.nodeMeshes.push(core);
+
+      let ringA: THREE.Mesh | undefined;
+      let ringB: THREE.Mesh | undefined;
+
+      if (n.kind === 'domain') {
+        ringA = new THREE.Mesh(
+          new THREE.TorusGeometry(n.baseRadius * 1.48, 0.022, 12, 64),
+          new THREE.MeshStandardMaterial({
+            color,
+            emissive: color,
+            emissiveIntensity: 0.25,
+            metalness: 0.86,
+            roughness: 0.2,
+          }),
+        );
+        ringA.rotation.x = Math.PI / 3;
+        ringA.rotation.y = Math.PI / 5;
+        group.add(ringA);
+
+        ringB = new THREE.Mesh(
+          new THREE.TorusGeometry(n.baseRadius * 1.82, 0.015, 10, 64),
+          new THREE.MeshStandardMaterial({
+            color: 0xe2e8f0,
+            metalness: 0.9,
+            roughness: 0.24,
+            transparent: true,
+            opacity: 0.55,
+          }),
+        );
+        ringB.rotation.x = -Math.PI / 4;
+        group.add(ringB);
+      } else if (n.flagged) {
+        ringA = new THREE.Mesh(
+          new THREE.TorusGeometry(n.baseRadius * 1.75, 0.024, 10, 40),
+          new THREE.MeshBasicMaterial({ color: FLAGGED_HEX, transparent: true, opacity: 0.9 }),
+        );
+        ringA.rotation.x = Math.PI / 2;
+        group.add(ringA);
+      }
+
+      const baseHaloOpacity = n.kind === 'domain' ? 0.45 : n.flagged ? 0.5 : 0.24;
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: glowTexture,
+          color,
+          transparent: true,
+          opacity: baseHaloOpacity,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      const haloSize = n.kind === 'domain' ? n.baseRadius * 4.8 : n.baseRadius * 3.8;
+      halo.scale.set(haloSize, haloSize, 1);
+      group.add(halo);
+
+      constellationGroup.add(group);
+      ctrl.nodeVisuals.set(n.id, {
+        group,
+        core,
+        ringA,
+        ringB,
+        halo,
+        baseScale: 1,
+        baseHaloOpacity,
+        node: n,
+      });
+    }
   }, [layout, graph.edges]);
 
-  return (
-    <div
-      ref={containerRef}
-      className="relative h-[400px] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-[#0a0c12] sm:h-[460px]"
-    >
-      {/* Dedicated WebGL mount div */}
-      <div
-        ref={canvasMountRef}
-        className="h-full w-full"
-        role="img"
-        aria-label={`Interactive 3D knowledge constellation with ${layout.nodes.length} nodes and ${graph.edges.length} links`}
-      />
+  const selected = selectedId ? layout.byId.get(selectedId) ?? null : null;
 
-      {/* Semantic depth-faded domain hub labels */}
+  return (
+    <div className="relative h-full min-h-[260px] md:h-[480px] lg:h-[520px] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-[#07090F]">
+      <div ref={mountRef} className="h-full w-full" aria-label="Interactive 3D knowledge constellation" />
+
+      {/* Direct-DOM projected 3D labels (zero per-frame React re-render overhead) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {labels.map((lbl) => (
-          <div
-            key={lbl.id}
-            style={{
-              transform: `translate3d(${lbl.x.toFixed(1)}px, ${lbl.y.toFixed(1)}px, 0) translate(-50%, -100%)`,
-              opacity: lbl.opacity,
-            }}
-            className={`absolute left-0 top-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] tracking-tight transition-colors ${
-              lbl.selected
-                ? 'border border-[#ff4d00]/55 bg-[#12141c]/95 text-white'
-                : 'bg-[#0a0c12]/80 text-[#c9cfde]'
+        {projectedLabelNodes.map((n) => {
+          const isSelected = n.id === selectedId;
+          const isHovered = n.id === hoveredId;
+          return (
+            <button
+              key={n.id}
+              ref={setLabelRef(n.id)}
+              type="button"
+              onClick={() => {
+                setSelectedId(n.id);
+                if (n.kind === 'domain' && n.domain) {
+                  handleDomainFocus(n.domain);
+                } else {
+                  sceneCtrlRef.current?.focusOnPoint(n.pos, 9.5);
+                }
+              }}
+              style={{ opacity: 0, left: 0, top: 0 }}
+              className={`absolute flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors will-change-transform ${
+                isSelected || isHovered
+                  ? 'z-20 border-white/30 bg-[#0D111C]/95 text-white shadow-lg'
+                  : n.kind === 'domain'
+                  ? 'z-10 border-white/[0.12] bg-[#0B0E17]/85 text-[#E5E7EB]'
+                  : 'z-10 border-white/[0.1] bg-[#0B0E17]/88 text-[#CBD5E1]'
+              }`}
+            >
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: n.flagged ? FLAGGED_HEX : n.colorHex }}
+              />
+              <span className="max-w-[180px] truncate">{n.shortLabel}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Top HUD: Domain Focus Strip + Orbit Controls */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.1] bg-[#0B0E17]/85 p-1 backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => handleDomainFocus('all')}
+            className={`rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+              focusedDomain === 'all'
+                ? 'bg-white/[0.14] text-white'
+                : 'text-[#94A3B8] hover:text-white'
             }`}
           >
-            {lbl.label}
-          </div>
-        ))}
-      </div>
-
-      {/* Minimal top-left legend (solid/rgba surface — zero backdrop-filter over WebGL) */}
-      <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-3 rounded-lg border border-white/[0.08] bg-[#0d1018]/90 px-2.5 py-1 font-mono text-[10px] text-[#9aa0b0]">
-        <span className="flex items-center gap-1.5 text-white">
-          <span className="h-2 w-2 rounded-full bg-[#ff4d00]" />
-          Domain hub
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rotate-45 bg-[#e4e7f0]" />
-          Verified article
-        </span>
-        <span className="flex items-center gap-1.5 text-[#9ebef0]">
-          <span className="h-2 w-2 rounded-sm bg-[#7fa4d4]" />
-          Report
-        </span>
-        <span className="flex items-center gap-1.5 text-rose-400">
-          <span className="h-2 w-2 rounded-full bg-rose-400" />
-          Conflict
-        </span>
-      </div>
-
-      {/* Unified bottom control dock (zero backdrop-filter over WebGL) */}
-      <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-[#0d1018]/92 px-3 py-2">
-        <div className="min-w-0 flex-1 text-[11.5px] text-[#D6DAE6]">
-          {hovered ? (
-            <span className="block truncate">
-              <span className="font-medium text-white">{hovered.label}</span>
-              <span className="text-[#8E94A4]"> · {hovered.detail}</span>
-            </span>
-          ) : selectedDomain ? (
-            <span className="block truncate">
-              <span className="font-medium text-[#ff6e30]">{selectedDomain.label}</span>
-              <span className="text-[#8E94A4]"> · {selectedDomain.detail}</span>
-            </span>
-          ) : (
-            <span className="block truncate text-[#8E94A4]">
-              Drag to orbit · Scroll to zoom · Click a domain hub to focus or an article crystal to open
-            </span>
-          )}
+            All ({graph.nodes.filter((n) => n.kind === 'paper').length})
+          </button>
+          {domainHubs.map((hub) => {
+            if (!hub.domain) return null;
+            const active = focusedDomain === hub.domain;
+            const count = graph.domainCounts[hub.domain] ?? 0;
+            return (
+              <button
+                key={hub.id}
+                type="button"
+                onClick={() => handleDomainFocus(active ? 'all' : hub.domain!)}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-white/[0.14] text-white'
+                    : 'text-[#94A3B8] hover:bg-white/[0.05] hover:text-white'
+                }`}
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: hub.colorHex }}
+                />
+                <span>{hub.shortLabel}</span>
+                <span className="font-mono text-[10px] text-[#7E889B] tabular-nums">{count}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {selectedDomain?.domain && onQueueDomain && (
-            <button
-              type="button"
-              onClick={() => onQueueDomain(selectedDomain.domain!, selectedDomain.label)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#ff6e30]/60 bg-[#ff4d00] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#ff5e1a]"
-            >
-              <Compass className="h-3 w-3" />
-              Queue campaign
-            </button>
-          )}
+        <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#0B0E17]/85 p-1 backdrop-blur-md">
           <button
             type="button"
-            onClick={() => setAutoRotate((v) => !v)}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#141822] px-2 text-[11px] font-medium text-[#c9cfde] transition-colors hover:border-[#ff4d00]/55 hover:text-white"
-            title={autoRotate ? 'Pause orbit rotation' : 'Resume orbit rotation'}
+            onClick={() => setPaused((p) => !p)}
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-[#CBD5E1] hover:bg-white/[0.08] hover:text-white"
+            title={paused ? 'Resume rotation' : 'Pause rotation'}
+            aria-label={paused ? 'Resume rotation' : 'Pause rotation'}
           >
-            {autoRotate ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            <span>{autoRotate ? 'Orbiting' : 'Paused'}</span>
+            {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+            <span className="hidden sm:inline">{paused ? 'Rotate' : 'Pause'}</span>
           </button>
           <button
             type="button"
-            onClick={handleResetView}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#141822] px-2 text-[11px] font-medium text-[#c9cfde] transition-colors hover:border-[#ff4d00]/55 hover:text-white"
-            title="Reset 3D camera view"
+            onClick={() => {
+              setSelectedId(null);
+              handleDomainFocus('all');
+            }}
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-[#CBD5E1] hover:bg-white/[0.08] hover:text-white"
+            title="Reset camera view"
+            aria-label="Reset camera view"
           >
             <RotateCcw className="h-3 w-3" />
-            <span>Reset</span>
+            <span className="hidden sm:inline">Reset</span>
           </button>
         </div>
       </div>
 
-      {contextLost && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#0a0c12]/95 text-xs text-[#9499A8]">
-          WebGL context paused — restoring 3D Knowledge Constellation…
+      {/* Bottom Legend (when nothing selected) or Floating Node Inspector */}
+      {selected ? (
+        <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-md rounded-xl border border-white/[0.14] bg-[#0D111C]/95 p-3 shadow-2xl backdrop-blur-md">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: selected.flagged ? FLAGGED_HEX : selected.colorHex }}
+                />
+                <span>
+                  {selected.kind === 'domain'
+                    ? 'Domain Hub'
+                    : selected.kind === 'report'
+                    ? 'Research Report'
+                    : 'Verified Article'}
+                </span>
+                {selected.flagged && (
+                  <span className="text-rose-400">· Contradiction detected</span>
+                )}
+              </div>
+              <div className="mt-1 truncate text-[13px] font-semibold text-white">
+                {selected.label}
+              </div>
+              <div className="mt-0.5 truncate font-mono text-[11px] text-[#94A3B8]">
+                {selected.detail}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedId(null)}
+              className="shrink-0 rounded-md px-2 py-1 text-[11px] text-[#94A3B8] hover:bg-white/[0.06] hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenNode(selected.id)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[#ff4d00] px-2.5 text-[11.5px] font-medium text-white transition-colors hover:bg-[#ff621f]"
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span>
+                {selected.kind === 'domain'
+                  ? 'Filter library'
+                  : selected.kind === 'report'
+                  ? 'Open report'
+                  : 'Open article'}
+              </span>
+            </button>
+            {selected.kind === 'domain' && selected.domain && onQueueDomain && (
+              <button
+                type="button"
+                onClick={() => onQueueDomain(selected.domain!, selected.label)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] px-2.5 text-[11.5px] font-medium text-[#E2E8F0] hover:bg-white/[0.09] hover:text-white"
+              >
+                <Compass className="h-3 w-3 text-[#ff6e30]" />
+                <span>Queue campaign</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8A94A6]">
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-white/[0.08] bg-[#0B0E17]/80 px-2.5 py-1 backdrop-blur-sm">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rotate-45 bg-[#FF6E30]" />
+              Domain hub
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#38BDF8]" />
+              Verified article
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-1.5 rotate-45 bg-[#FBBF24]" />
+              Report
+            </span>
+            {graph.contradictions.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-rose-300">
+                <span className="h-2 w-2 rounded-full bg-[#F43F5E]" />
+                Conflict
+              </span>
+            )}
+          </div>
+          <span className="hidden sm:inline rounded-lg border border-white/[0.08] bg-[#0B0E17]/80 px-2.5 py-1 backdrop-blur-sm">
+            Drag to orbit · Scroll to zoom · Click to inspect · Double-click to open
+          </span>
         </div>
       )}
     </div>

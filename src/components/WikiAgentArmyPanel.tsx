@@ -40,6 +40,7 @@ interface WikiAgentArmyPanelProps {
   onChangeCadence: (cadence: ArmyCadenceMode) => void;
   onSelectPaperByTheorem: (theoremName: string) => void;
   onNavigate: (tab: NavTab) => void;
+  embeddedInCommandDeck?: boolean;
 }
 
 const BATTALION_PRESETS = [100, 250, 500, 1000] as const;
@@ -123,6 +124,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
   onChangeCadence,
   onSelectPaperByTheorem,
   onNavigate,
+  embeddedInCommandDeck = false,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -308,7 +310,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
         <div className="flex flex-col gap-4 @[860px]:flex-row @[860px]:items-start @[860px]:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-[#8E94A6]">
-              <span className="text-emphasis">AGI Agent Army → JEPA Training</span>
+              <span className="text-[#FF8C5A]">AGI Agent Army → JEPA Training</span>
               <span aria-hidden="true" className="text-white/20">
                 ·
               </span>
@@ -338,51 +340,55 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
 
           {/* Primary & Secondary Actions */}
           <div className="flex flex-wrap items-center gap-2 shrink-0 @[860px]:pt-1">
-            <button
-              type="button"
-              disabled={isDrafting}
-              onClick={() => void onDeployCampaign()}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-control px-4 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-accent disabled:opacity-60"
-            >
-              {isDrafting ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
-              ) : (
-                <Zap className="h-3.5 w-3.5 shrink-0" />
-              )}
-              <span>{isDrafting ? 'Running Campaign…' : 'Deploy Campaign'}</span>
-            </button>
+            {!embeddedInCommandDeck && (
+              <>
+                <button
+                  type="button"
+                  disabled={isDrafting}
+                  onClick={() => void onDeployCampaign()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#FF5516] px-4 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#ff6933] disabled:opacity-60"
+                >
+                  {isDrafting ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Zap className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>{isDrafting ? 'Running Campaign…' : 'Deploy Campaign'}</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={onToggleAutoEvolve}
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                autoEvolve
-                  ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/15'
-                  : 'border-white/[0.1] bg-[#101218] text-[#D6DAE6] hover:border-white/25 hover:text-white'
-              }`}
-            >
-              {autoEvolve ? (
-                <Pause className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-              ) : (
-                <Play className="h-3.5 w-3.5 text-emphasis shrink-0" />
-              )}
-              <span className="tabular-nums">
-                {autoEvolve ? `Auto · ${secondsToNextWrite}s` : 'Resume Auto'}
-              </span>
-            </button>
+                <button
+                  type="button"
+                  onClick={onToggleAutoEvolve}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    autoEvolve
+                      ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/15'
+                      : 'border-white/[0.1] bg-[#101218] text-[#D6DAE6] hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  {autoEvolve ? (
+                    <Pause className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 text-[#FF5516] shrink-0" />
+                  )}
+                  <span className="tabular-nums">
+                    {autoEvolve ? `Auto · ${secondsToNextWrite}s` : 'Resume Auto'}
+                  </span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
               aria-expanded={controlsOpen}
               onClick={() => setControlsOpen((v) => !v)}
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 controlsOpen
-                  ? 'border-line-strong bg-tint text-white'
+                  ? 'border-[#FF5516]/50 bg-[#FF5516]/12 text-white'
                   : 'border-white/[0.1] bg-[#101218] text-[#C8CDD9] hover:border-white/25 hover:text-white'
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-              <span>Strategy</span>
+              <span>{embeddedInCommandDeck ? 'Battalions' : 'Strategy'}</span>
             </button>
           </div>
         </div>
@@ -398,7 +404,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
             <div className="mt-2 flex items-center gap-2">
               <div className="h-1 flex-1 max-w-[120px] overflow-hidden rounded-full bg-white/[0.08]">
                 <div
-                  className="h-full bg-accent-muted transition-all duration-300"
+                  className="h-full bg-[#FF5516] transition-all duration-300"
                   style={{ width: `${Math.min(100, Math.round(superhero.powerIndex / 10))}%` }}
                 />
               </div>
@@ -452,7 +458,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                     onClick={() => onScaleBattalions(size)}
                     className={`min-h-[36px] rounded-md border font-mono text-[11px] tabular-nums whitespace-nowrap transition-colors ${
                       army.totalUnitsDeployed === size
-                        ? 'border-line-strong bg-control font-semibold text-white'
+                        ? 'border-[#FF5516] bg-[#FF5516] font-semibold text-white'
                         : 'border-white/[0.09] bg-[#0B0D12] text-[#A4AABA] hover:border-white/25 hover:text-white'
                     }`}
                   >
@@ -473,7 +479,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                 id="army-focus-select"
                 value={army.campaignFocus}
                 onChange={(e) => onChangeFocus(e.target.value as ArmyCampaignFocus)}
-                className="min-h-[36px] w-full rounded-md border border-white/[0.1] bg-[#0B0D12] px-2.5 text-xs text-white focus:border-accent focus:outline-none"
+                className="min-h-[36px] w-full rounded-md border border-white/[0.1] bg-[#0B0D12] px-2.5 text-xs text-white focus:border-[#FF5516] focus:outline-none"
               >
                 <option value="auto_weakest">
                   Auto Weakest ({WIKI_DOMAIN_META[weakest.domain].shortLabel})
@@ -516,8 +522,8 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
 
         {/* Active Campaign Execution Strip */}
         {isDrafting && draftStage && (
-          <div className="mt-4 flex items-center gap-2.5 border-t border-white/[0.07] pt-3 font-mono text-[11.5px] text-emphasis">
-            <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-emphasis" />
+          <div className="mt-4 flex items-center gap-2.5 border-t border-white/[0.07] pt-3 font-mono text-[11.5px] text-[#FF9970]">
+            <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[#FF5516]" />
             <span className="shrink-0 text-white/80 tabular-nums">
               Stage {String(currentStageIndex + 1).padStart(2, '0')}/05
             </span>
@@ -535,8 +541,8 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
             <h3 className="font-medium text-white">JEPA Ascension Curve</h3>
             <div className="flex items-center gap-3 font-mono text-[10.5px]">
-              <span className="inline-flex items-center gap-1.5 text-emphasis">
-                <span className="h-[2px] w-3.5 bg-accent-muted" /> Power
+              <span className="inline-flex items-center gap-1.5 text-[#FF8C5A]">
+                <span className="h-[2px] w-3.5 bg-[#FF5516]" /> Power
               </span>
               <span className="inline-flex items-center gap-1.5 text-emerald-300">
                 <span className="h-[2px] w-3.5 border-t-2 border-dashed border-emerald-400" /> OOD
@@ -564,7 +570,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                 ·
               </span>
               <span>
-                Power <strong className="font-semibold text-emphasis">{activeHover.jepaPowerIndex}</strong>
+                Power <strong className="font-semibold text-[#FF8C5A]">{activeHover.jepaPowerIndex}</strong>
               </span>
               <span aria-hidden="true" className="text-white/20">
                 ·
@@ -598,15 +604,15 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
         <div className="mt-2">
           <svg
             viewBox={`0 0 ${chartData.W} ${chartData.H}`}
-            className="h-[164px] w-full select-none"
+            className="h-auto max-h-[172px] w-full select-none sm:h-[164px]"
             role="img"
             aria-label="JEPA power index and OOD error trend"
             onMouseLeave={() => setHoveredIdx(null)}
           >
             <defs>
               <linearGradient id="jepaPowerGradSimple" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#ff4d00" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#ff4d00" stopOpacity="0.01" />
+                <stop offset="0%" stopColor="#FF5516" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#FF5516" stopOpacity="0.01" />
               </linearGradient>
             </defs>
 
@@ -641,7 +647,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                     x={chartData.W - chartData.padR + 8}
                     y={y + 3.5}
                     textAnchor="start"
-                    className="fill-[#709480] font-mono text-[10px]"
+                    className="fill-[#4E9C7F] font-mono text-[10px]"
                   >
                     {oodTick}
                   </text>
@@ -666,14 +672,14 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
             <path
               d={chartData.powerPath}
               fill="none"
-              stroke="#ff4d00"
+              stroke="#FF5516"
               strokeWidth="2"
               strokeLinejoin="round"
             />
             <path
               d={chartData.oodPath}
               fill="none"
-              stroke="#9ABFAA"
+              stroke="#34D399"
               strokeWidth="1.75"
               strokeDasharray="4 3"
               strokeLinejoin="round"
@@ -711,7 +717,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                     cx={pt.x}
                     cy={pt.yPower}
                     r={isSelected ? 4.5 : 2.5}
-                    fill="#ff4d00"
+                    fill="#FF5516"
                     stroke={isSelected ? '#14161D' : 'none'}
                     strokeWidth={isSelected ? 1.5 : 0}
                   />
@@ -719,7 +725,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                     cx={pt.x}
                     cy={pt.yOod}
                     r={isSelected ? 4 : 2.25}
-                    fill="#9ABFAA"
+                    fill="#34D399"
                     stroke={isSelected ? '#14161D' : 'none'}
                     strokeWidth={isSelected ? 1.5 : 0}
                   />
@@ -775,7 +781,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
               onClick={() => setActiveTab(tab.id)}
               className={`border-b-2 pb-2.5 font-medium whitespace-nowrap shrink-0 transition-colors ${
                 activeTab === tab.id
-                  ? 'border-line-strong text-white'
+                  ? 'border-[#FF5516] text-white'
                   : 'border-transparent text-[#858B9D] hover:text-white'
               }`}
             >
@@ -798,7 +804,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                         <span className="text-[13.5px] font-semibold text-white">{div.name}</span>
-                        <span className="font-mono text-[11px] text-emphasis">
+                        <span className="font-mono text-[11px] text-[#FF8C5A]">
                           Rank {div.agentRank} · {div.commanderRole}
                         </span>
                       </div>
@@ -810,7 +816,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onToggleDivision(div.id)}
-                      className={`min-h-[32px] rounded-md border px-3 font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors ${
+                      className={`min-h-[36px] sm:min-h-[32px] rounded-md border px-3 font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors ${
                         div.active
                           ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
                           : 'border-white/[0.1] bg-[#0B0D12] text-[#8E94A6] hover:border-white/25 hover:text-white'
@@ -857,7 +863,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangeFocus('auto_weakest')}
-                    className="inline-flex items-center gap-1 font-mono text-[11px] text-emphasis whitespace-nowrap hover:text-white"
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-[#FF8C5A] whitespace-nowrap hover:text-white"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>Reset to Auto Weakest</span>
@@ -872,20 +878,20 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                     army.campaignFocus === 'auto_weakest' && weakest.domain === d.id;
                   const isTargeted = isManualTarget || isAutoTarget;
                   return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => onChangeFocus(d.id)}
-                      className={`flex w-full items-center justify-between gap-4 rounded-md px-2 py-2.5 text-left transition-colors ${
-                        isTargeted ? 'bg-tint' : 'hover:bg-white/[0.03]'
-                      }`}
-                    >
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => onChangeFocus(d.id)}
+                        className={`flex w-full items-center justify-between gap-2 sm:gap-4 rounded-md px-2 py-2.5 text-left transition-colors ${
+                          isTargeted ? 'bg-[#FF5516]/[0.06]' : 'hover:bg-white/[0.03]'
+                        }`}
+                      >
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="truncate text-[13px] font-medium text-white">
                           {d.label}
                         </span>
                         {isTargeted && (
-                          <span className="font-mono text-[10.5px] whitespace-nowrap shrink-0 text-emphasis">
+                          <span className="font-mono text-[10.5px] whitespace-nowrap shrink-0 text-[#FF8C5A]">
                             {isManualTarget ? 'Pinned Target' : 'Auto Weakest'}
                           </span>
                         )}
@@ -893,7 +899,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                       <div className="flex items-center gap-3 shrink-0">
                         <div className="hidden @[480px]:block h-1.5 w-24 overflow-hidden rounded-full bg-white/[0.07]">
                           <div
-                            className={`h-full ${isTargeted ? 'bg-accent-muted' : 'bg-cyan-400/70'}`}
+                            className={`h-full ${isTargeted ? 'bg-[#FF5516]' : 'bg-cyan-400/70'}`}
                             style={{
                               width: `${Math.max(8, Math.round((d.count / maxDomainCount) * 100))}%`,
                             }}
@@ -926,7 +932,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                       <span
                         className={`mt-0.5 font-mono text-xs tabular-nums shrink-0 ${
                           isActive
-                            ? 'font-semibold text-emphasis'
+                            ? 'font-semibold text-[#FF5516]'
                             : isCompleted
                               ? 'text-emerald-400'
                               : 'text-[#6D7384]'
@@ -942,7 +948,7 @@ export const WikiAgentArmyPanel: React.FC<WikiAgentArmyPanelProps> = ({
                       </div>
                     </div>
                     {isActive ? (
-                      <span className="shrink-0 font-mono text-[10.5px] whitespace-nowrap text-emphasis">
+                      <span className="shrink-0 font-mono text-[10.5px] whitespace-nowrap text-[#FF8C5A]">
                         Running
                       </span>
                     ) : isCompleted ? (

@@ -37,13 +37,13 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.09] bg-[#14161B]/90 backdrop-blur-md">
-      <div className="flex h-12 sm:h-[58px] w-full items-center justify-between gap-2 sm:gap-6 px-3 sm:px-5">
+      <div className="flex h-14 sm:h-[58px] w-full items-center justify-between gap-2 sm:gap-6 px-3 sm:px-5">
         <button
           type="button"
           onClick={() => onSelectTab('chat')}
           className="flex min-h-[44px] sm:min-h-[40px] shrink-0 items-center text-left transition-opacity duration-150 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent"
         >
-          <WorkBenchWordmark heightClass="h-6 sm:h-[40px]" />
+          <WorkBenchWordmark heightClass="h-[34px] min-[390px]:h-9 sm:h-[40px]" />
         </button>
 
         <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">

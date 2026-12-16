@@ -436,18 +436,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-md sm:items-center sm:p-4"
+      className="wb-lightbox-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="relative max-h-[96dvh] w-full max-w-[420px] overflow-y-auto rounded-t-3xl border border-white/[0.09] bg-[#0B0B0F] px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-4 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)] motion-safe:animate-[wb-sheet-in_260ms_cubic-bezier(.2,.8,.2,1)] sm:rounded-3xl sm:px-7 sm:pb-6 sm:pt-5"
+        className="wb-lightbox-surface relative max-h-[96dvh] w-full max-w-[420px] overflow-y-auto rounded-t-3xl border px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-4 motion-safe:animate-[wb-sheet-in_260ms_cubic-bezier(.2,.8,.2,1)] sm:rounded-3xl sm:px-7 sm:pb-6 sm:pt-5"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={tab === "signup" ? "Create your WorkBenchQ account" : "Sign in to WorkBenchQ"}
       >
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-40 rounded-t-3xl bg-[radial-gradient(60%_100%_at_50%_0%,rgba(255, 77, 0,0.10),transparent)]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-40 rounded-t-3xl bg-[radial-gradient(60%_100%_at_50%_0%,rgba(255,77,0,0.12),transparent)]"
           aria-hidden
         />
 
@@ -456,7 +456,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="-mr-2 flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            className="-mr-2 flex h-10 w-10 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -464,12 +464,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </header>
 
         <div className="relative mt-4">
-          <h2 className="font-display text-[24px] font-semibold leading-tight tracking-tight text-white">
-            {tab === "signup" ? "Create your account" : "Welcome back"}
+          <h2 className="font-display text-[23px] font-semibold leading-tight tracking-tight text-white">
+            {tab === "signup" ? "Create account" : "Welcome back"}
           </h2>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">
+          <p className="mt-1 text-[13px] leading-relaxed text-zinc-400">
             {reasonText ??
-              (tab === "signup" ? "No password to remember." : "Sign in to pick up where you left off.")}{" "}
+              (tab === "signup" ? "Passwordless or email sign-up." : "Sign in to your workspace.")}{" "}
             <button
               type="button"
               disabled={busy}
@@ -552,9 +552,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     className={inputClass}
                   />
                 </Field>
-                <p className="mt-2 text-[11.5px] leading-relaxed text-zinc-500">
-                  This makes a new WorkBenchQ account. Already signed up with Google or email? Sign in that way,
-                  then add a passkey in Account settings so both work.
+                <p className="mt-1.5 text-[11.5px] leading-relaxed text-zinc-400">
+                  Creates a new account. Already use Google or email? Sign in first to link a passkey.
                 </p>
               </div>
             )}
@@ -611,26 +610,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         )}
 
         {unavailableReason && method === "passkey" && (
-          <div className="relative mt-5 rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3.5 text-[12.5px] leading-relaxed text-zinc-400">
-            <p className="flex items-center gap-2 font-medium text-zinc-200">
-              <Fingerprint className="h-4 w-4 text-zinc-500" aria-hidden />
-              Passkey sign-in isn’t available here
-            </p>
-            <p className="mt-1">
+          <div className="relative mt-4 rounded-xl border border-white/[0.1] bg-white/[0.03] px-3.5 py-3 text-[12.5px] leading-relaxed text-zinc-300">
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-2 font-medium text-white">
+                <Fingerprint className="h-4 w-4 shrink-0 text-emphasis" aria-hidden />
+                <span>Passkeys unavailable here</span>
+              </p>
+            </div>
+            <p className="mt-1 text-[12px] text-zinc-400">
               {unavailableReason === "embedded"
-                ? "This page is shown inside another site, which blocks the camera and passkeys. Open WorkBenchQ in its own tab to use them."
+                ? "Embedded views block camera and passkeys. Open in a separate tab."
                 : unavailableReason === "browser"
-                  ? "This browser doesn’t support passkeys. Use an up-to-date Chrome, Safari, Edge or Firefox, or sign in below."
-                  : "Passkey sign-in isn’t switched on for this server yet. Use Google or email for now."}
+                  ? "This browser doesn’t support passkeys. Use Google or email."
+                  : "Passkeys aren’t enabled yet. Use Google or email."}
             </p>
             {unavailableReason === "embedded" && (
               <a
                 href={window.location.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mt-2 inline-flex items-center gap-1.5 font-semibold text-white hover:underline"
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.06] px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:border-[#ff4d00]/50 hover:bg-[#ff4d00]/14"
               >
-                Open in a new tab <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                <span>Open in new tab</span>
+                <ExternalLink className="h-3.5 w-3.5 text-emphasis" aria-hidden />
               </a>
             )}
           </div>
@@ -641,12 +643,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             id="wb-auth-panel-google"
             role="tabpanel"
             aria-labelledby="wb-auth-tab-google"
-            className="relative mt-5 motion-safe:animate-[wb-panel-in_220ms_cubic-bezier(.2,.8,.2,1)]"
+            className="relative mt-4 motion-safe:animate-[wb-panel-in_220ms_cubic-bezier(.2,.8,.2,1)]"
           >
-            <p className="mb-4 text-[13px] leading-relaxed text-zinc-400">
-              {tab === "signup"
-                ? "Use your Google account. We only see your name and email."
-                : "Sign in with the Google account you used before."}
+            <p className="mb-3 text-[12.5px] text-zinc-400">
+              Continue with your Google account.
             </p>
                 <button
                   type="button"

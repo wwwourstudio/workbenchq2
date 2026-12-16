@@ -105,7 +105,13 @@ export const loadLocalLlm = async (modelId = getLocalLlmSettings().modelId): Pro
   }
   setStatus({ phase: 'loading', progress: 0, detail: `Loading ${localLlmLabel(modelId)} on this device…` });
   enginePromise = (async () => {
-    const webllm = await import('@mlc-ai/web-llm');
+    const webllmUrl = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm';
+    const webllm = (await import(/* @vite-ignore */ webllmUrl)) as {
+      CreateMLCEngine: (
+        model: string,
+        opts: { initProgressCallback: (r: { progress: number; text: string }) => void },
+      ) => Promise<unknown>;
+    };
     if (engine) {
       await engine.reload(modelId);
     } else {

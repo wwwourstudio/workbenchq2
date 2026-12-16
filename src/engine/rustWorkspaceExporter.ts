@@ -15,12 +15,13 @@ export function buildRustWorkspaceBundle(
   const { leanSpec, rustSpec, wgslShader } = generateProductionArtifacts(envelope, weightsQ15);
   const dp4aCompactorWgsl = generateKernelSource('dp4a_i8x4');
   const dawnSubgroupMatrixWgsl = generateKernelSource('subgroup_matrix_f16');
+  const q15TensorContractionWgsl = generateKernelSource('tensor_contraction_q15');
 
   const cargoToml = `[package]
 name = "workbench-qpu"
 version = "0.6.0"
 edition = "2021"
-description = "WorkBenchQ Free-Will Surprisal Compactor, Zero-Copy SIMD128 & WebGPU Kernel Runtime"
+description = "WorkBenchQ 500x Free-Will Surprisal Compactor, Zero-Copy SIMD128 & WebGPU Kernel Runtime"
 
 [lib]
 name = "workbench_qpu"
@@ -36,7 +37,7 @@ codegen-units = 1
 panic = "abort"
 `;
 
-  const libRs = `//! WorkBenchQ Free-Will Surprisal Compactor + Zero-Copy wasm32 +simd128 Core
+  const libRs = `//! WorkBenchQ 500x Free-Will Surprisal Compactor + Zero-Copy wasm32 +simd128 Core
 //! Live Envelope Hash: ${envelope.envelopeHash}
 #![cfg_attr(all(not(test), target_arch = "wasm32"), no_std)]
 
@@ -127,6 +128,7 @@ RUSTFLAGS="-C target-feature=+simd128" cargo build --target wasm32-unknown-unkno
 ## Included Shaders & Specs
 - \`shaders/free_will_compactor.wgsl\`: \`enable subgroups;\` + \`dot4I8Packed\` stream compactor
 - \`shaders/dawn_subgroup_matrix.wgsl\`: Google Dawn \`chromium_experimental_subgroup_matrix\` ML adapter
+- \`shaders/q15_tensor_contract_tiled.wgsl\`: Tiled 8x8 workgroup-shared Q15 fixed-point tensor contraction shader
 - \`lean/GateEnvelopeSpec.lean\`: Verified Q15 interval saturation guardrails
 `;
 
@@ -134,6 +136,7 @@ RUSTFLAGS="-C target-feature=+simd128" cargo build --target wasm32-unknown-unkno
     { path: 'rust/workbench-qpu/src/lib.rs', language: 'rust', content: libRs },
     { path: 'shaders/free_will_compactor.wgsl', language: 'wgsl', content: dp4aCompactorWgsl },
     { path: 'shaders/dawn_subgroup_matrix.wgsl', language: 'wgsl', content: dawnSubgroupMatrixWgsl },
+    { path: 'shaders/q15_tensor_contract_tiled.wgsl', language: 'wgsl', content: q15TensorContractionWgsl },
     { path: 'shaders/gate_packed.wgsl', language: 'wgsl', content: wgslShader },
     { path: 'lean/GateEnvelopeSpec.lean', language: 'lean', content: leanSpec },
     { path: 'rust/workbench-qpu/Cargo.toml', language: 'toml', content: cargoToml },

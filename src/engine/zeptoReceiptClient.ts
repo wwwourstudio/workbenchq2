@@ -5,6 +5,7 @@
  */
 import type { GateEnvelope, SealedWindowHeader, WireTransition } from '../types/workbench';
 import { ZEPTO_WINDOW, type ZeptoEnvelope } from './zeptoWire';
+import { buildApiHeaders } from '../lib/authHeaders';
 
 export interface ZeptoWindowReceipt {
   seq: number;
@@ -37,9 +38,10 @@ export function toZeptoEnvelope(env: Pick<GateEnvelope, 'maxDeltaQ15' | 'epsQ15'
 }
 
 async function postJson(url: string, body: unknown): Promise<{ status: number; data: Record<string, unknown> }> {
+  const headers = await buildApiHeaders();
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   });
   let data: Record<string, unknown> = {};

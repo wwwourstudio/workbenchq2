@@ -118,6 +118,41 @@ export function requireFirebaseUser(
   };
 }
 
+/**
+ * Express middleware that verifies a Firebase ID token when `Authorization` is provided,
+ * rejecting invalid/expired tokens (401) or unverified accounts (403 when configured),
+ * while allowing unauthenticated guest requests when no `Authorization` header is sent.
+ */
+export function optionalFirebaseUser(
+  options: { requireVerifiedEmail?: boolean } = {},
+): express.RequestHandler {
+  return async (req, res, next) => {
+    const rawHeader = req.header('authorization')?.trim() ?? '';
+    if (!rawHeader) {
+      next();
+      return;
+    }
+    const token = readBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Invalid authorization header.' });
+      return;
+    }
+    let user: VerifiedFirebaseUser;
+    try {
+      user = await verifyFirebaseIdToken(token);
+    } catch {
+      res.status(401).json({ error: 'Your sign-in has expired. Please sign in again.' });
+      return;
+    }
+    if (options.requireVerifiedEmail && !isVerifiedAccount(user)) {
+      res.status(403).json({ error: 'Verify your account before using this feature.' });
+      return;
+    }
+    res.locals.firebaseUser = user;
+    next();
+  };
+}
+
 /** Comma-separated, lower-cased admin email allowlist from ADMIN_EMAILS (server-only). */
 export function getAdminEmails(): Set<string> {
   return new Set(

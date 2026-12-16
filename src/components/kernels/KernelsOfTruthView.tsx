@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ArrowUpDown,
   Award,
+  ChevronDown,
   Coins,
   Compass,
   Crosshair,
@@ -91,6 +92,8 @@ interface Props {
   onOpenAudit(): void;
   /** Hunt an open kernel: set the simulation to its envelope and open the lattice. */
   onHunt(kernel: PublicKernel): void;
+  /** Load a solved kernel's proven envelope into the 4D lattice. */
+  onLoadRegime?(kernel: PublicKernel): void;
   /** Launch any Mastery 100 capability into Solver, Deep Research, or Chat. */
   onLaunchMasteryCapability?: (cap: QuantumMasteryCapability, target: MasteryLaunchTarget) => void;
   /** Kernel to scroll to and expand (from the discovery moment). */
@@ -507,6 +510,7 @@ const KernelTile: React.FC<{
   onUpdate(k: PublicKernel): void;
   onRequireAuth(reason: string): void;
   onHunt(k: PublicKernel): void;
+  onLoadRegime?(k: PublicKernel): void;
   onTag(tag: string): void;
   onClaimed(): void;
 }> = ({
@@ -520,6 +524,7 @@ const KernelTile: React.FC<{
   onUpdate,
   onRequireAuth,
   onHunt,
+  onLoadRegime,
   onTag,
   onClaimed,
 }) => {
@@ -598,8 +603,8 @@ const KernelTile: React.FC<{
   };
 
   const front = (
-    <div className="flex h-full flex-col p-4">
-      <div className="flex items-start justify-between gap-3">
+    <div className="flex h-full flex-col p-3.5 sm:p-4">
+      <div className="flex items-start justify-between gap-2.5 sm:gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <KernelStatusPill status={kernel.status} />
           <DomainChip domain={kernel.domain} />
@@ -609,13 +614,13 @@ const KernelTile: React.FC<{
         </div>
         <div className="shrink-0 text-right">
           <div
-            className={`font-mono text-[22px] font-semibold leading-none tabular-nums ${
+            className={`font-mono text-[19px] sm:text-[22px] font-semibold leading-none tabular-nums ${
               total > 0 ? 'text-white' : 'text-[#5A5F6C]'
             }`}
           >
             {total > 0 ? formatUsdShort(total) : '$0'}
           </div>
-          <div className="mt-0.5 text-[10px] uppercase tracking-[0.1em] text-[#7E8494]">
+          <div className="mt-0.5 text-[9.5px] sm:text-[10px] uppercase tracking-[0.1em] text-[#7E8494]">
             {solved ? (total > 0 ? 'awarded' : 'credit only') : 'bounty pool'}
           </div>
         </div>
@@ -623,12 +628,12 @@ const KernelTile: React.FC<{
 
       <h3
         id={`kernel-${kernel.id}`}
-        className="mt-2.5 font-display text-[15.5px] font-semibold leading-snug tracking-tight text-white"
+        className="mt-2 sm:mt-2.5 font-display text-[14.5px] sm:text-[15.5px] font-semibold leading-snug tracking-tight text-white"
       >
         {kernel.title}
       </h3>
       <p
-        className={`mt-1 text-[12.5px] leading-relaxed text-[#9499A8] ${
+        className={`mt-1 text-[12px] sm:text-[12.5px] leading-relaxed text-[#9499A8] ${
           layout === 'deck' ? 'line-clamp-3' : ''
         }`}
       >
@@ -636,13 +641,17 @@ const KernelTile: React.FC<{
       </p>
 
       {kernel.tags.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10.5px]">
+        <div
+          className={`mt-2 flex items-center gap-2 font-mono text-[10.5px] ${
+            layout === 'deck' ? 'no-scrollbar overflow-x-auto whitespace-nowrap' : 'flex-wrap'
+          }`}
+        >
           {kernel.tags.map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => onTag(t)}
-              className={`text-[#8E94A4] transition-colors hover:text-[#ff6e30] ${FOCUS}`}
+              className={`shrink-0 text-[#8E94A4] transition-colors hover:text-[#ff6e30] ${FOCUS}`}
             >
               #{t}
             </button>
@@ -717,13 +726,30 @@ const KernelTile: React.FC<{
                   Hunt
                 </Button>
               ))}
+            {solved && onLoadRegime && kernel.proof.envelope && (
+              <Button
+                size="sm"
+                icon={<Crosshair className="h-3.5 w-3.5" />}
+                onClick={() => onLoadRegime(kernel)}
+                title="Load this kernel's proven envelope into the 4D lattice and start from it"
+              >
+                Load regime
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"
               onClick={() => setFlipped(true)}
               aria-label={`Details for ${kernel.title}`}
             >
-              {solved ? 'Proof' : 'Back / Pledge'}
+              {solved ? (
+                'Proof'
+              ) : (
+                <>
+                  <span className="sm:hidden">Pledge</span>
+                  <span className="hidden sm:inline">Back / Pledge</span>
+                </>
+              )}
               <ArrowRight className="h-3 w-3" />
             </Button>
           </div>
@@ -921,7 +947,7 @@ const KernelTile: React.FC<{
       >
         <div className="grid md:grid-cols-[1fr_320px]">
           {front}
-          <div className="h-[300px] border-t border-white/[0.06] md:border-l md:border-t-0">{back}</div>
+          <div className="h-[260px] md:h-[300px] border-t border-white/[0.06] md:border-l md:border-t-0">{back}</div>
         </div>
       </article>
     );
@@ -931,7 +957,7 @@ const KernelTile: React.FC<{
     <article
       ref={ref}
       aria-labelledby={`kernel-${kernel.id}`}
-      className="relative h-[320px]"
+      className="relative h-[300px] sm:h-[320px]"
       style={{ perspective: '1100px' }}
       onPointerMove={onMove}
       onPointerLeave={() => setTilt({ x: 0, y: 0 })}
@@ -1000,18 +1026,18 @@ const ArenaLeaderboardSection: React.FC<{
   const maxCents = Math.max(100, rows[0]?.cents ?? 100);
 
   return (
-    <section aria-label="Arena leaderboard" className="rounded-xl border border-white/[0.08] bg-[#14161D] p-4 sm:p-5">
+    <section aria-label="Arena leaderboard" className="rounded-xl border border-white/[0.08] bg-[#14161D] p-3.5 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] bg-[#181B24] text-[#ff6e30]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#181B24] text-[#ff6e30]">
             <Trophy className="h-4 w-4" />
           </span>
-          <div>
-            <h2 className="font-display text-[15.5px] font-semibold tracking-tight text-white">
+          <div className="min-w-0">
+            <h2 className="font-display text-[15px] sm:text-[15.5px] font-semibold tracking-tight text-white">
               Arena Leaderboard
             </h2>
-            <p className="text-[11.5px] text-[#8E94A4]">
-              Top quantum kernel provers and bounty sponsors ranked by verified impact
+            <p className="truncate text-[11px] sm:text-[11.5px] text-[#8E94A4]">
+              Top provers and bounty sponsors ranked by verified impact
             </p>
           </div>
         </div>
@@ -1022,14 +1048,14 @@ const ArenaLeaderboardSection: React.FC<{
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'solvers', label: 'Top Solvers' },
-            { value: 'sponsors', label: 'Top Sponsors' },
+            { value: 'solvers', label: 'Solvers' },
+            { value: 'sponsors', label: 'Sponsors' },
           ]}
         />
       </div>
 
       {rows.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-white/[0.07] bg-[#0D0F14] p-5 text-center">
+        <div className="mt-3 rounded-xl border border-white/[0.07] bg-[#0D0F14] p-4 text-center">
           <p className="text-xs font-medium text-white">
             {tab === 'solvers'
               ? 'No kernels solved yet — claim the #1 podium spot by solving an open bounty!'
@@ -1046,9 +1072,9 @@ const ArenaLeaderboardSection: React.FC<{
           )}
         </div>
       ) : (
-        <div className="mt-4 space-y-3">
-          {/* Top-3 Clean Graphite Podium Cards */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="mt-3 sm:mt-4 space-y-2.5 sm:space-y-3">
+          {/* Top-3 Clean Graphite Podium Cards (horizontal snap carousel on phones, 3-up grid on sm+) */}
+          <div className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto pb-1 sm:grid sm:grid-cols-3 sm:gap-2.5 sm:overflow-visible sm:pb-0">
             {podium.map((entry, idx) => {
               const rank = idx + 1;
               const isChamp = rank === 1;
@@ -1060,9 +1086,9 @@ const ArenaLeaderboardSection: React.FC<{
                   key={entry.name}
                   type="button"
                   onClick={() => onFilterByPerson?.(entry.name)}
-                  className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border bg-[#0D0F14] p-3.5 text-left transition-colors hover:bg-[#171A23] ${
+                  className={`group relative flex w-[74%] max-w-[250px] shrink-0 snap-start flex-col justify-between overflow-hidden rounded-xl border bg-[#0D0F14] p-3 text-left transition-colors hover:bg-[#171A23] sm:w-auto sm:max-w-none sm:p-3.5 ${
                     isChamp
-                      ? 'border-[#ff4d00]/45'
+                      ? 'border-[#ff4d00]/50 shadow-[0_8px_22px_-16px_rgba(255,77,0,0.75)]'
                       : isSecond
                         ? 'border-cyan-400/25'
                         : 'border-white/[0.09]'
@@ -1362,7 +1388,7 @@ const OfferProblemDialog: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="wb-lightbox-backdrop fixed inset-0 z-[75] flex items-end justify-center p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="offer-title"
@@ -1371,7 +1397,7 @@ const OfferProblemDialog: React.FC<{
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#14161D] p-5 shadow-2xl focus:outline-none"
+        className="wb-lightbox-surface w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border-t sm:border p-4 sm:p-5 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl focus:outline-none"
       >
         <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
@@ -1427,7 +1453,7 @@ const OfferProblemDialog: React.FC<{
                   ))}
                 </div>
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {(
                   [
                     ['ε ≤', 'eps', '4'],
@@ -1644,6 +1670,7 @@ export const KernelsOfTruthView: React.FC<Props> = ({
   onRequireAuth,
   onOpenAudit,
   onHunt,
+  onLoadRegime,
   onLaunchMasteryCapability,
   focusKernelId,
 }) => {
@@ -2128,23 +2155,23 @@ export const KernelsOfTruthView: React.FC<Props> = ({
   return (
     <div className="flex h-full min-h-0 md:h-[calc(100vh-58px)] w-full min-w-0 flex-col overflow-hidden text-[#F4F5F7]">
       {/* Unified Top Studio Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#12141B] px-2.5 py-1.5 sm:px-4 sm:py-2">
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-1.5 sm:gap-2 border-b border-white/[0.08] bg-[#12141B] px-2.5 py-1.5 sm:px-4 sm:py-2">
+        <div className="flex min-w-0 flex-1 sm:flex-none items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setMobileIndexOpen(true)}
-            className="flex min-h-[38px] sm:h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181B24] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap shrink-0 hover:text-white xl:hidden"
+            className="flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#181B24] px-2.5 text-xs font-medium text-[#D4D6DF] whitespace-nowrap shrink-0 hover:text-white xl:hidden"
             aria-label="Open Kernels index"
           >
             <PanelLeftOpen className="h-3.5 w-3.5 text-[#ff6e30]" />
-            <span className="hidden xs:inline sm:inline">Index</span>
+            <span className="hidden sm:inline">Index</span>
           </button>
 
           {/* Single-row Arena Stage Switcher */}
           <div
             role="tablist"
             aria-label="Kernels of Truth sections"
-            className="no-scrollbar flex items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5"
+            className="no-scrollbar flex min-w-0 flex-1 sm:flex-none items-center gap-0.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0D0F14] p-0.5"
           >
             {(
               [
@@ -2163,7 +2190,7 @@ export const KernelsOfTruthView: React.FC<Props> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setStage(item.id)}
-                  className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`flex h-8 items-center gap-1 sm:gap-1.5 rounded-md px-2 sm:px-2.5 text-[11.5px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                     active
                       ? 'bg-[#1F232E] text-white'
                       : 'text-[#8E94A4] hover:bg-white/[0.04] hover:text-white'
@@ -2178,7 +2205,7 @@ export const KernelsOfTruthView: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <div className="hidden lg:flex items-center gap-2 font-mono text-[11px] text-[#8C919F] tabular-nums whitespace-nowrap">
             <span className="text-[#ff6e30]">{formatUsdShort(counts.pool)} live</span>
             <span aria-hidden="true">·</span>
@@ -2188,7 +2215,7 @@ export const KernelsOfTruthView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => offer()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#ff4d00] px-3 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#ff621f]"
+            className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#ff4d00] px-2.5 sm:px-3 text-xs font-semibold text-white whitespace-nowrap transition-colors hover:bg-[#ff621f]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Offer Problem</span>
@@ -2242,25 +2269,40 @@ export const KernelsOfTruthView: React.FC<Props> = ({
         </MobileBottomSheet>
 
         {/* Center Main Stage Canvas */}
-        <div className="min-w-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 lg:px-6">
-          <div className="mx-auto w-full max-w-5xl space-y-4 sm:space-y-5">
+        <div className="min-w-0 flex-1 overflow-y-auto px-3 pt-2.5 pb-24 sm:px-5 sm:py-4 lg:px-6">
+          <div className="mx-auto w-full max-w-5xl space-y-3 sm:space-y-5">
             {/* Compact Knowledge-Studio Overview Header Strip */}
-            <header className="rounded-xl border border-white/[0.08] bg-[#14161D] p-4 sm:p-5">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <header className="relative overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-br from-[#171A24]/95 via-[#13151D] to-[#111319] p-3.5 sm:p-5">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-14 -top-14 h-36 w-36 rounded-full bg-[#ff4d00]/12 blur-2xl"
+              />
+              <div className="relative flex flex-col gap-3 sm:gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div className="min-w-0 max-w-xl">
-                  <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.1em] text-[#8E94A4]">
-                    <KernelMark size={15} />
-                    <span>Zero-Knowledge Discovery Arena</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-mono text-[10.5px] sm:text-[11px] uppercase tracking-[0.1em] text-[#8E94A4]">
+                      <KernelMark size={15} />
+                      <span>Zero-Knowledge Arena</span>
+                    </div>
+                    <Button
+                      size="sm"
+                      icon={<Crosshair className="h-3.5 w-3.5 text-[#ff6e30]" />}
+                      onClick={handleSurpriseHunt}
+                      disabled={counts.open + counts.in_progress === 0}
+                      className="sm:hidden shrink-0"
+                    >
+                      Hunt Top
+                    </Button>
                   </div>
-                  <h1 className="mt-1 font-display text-[22px] font-semibold leading-tight tracking-tight text-white sm:text-[26px]">
+                  <h1 className="mt-1 font-display text-[20px] font-semibold leading-tight tracking-tight text-white sm:text-[26px]">
                     Kernels of Truth
                   </h1>
-                  <p className="mt-1 text-[12.5px] leading-relaxed text-[#9499A8]">
+                  <p className="mt-1 line-clamp-2 sm:line-clamp-none text-[12px] sm:text-[12.5px] leading-relaxed text-[#9499A8]">
                     Back open quantum targets, hunt local GPU proofs without exposing your circuit runs, and climb the live bounty leaderboard.
                   </p>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <div className="hidden sm:flex shrink-0 flex-wrap items-center gap-2">
                   <Button
                     size="md"
                     icon={<Crosshair className="h-3.5 w-3.5 text-[#ff6e30]" />}
@@ -2272,7 +2314,7 @@ export const KernelsOfTruthView: React.FC<Props> = ({
                 </div>
               </div>
 
-              <dl className="mt-4 grid grid-cols-2 gap-2 border-t border-white/[0.07] pt-3.5 sm:grid-cols-4">
+              <dl className="relative mt-3 grid grid-cols-4 gap-1.5 border-t border-white/[0.07] pt-2.5 sm:mt-4 sm:gap-2.5 sm:pt-3.5">
                 {[
                   ['Live Pool', formatUsdShort(counts.pool), 'text-[#ff6e30]'],
                   ['Open', String(counts.open + counts.in_progress), 'text-white'],
@@ -2281,10 +2323,12 @@ export const KernelsOfTruthView: React.FC<Props> = ({
                 ].map(([label, val, cls]) => (
                   <div
                     key={label}
-                    className="rounded-lg border border-white/[0.07] bg-[#0D0F14] px-3 py-2"
+                    className="rounded-lg border border-white/[0.07] bg-[#0D0F14]/90 px-2 py-1.5 sm:px-3 sm:py-2"
                   >
-                    <dd className={`font-mono text-[16px] font-semibold tabular-nums ${cls}`}>{val}</dd>
-                    <dt className="text-[10.5px] text-[#8E94A4]">{label}</dt>
+                    <dd className={`truncate font-mono text-[13.5px] sm:text-[16px] font-semibold tabular-nums ${cls}`}>
+                      {val}
+                    </dd>
+                    <dt className="truncate text-[10px] sm:text-[10.5px] text-[#8E94A4]">{label}</dt>
                   </div>
                 ))}
               </dl>
@@ -2317,20 +2361,48 @@ export const KernelsOfTruthView: React.FC<Props> = ({
 
             {/* 2. ALL LIVE BOUNTIES & VERIFIED KERNELS (ABOVE MASTERY 100) */}
             {(stage === 'all' || stage === 'bounties') && (
-              <section aria-label="All live bounties and verified proofs" className="space-y-3.5">
+              <section aria-label="All live bounties and verified proofs" className="space-y-3 sm:space-y-3.5">
                 <div className="rounded-xl border border-white/[0.08] bg-[#14161D] p-3 sm:p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Flame className="h-4 w-4 text-[#ff6e30]" />
-                      <h2 className="font-display text-[15.5px] font-semibold text-white">
+                      <h2 className="font-display text-[15px] sm:text-[15.5px] font-semibold text-white">
                         All Bounties &amp; Proofs
                       </h2>
                       <span className="font-mono text-[11px] text-[#8E94A4] tabular-nums">
-                        {visible.length} shown
+                        {visible.length}
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 sm:hidden">
+                      <div className="relative shrink-0">
+                        <ArrowUpDown className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#8B91A2]" />
+                        <select
+                          aria-label="Sort bounties"
+                          className="h-8 appearance-none rounded-lg border border-white/[0.1] bg-[#0D0F14] pl-6 pr-6 text-xs font-medium text-[#E4E6EE] focus:border-[#ff4d00]/60 focus:outline-none"
+                          value={sort}
+                          onChange={(e) => setSort(e.target.value as Sort)}
+                        >
+                          <option value="bounty">Top Pool</option>
+                          <option value="newest">Newest</option>
+                          <option value="hunted">Most Hunted</option>
+                          <option value="closing">Closing</option>
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#787F92]" />
+                      </div>
+                      <Segmented
+                        ariaLabel="Layout"
+                        size="sm"
+                        value={layout}
+                        onChange={setLayout}
+                        options={[
+                          { value: 'deck', label: <LayoutGrid className="h-3.5 w-3.5" />, title: 'Cards' },
+                          { value: 'list', label: <List className="h-3.5 w-3.5" />, title: 'Detailed list' },
+                        ]}
+                      />
+                    </div>
+
+                    <div className="hidden sm:flex flex-wrap items-center gap-2">
                       <Segmented
                         ariaLabel="Filter kernels"
                         size="sm"
@@ -2373,16 +2445,32 @@ export const KernelsOfTruthView: React.FC<Props> = ({
                     </div>
                   </div>
 
+                  {/* Mobile status tabs row */}
+                  <div className="no-scrollbar mt-2.5 overflow-x-auto sm:hidden">
+                    <Segmented
+                      ariaLabel="Filter kernels"
+                      size="sm"
+                      value={filter}
+                      onChange={setFilter}
+                      options={[
+                        { value: 'all', label: `All ${ks.length}` },
+                        { value: 'open', label: `Open ${counts.open}` },
+                        { value: 'in_progress', label: `Hunting ${counts.in_progress}` },
+                        { value: 'solved', label: `Solved ${counts.solved}` },
+                      ]}
+                    />
+                  </div>
+
                   {allTags.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2.5">
-                      <span className="font-mono text-[10.5px] text-[#7E8494] mr-1">Topics:</span>
+                    <div className="no-scrollbar mt-2.5 flex items-center gap-1.5 overflow-x-auto border-t border-white/[0.06] pt-2 sm:flex-wrap sm:overflow-visible sm:pt-2.5">
+                      <span className="shrink-0 font-mono text-[10.5px] text-[#7E8494] mr-0.5">Topics:</span>
                       {allTags.slice(0, 10).map(({ t }) => (
                         <button
                           key={t}
                           type="button"
                           aria-pressed={tag === t}
                           onClick={() => setTag(tag === t ? null : t)}
-                          className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-white/25 hover:text-white ${FOCUS} ${
+                          className={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition-colors hover:border-white/25 hover:text-white ${FOCUS} ${
                             tag === t
                               ? 'border-[#ff4d00]/55 bg-[#1F232E] text-white'
                               : 'border-white/[0.08] bg-[#0D0F14] text-[#8E94A4]'
@@ -2399,9 +2487,9 @@ export const KernelsOfTruthView: React.FC<Props> = ({
                             setQuery('');
                             setFilter('all');
                           }}
-                          className="ml-auto font-mono text-[10.5px] text-[#ff6e30] hover:text-white"
+                          className="ml-auto shrink-0 font-mono text-[10.5px] text-[#ff6e30] hover:text-white"
                         >
-                          Clear filters
+                          Clear
                         </button>
                       )}
                     </div>
@@ -2439,6 +2527,7 @@ export const KernelsOfTruthView: React.FC<Props> = ({
                         onUpdate={upsert}
                         onRequireAuth={onRequireAuth}
                         onHunt={onHunt}
+                        onLoadRegime={onLoadRegime}
                         onTag={setTag}
                         onClaimed={() => void refresh()}
                       />
