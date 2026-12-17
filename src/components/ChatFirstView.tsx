@@ -1,4 +1,6 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { lazyWithReload } from '../lib/chunkReload.ts';
+
 import { LocalModelAnswer, LocalModelToggle } from './chat/LocalModelChatBits';
 import {
   Activity,
@@ -81,10 +83,13 @@ import {
   MAX_ATTACHED_FILES,
   readLocalFilesForChat,
 } from '../types/chatAttachments';
-import { ChatWorkspacePickerModal } from './ChatWorkspacePickerModal';
 import { RotatingSearchSuggestions } from './RotatingSearchSuggestions';
 import { buildApiHeaders } from '../lib/authHeaders';
 import { buildJepaPreBrief } from '../engine/jepaPreBriefEngine';
+
+const ChatWorkspacePickerModal = lazyWithReload(() =>
+  import('./ChatWorkspacePickerModal').then((m) => ({ default: m.ChatWorkspacePickerModal })),
+);
 
 export interface ParsedWorkBenchAction {
   type:
@@ -1523,6 +1528,8 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [settingsPopoverOpen, setSettingsPopoverOpen] = useState(false);
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
+  const [workspacePickerMounted, setWorkspacePickerMounted] = useState(false);
+  if (workspacePickerOpen && !workspacePickerMounted) setWorkspacePickerMounted(true);
   const [workspacePickerTab, setWorkspacePickerTab] = useState<'upload' | 'github'>('github');
   const [attachedFiles, setAttachedFiles] = useState<ChatRunnableFileAttachment[]>([]);
   const [composerDragOver, setComposerDragOver] = useState(false);
@@ -1571,8 +1578,11 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
     shallowEqualObject,
   );
 
+  // The brief scans every saved paper and report: compute it from a deferred copy of the input so
+  // React can keep each keystroke responsive and catch the brief up in the background.
+  const deferredInput = useDeferredValue(input);
   const chatJepaBrief = useMemo(() => {
-    const q = input.trim();
+    const q = deferredInput.trim();
     if (q.length < 10) return null;
     return buildJepaPreBrief({
       query: q,
@@ -1582,7 +1592,7 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
       jepaState: liveCtx.jepaState,
       envelope: liveCtx.envelope,
     });
-  }, [input, wikiPapers, savedReports, liveCtx.fabric, liveCtx.jepaState, liveCtx.envelope]);
+  }, [deferredInput, wikiPapers, savedReports, liveCtx.fabric, liveCtx.jepaState, liveCtx.envelope]);
 
   const unattachedJepaCitations = useMemo(() => {
     if (!chatJepaBrief) return [];
@@ -1864,12 +1874,27 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
           ? `Run and analyze ${filesToSend.map((f) => f.name).join(', ')}.`
           : '');
       if (!txt || streaming) return;
-      const shouldEnrich = Boolean(jepaEnrichEnabled && !overrideText && !axiomAttack && chatJepaBrief);
-      const effectivePrompt = shouldEnrich && chatJepaBrief ? chatJepaBrief.enrichedPrompt : txt;
+      // The on-screen brief may still be catching up with the last keystrokes (deferred): never
+      // enrich with a brief built for different text.
+      const sendBrief =
+        chatJepaBrief && chatJepaBrief.query === rawText
+          ? chatJepaBrief
+          : rawText.length >= 10
+            ? buildJepaPreBrief({
+                query: rawText,
+                papers: wikiPapers,
+                savedReports,
+                fabric: liveCtx.fabric,
+                jepaState: liveCtx.jepaState,
+                envelope: liveCtx.envelope,
+              })
+            : null;
+      const shouldEnrich = Boolean(jepaEnrichEnabled && !overrideText && !axiomAttack && sendBrief);
+      const effectivePrompt = shouldEnrich && sendBrief ? sendBrief.enrichedPrompt : txt;
       const effectiveKnowledge = (() => {
-        if (!shouldEnrich || !chatJepaBrief) return attachedKnowledge;
+        if (!shouldEnrich || !sendBrief) return attachedKnowledge;
         const merged = [...attachedKnowledge];
-        for (const att of chatJepaBrief.attachments) {
+        for (const att of sendBrief.attachments) {
           if (merged.length >= 4) break;
           if (!merged.some((x) => x.kind === att.kind && x.id === att.id)) {
             merged.push(att);
@@ -1902,6 +1927,11 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
       streaming,
       jepaEnrichEnabled,
       chatJepaBrief,
+      wikiPapers,
+      savedReports,
+      liveCtx.fabric,
+      liveCtx.jepaState,
+      liveCtx.envelope,
       composerMode,
       onRunInlineResearch,
       onSendMessage,
@@ -3344,6 +3374,8 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
       </div>
 
       {/* Responsive GitHub OAuth & File Upload Picker Modal / Bottom Sheet */}
+      {workspacePickerMounted && (
+        <Suspense fallback={null}>
       <ChatWorkspacePickerModal
         open={workspacePickerOpen}
         initialTab={workspacePickerTab}
@@ -3353,6 +3385,8 @@ export const ChatFirstView: React.FC<ChatFirstViewProps> = ({
         onRemoveFile={handleRemoveRunnableFile}
         onRunFilesNow={handleRunFilesImmediately}
       />
+        </Suspense>
+      )}
     </div>
   );
 };

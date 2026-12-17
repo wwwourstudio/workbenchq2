@@ -231,10 +231,10 @@ export function createZeptoProver(rootDir: string, options: ZeptoProverOptions =
 
 export type ZeptoProver = ReturnType<typeof createZeptoProver>;
 
-const intArray = (x: unknown, max: number): x is number[] =>
+export const intArray = (x: unknown, max: number): x is number[] =>
   Array.isArray(x) && x.length <= max && x.every((v) => Number.isInteger(v));
 
-function parseEnvelope(x: unknown): ZeptoEnvelope | null {
+export function parseEnvelope(x: unknown): ZeptoEnvelope | null {
   const e = x as Partial<ZeptoEnvelope> | null;
   if (!e || !Number.isInteger(e.maxDeltaQ15) || !Number.isInteger(e.epsQ15)) return null;
   return { maxDeltaQ15: e.maxDeltaQ15 as number, epsQ15: e.epsQ15 as number };

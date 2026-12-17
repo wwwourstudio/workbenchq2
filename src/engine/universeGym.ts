@@ -9,6 +9,8 @@ import type { CouplingRegime } from '../types/workbench.ts';
 import type { UniverseLink } from './surpriseSpacetime.ts';
 import { ZEPTO_WINDOW } from './zeptoWire.ts';
 import type { KernelProposal } from './kernelsOfTruth.ts';
+import { mulberry32 } from '../lib/prng.ts';
+export { mulberry32 };
 
 export interface UniverseLaws {
   /** Spatial frequency of the background wave across tile index. */
@@ -82,16 +84,6 @@ export interface UniverseGymSummary {
 }
 
 /** Small, fast, seedable PRNG (mulberry32). */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 export function formatUniverseCode(seed: number): string {
   return `U-${(seed >>> 0).toString(16).toUpperCase().padStart(6, '0').slice(-6)}`;

@@ -252,10 +252,14 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
       sourceLabel: overrideSourceLabel ?? (activeMesh ? activeMesh.name : 'Live Mesh Fleet'),
     });
     setMeshMode('ftqc_solver');
-    // Fetch signed FTQC projection verification from /api/mesh/ftqc-verify
+    // Fetch signed FTQC projection verification from /api/mesh/ftqc-verify when signed in
     void buildApiHeaders()
-      .then((authHeaders) =>
-        fetch('/api/mesh/ftqc-verify', {
+      .then((authHeaders) => {
+        const hasBearer = Object.keys(authHeaders).some(
+          (k) => k.toLowerCase() === 'authorization' && Boolean(authHeaders[k]),
+        );
+        if (!hasBearer) return null;
+        return fetch('/api/mesh/ftqc-verify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders },
           body: JSON.stringify({
@@ -264,9 +268,9 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
             logicalQubits: Math.max(1, superState.logicalRegister.length),
             activeNodes: Math.max(1, fleetNodes.length),
           }),
-        }),
-      )
-      .then((r) => (r.ok ? r.json() : null))
+        });
+      })
+      .then((r) => (r && r.ok ? r.json() : null))
       .then((data: { estimatedLogicalError?: number; belowThreshold?: boolean; receiptSha256?: string } | null) => {
         if (data?.receiptSha256) {
           setFtqcVerifyReceipt({
@@ -303,17 +307,22 @@ export const MeshSupercomputerView: React.FC<MeshSupercomputerViewProps> = ({
     setServerAuditBusy(true);
     try {
       const authHeaders = await buildApiHeaders();
+      const hasBearer = Object.keys(authHeaders).some(
+        (k) => k.toLowerCase() === 'authorization' && Boolean(authHeaders[k]),
+      );
       const localPromise = onRunMonteCarlo200k ? onRunMonteCarlo200k() : Promise.resolve();
-      const serverPromise = fetch('/api/audit/monte-carlo-200k', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          trials: 200_000,
-          seed: 2026,
-          envelope,
-          weightsQ15,
-        }),
-      }).then((r) => (r.ok ? r.json() : null));
+      const serverPromise = hasBearer
+        ? fetch('/api/audit/monte-carlo-200k', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            body: JSON.stringify({
+              trials: 200_000,
+              seed: 2026,
+              envelope,
+              weightsQ15,
+            }),
+          }).then((r) => (r.ok ? r.json() : null))
+        : Promise.resolve(null);
 
       const [, serverPayload] = await Promise.all([localPromise, serverPromise]);
       if (serverPayload?.ok) {

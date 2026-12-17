@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import express from 'express';
 import {
   SESSION_COOKIE_NAME,
@@ -11,7 +10,7 @@ import {
   getSessionToken,
   isAllowedRequestOrigin,
   renderOAuthCallbackHtml,
-  saveSessionToken,
+  sealSessionToken,
   updateSessionUser,
   type GitHubSessionUser,
 } from './oauthHelpers.ts';
@@ -201,8 +200,7 @@ export function createGitHubOAuthRouter(rateLimiter: express.RequestHandler): ex
       }
 
       const user = await fetchGitHubUser(tokenData.access_token);
-      const sessionId = crypto.randomBytes(32).toString('hex');
-      saveSessionToken(sessionId, tokenData.access_token, user);
+      const sessionId = sealSessionToken(tokenData.access_token, user);
 
       res.cookie(SESSION_COOKIE_NAME, sessionId, {
         ...BASE_COOKIE_OPTIONS,

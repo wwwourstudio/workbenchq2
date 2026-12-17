@@ -8,7 +8,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import { buildApiHeaders } from '../lib/authHeaders';
+import { buildApiHeaders, isSignedIn } from '../lib/authHeaders';
 import { liveSseClient } from '../engine/liveSseClient';
 
 interface ManifestLockPayload {
@@ -87,6 +87,10 @@ export const FormalProofGraphAuditor: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
+      if (!(await isSignedIn())) {
+        setError('Sign in to load the proof manifest.');
+        return;
+      }
       const headers = await buildApiHeaders();
       const resp = await fetch('/api/manifest-lock', { cache: 'no-store', headers });
       if (!resp.ok) {

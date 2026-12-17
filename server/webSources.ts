@@ -86,6 +86,11 @@ export async function searchOpenSources(
   const perSource = opts.perSource ?? 3;
   const q = query.replace(/\s+/g, ' ').trim().slice(0, 300);
   if (!q) return [];
+  const cacheKey = `${perSource}|${q.toLowerCase()}`;
+  if (!opts.fetcher) {
+    const cached = openSourceCache.get(cacheKey);
+    if (cached && Date.now() - cached.atMs < OPEN_SOURCE_CACHE_TTL_MS) return cached.hits;
+  }
 
   const wiki = withTimeout(timeoutMs, async (signal) => {
     const url =
@@ -113,5 +118,18 @@ export async function searchOpenSources(
   });
 
   const settled = await Promise.allSettled([wiki, arxiv]);
-  return settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  const hits = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  // Remember complete answers (both sources answered) for the default fetcher, so asking the
+  // same question again doesn't wait on Wikipedia and arXiv a second time.
+  if (!opts.fetcher && settled.every((r) => r.status === 'fulfilled')) {
+    openSourceCache.set(cacheKey, { atMs: Date.now(), hits });
+    while (openSourceCache.size > OPEN_SOURCE_CACHE_MAX) {
+      openSourceCache.delete(openSourceCache.keys().next().value!);
+    }
+  }
+  return hits;
 }
+
+const OPEN_SOURCE_CACHE_TTL_MS = 10 * 60 * 1000;
+const OPEN_SOURCE_CACHE_MAX = 200;
+const openSourceCache = new Map<string, { atMs: number; hits: OpenSourceHit[] }>();

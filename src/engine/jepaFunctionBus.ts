@@ -202,9 +202,12 @@ class UniversalJepaFunctionBus {
   private scheduleCloudPersist(): void {
     if (!this.cloudUid || typeof window === 'undefined') return;
     if (this.cloudPersistTimer !== null) return;
+    const scheduledFor = this.cloudUid;
     this.cloudPersistTimer = window.setTimeout(() => {
       this.cloudPersistTimer = null;
-      if (this.cloudUid) {
+      // Only save for the account that scheduled this: after a switch, the new account's memory
+      // must not be overwritten with the previous account's learned state.
+      if (this.cloudUid && this.cloudUid === scheduledFor) {
         void this.persistActionMemoryToCloud(this.cloudUid);
       }
     }, 6000);

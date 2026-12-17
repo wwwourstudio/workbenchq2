@@ -187,13 +187,35 @@ function loadLocalRepoCorpus(rootDir: string): KnowledgeDoc[] {
   return docs;
 }
 
+interface IndexedDocStats {
+  length: number;
+  tf: Map<string, number>;
+}
+
+function indexDoc(doc: KnowledgeDoc): IndexedDocStats {
+  const toks = tokenize(`${doc.title} ${doc.tags.join(' ')} ${doc.domain} ${doc.body}`);
+  const tf = new Map<string, number>();
+  for (const t of toks) tf.set(t, (tf.get(t) ?? 0) + 1);
+  return { length: toks.length, tf };
+}
+
+let cachedCorpusIndex: { docs: KnowledgeDoc[]; stats: IndexedDocStats[] } | null = null;
+
+function getCorpusIndex(docs: KnowledgeDoc[]): IndexedDocStats[] {
+  if (cachedCorpusIndex?.docs !== docs) {
+    cachedCorpusIndex = { docs, stats: docs.map(indexDoc) };
+  }
+  return cachedCorpusIndex.stats;
+}
+
 export function searchLocalKnowledgeBm25(
   rootDir: string,
   query: string,
   extraDocs: KnowledgeDoc[] = [],
   limit = 6,
 ): KnowledgeSearchHit[] {
-  const allDocs = [...loadLocalRepoCorpus(rootDir), ...extraDocs];
+  const corpus = loadLocalRepoCorpus(rootDir);
+  const allDocs = [...corpus, ...extraDocs];
   const queryTerms = Array.from(new Set(tokenize(query)));
   if (queryTerms.length === 0) {
     return allDocs.slice(0, limit).map((doc) => ({
@@ -204,17 +226,17 @@ export function searchLocalKnowledgeBm25(
     }));
   }
 
-  const docTokens = allDocs.map((doc) =>
-    tokenize(`${doc.title} ${doc.tags.join(' ')} ${doc.domain} ${doc.body}`),
-  );
+  // The repo corpus never changes while the server runs: tokenize it once, not on every query.
+  const corpusIndex = getCorpusIndex(corpus);
+  const docStats: IndexedDocStats[] = [...corpusIndex, ...extraDocs.map(indexDoc)];
   const avgDocLen =
-    docTokens.reduce((sum, toks) => sum + toks.length, 0) / Math.max(1, docTokens.length);
+    docStats.reduce((sum, d) => sum + d.length, 0) / Math.max(1, docStats.length);
 
   const df = new Map<string, number>();
   for (const term of queryTerms) {
     let count = 0;
-    for (const toks of docTokens) {
-      if (toks.includes(term)) count += 1;
+    for (const d of docStats) {
+      if (d.tf.has(term)) count += 1;
     }
     df.set(term, count);
   }
@@ -226,10 +248,8 @@ export function searchLocalKnowledgeBm25(
   const scored: KnowledgeSearchHit[] = [];
   for (let i = 0; i < allDocs.length; i += 1) {
     const doc = allDocs[i];
-    const toks = docTokens[i];
-    const dl = Math.max(1, toks.length);
-    const tfMap = new Map<string, number>();
-    for (const t of toks) tfMap.set(t, (tfMap.get(t) ?? 0) + 1);
+    const dl = Math.max(1, docStats[i].length);
+    const tfMap = docStats[i].tf;
 
     let score = 0;
     const matchedTerms: string[] = [];

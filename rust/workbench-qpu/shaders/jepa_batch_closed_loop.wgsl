@@ -41,8 +41,8 @@ fn mul_q15(a: i32, b: i32) -> i32 {
   return clamp_q15(prod >> 15u);
 }
 
-fn clamp_step_q15(pred: i32, target: i32, alpha_q15: i32) -> i32 {
-  let diff = clamp_q15(target - pred);
+fn clamp_step_q15(pred: i32, goal: i32, alpha_q15: i32) -> i32 {
+  let diff = clamp_q15(goal - pred);
   let delta = mul_q15(diff, alpha_q15);
   return clamp_q15(pred + delta);
 }

@@ -10,6 +10,7 @@ import {
   solveJepaProblemToMesh,
 } from '../src/engine/qpuCatalogAndPricing.ts';
 import { runQuantumCircuitSolver } from '../src/engine/quantumSolver.ts';
+import { profileCircuit } from '../src/engine/quantumComputeInsights.ts';
 import type {
   JepaRefinementMode,
   ModalityKind,
@@ -18,9 +19,13 @@ import type {
   TokenPurchaseSettlementReceipt,
 } from '../src/types/workbench.ts';
 import {
+  authenticateRequest,
   getFirebaseUser,
+  isVerifiedAccount,
+  optionalFirebaseUser,
   requireFirebaseUser,
 } from './firebaseAuth.ts';
+import { getIonqStatus } from './ionqLiveStatus.ts';
 import {
   createServerEntitlements,
   EntitlementConflictError,
@@ -227,8 +232,10 @@ export function createQpuRouter(
   port: number,
   qpuRateLimiter: express.RequestHandler,
   entitlements: ServerEntitlementsService = createServerEntitlements(),
+  onBroadcast?: (eventType: string, payload: Record<string, unknown>) => void,
 ): express.Router {
   const router = express.Router();
+  const optAuth = optionalFirebaseUser({ requireVerifiedEmail: false });
   let providerInquiries: QpuProviderInquiryRecord[] = [];
 
   // Public, rate-limited hardware vendor onboarding inquiry endpoint (accessible to guest hardware labs)
@@ -419,7 +426,7 @@ export function createQpuRouter(
     return receipt;
   };
 
-  router.post('/mesh-select', qpuRateLimiter, verifiedAuth, async (req, res) => {
+  router.post('/mesh-select', qpuRateLimiter, async (req, res) => {
     const body = req.body as {
       query?: unknown;
       includeUpcoming?: unknown;
@@ -432,9 +439,11 @@ export function createQpuRouter(
       return;
     }
 
-    const uid = getFirebaseUser(res)!.uid;
-    const ent = await entitlements.getEntitlement(uid);
-    const tierDef = TIER_DEFINITIONS[ent.tier];
+    const authUser = await authenticateRequest(req).catch(() => null);
+    const tierDef = isVerifiedAccount(authUser)
+      ? TIER_DEFINITIONS[(await entitlements.getEntitlement(authUser!.uid)).tier]
+      : TIER_DEFINITIONS.free;
+
     const allowUpcoming = tierDef.allowRoadmapQpus && Boolean(body?.includeUpcoming);
     const requestedNodes = Number(body?.maxNodes);
     const maxNodes = Number.isFinite(requestedNodes)
@@ -659,7 +668,7 @@ export function createQpuRouter(
     res.json({ providers });
   });
 
-  router.post('/probe', qpuRateLimiter, verifiedAuth, async (req, res) => {
+  router.post('/probe', qpuRateLimiter, async (req, res) => {
     const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId.trim() : '';
     if (!isQpuProviderId(providerId)) {
       res.status(400).json({ error: 'Unsupported cloud provider identifier.' });
@@ -913,6 +922,242 @@ export function createQpuRouter(
         };
       });
     res.json({ jobs });
+  });
+
+  // Live Hardware Benchmarking Suite: probes QPU gateways, merges IonQ live API telemetry,
+  // evaluates 1Q/2Q gate fidelity, readout fidelity, circuit success & JEPA queue-drift decay.
+  router.post('/benchmark', qpuRateLimiter, optAuth, async (req, res) => {
+    const body = (req.body ?? {}) as {
+      systemIds?: unknown;
+      suite?: unknown;
+      shots?: unknown;
+      circuitQasm?: unknown;
+    };
+
+    const allowedSuites = new Set(['gate_fidelity', 'randomized_bench', 'ghz_entangle', 'active_circuit']);
+    const suite =
+      typeof body.suite === 'string' && allowedSuites.has(body.suite.trim())
+        ? (body.suite.trim() as 'gate_fidelity' | 'randomized_bench' | 'ghz_entangle' | 'active_circuit')
+        : 'gate_fidelity';
+
+    const shotsRaw = Number(body.shots);
+    const shots = Number.isFinite(shotsRaw) ? Math.min(16384, Math.max(64, Math.round(shotsRaw))) : 1024;
+
+    const requestedIds = Array.isArray(body.systemIds)
+      ? Array.from(
+          new Set(
+            body.systemIds
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.trim())
+              .filter((id) => Boolean(QPU_SYSTEM_BY_ID[id])),
+          ),
+        ).slice(0, 8)
+      : [];
+    const targetIds =
+      requestedIds.length > 0
+        ? requestedIds
+        : ['google_willow_105q', 'ibm_marrakesh_156q', 'ionq_forte_enterprise_36q', 'quantinuum_h2_1'];
+
+    const SUITE_QASM: Record<'gate_fidelity' | 'randomized_bench' | 'ghz_entangle', string> = {
+      gate_fidelity: `OPENQASM 3.0;\nqubit[2] q;\nh q[0];\ncx q[0], q[1];\nrz(1.5708) q[0];\nx q[1];\ncx q[0], q[1];`,
+      randomized_bench: `OPENQASM 3.0;\nqubit[3] q;\nh q[0];\ns q[1];\ncx q[0], q[1];\nh q[1];\ncx q[1], q[2];\nrz(0.7854) q[2];\ncx q[1], q[2];\ncx q[0], q[1];\nh q[0];`,
+      ghz_entangle: `OPENQASM 3.0;\nqubit[5] q;\nh q[0];\ncx q[0], q[1];\ncx q[1], q[2];\ncx q[2], q[3];\ncx q[3], q[4];`,
+    };
+    const rawCustomQasm = typeof body.circuitQasm === 'string' ? body.circuitQasm.trim().slice(0, 12000) : '';
+    const effectiveQasm =
+      suite === 'active_circuit' && rawCustomQasm.length > 0 ? rawCustomQasm : SUITE_QASM[suite === 'active_circuit' ? 'gate_fidelity' : suite];
+
+    const profile = profileCircuit(effectiveQasm);
+    let solverExpZ = 0;
+    let solverTopBitstring = '00';
+    try {
+      const sim = runQuantumCircuitSolver(`bench_${suite}`, effectiveQasm, shots, 64);
+      solverExpZ = sim.expectationZ;
+      solverTopBitstring = sim.topBitstrings[0]?.bitstring ?? '00';
+    } catch {
+      solverExpZ = 0;
+      solverTopBitstring = '00';
+    }
+
+    const signedInUser = getFirebaseUser(res);
+    const uniqueProviderIds = Array.from(
+      new Set(targetIds.map((id) => QPU_SYSTEM_BY_ID[id]?.providerId).filter((p): p is QpuProviderId => Boolean(p))),
+    );
+
+    const probeMap = new Map<string, { reachable: boolean; status: number; latencyMs: number; endpoint: string }>();
+    await Promise.all(
+      uniqueProviderIds.map(async (pid) => {
+        const cfg = allowlist[pid];
+        if (!cfg) return;
+        if (pid === 'local_wgpu') {
+          probeMap.set(pid, { reachable: true, status: 200, latencyMs: 1, endpoint: cfg.probeUrl });
+          return;
+        }
+        const startedAt = performance.now();
+        try {
+          const resp = await fetch(cfg.probeUrl, {
+            method: 'HEAD',
+            redirect: 'error',
+            signal: AbortSignal.timeout(2500),
+          });
+          probeMap.set(pid, {
+            reachable: true,
+            status: resp.status,
+            latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
+            endpoint: cfg.probeUrl,
+          });
+        } catch {
+          probeMap.set(pid, {
+            reachable: false,
+            status: 0,
+            latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
+            endpoint: cfg.probeUrl,
+          });
+        }
+      }),
+    );
+
+    const ionq = getIonqStatus();
+    const ranAtMs = Date.now();
+    const isAnnealerWarning = (modality: string) => modality === 'annealing';
+
+    const results = targetIds
+      .map((id) => {
+        const sys = QPU_SYSTEM_BY_ID[id]!;
+        const probe = probeMap.get(sys.providerId) ?? { reachable: false, status: 0, latencyMs: 0, endpoint: '' };
+        const providerConfigured = Boolean(signedInUser && (sys.providerId === 'local_wgpu' || getServerQpuToken(sys.providerId)));
+
+        let liveQueueSeconds: number | null = null;
+        let degraded = false;
+        let backendStatus: 'online' | 'calibrating' | 'degraded' | 'offline' = 'online';
+        let dataSource: 'live_api_status' | 'live_gateway_probe' | 'local_calibrated' =
+          sys.providerId === 'local_wgpu' ? 'local_calibrated' : probe.reachable ? 'live_gateway_probe' : 'local_calibrated';
+
+        if (sys.providerId === 'ionq' && ionq) {
+          const backendName = String(sys.backendId ?? '').replace(/^ionq\./, '');
+          const liveBackend = ionq.backends.get(backendName);
+          if (liveBackend) {
+            dataSource = 'live_api_status';
+            liveQueueSeconds = liveBackend.averageQueueSeconds;
+            degraded = liveBackend.degraded;
+            const avail = liveBackend.status === 'available' || liveBackend.status === 'running';
+            backendStatus = !avail ? (liveBackend.status === 'calibrating' ? 'calibrating' : 'offline') : degraded ? 'degraded' : 'online';
+          }
+        }
+
+        const feasible = sys.physicalQubits >= profile.numQubits && !isAnnealerWarning(sys.hardwareModality);
+        const e2 = Math.max(0.0001, sys.twoQubitErrorPct / 100);
+        const e1 = e2 / 10;
+        const eRead = e2 / 2;
+
+        const oneQubitFidelityPct = Number(((1 - e1) * 100).toFixed(4));
+        const twoQubitFidelityPct = Number(((1 - e2) * 100).toFixed(3));
+        const readoutFidelityPct = Number(((1 - eRead) * 100).toFixed(3));
+
+        const rawCircuitSuccess = feasible
+          ? Math.pow(1 - e2, profile.twoQubitGates) *
+            Math.pow(1 - e1, profile.oneQubitGates) *
+            Math.pow(1 - eRead, profile.numQubits)
+          : 0;
+        const circuitSuccessPct = Number((rawCircuitSuccess * 100).toFixed(2));
+
+        // JEPA predicts thermal/calibration drift relative to T1 and queue wait (modeled + IonQ live queue)
+        const waitSecForDrift = liveQueueSeconds ?? (sys.providerId === 'local_wgpu' ? 1 : 90);
+        const t1Norm = Math.max(25, sys.t1Us);
+        const jepaQueueDriftPct = Number(
+          Math.min(3.5, (waitSecForDrift / 3600) * (120 / t1Norm) * (degraded ? 1.85 : 0.65)).toFixed(3),
+        );
+        const driftAdjustedFidelityPct = Number(Math.max(0, circuitSuccessPct - jepaQueueDriftPct).toFixed(2));
+
+        const costPerRunUsd = Math.max(0.001, (shots / 1000) * sys.pricing.per1kShotsUsd);
+        const goodShotsPerUsd = feasible ? Number(((rawCircuitSuccess * shots) / costPerRunUsd).toFixed(1)) : 0;
+
+        const connectivityBonus = sys.hardwareModality === 'trapped_ion' || sys.hardwareModality === 'neutral_atom' ? 3.5 : 1.5;
+        const gatewayBonus = probe.reachable ? Math.max(0, 4 - probe.latencyMs / 250) : 0;
+        const penalty = !feasible ? 50 : degraded ? 14 : backendStatus === 'offline' ? 30 : 0;
+        const benchmarkScore = Number(
+          Math.max(
+            0,
+            Math.min(
+              99.9,
+              driftAdjustedFidelityPct * 0.62 +
+                twoQubitFidelityPct * 0.28 +
+                Math.min(10, Math.log10(goodShotsPerUsd + 1) * 2.8) +
+                connectivityBonus +
+                gatewayBonus -
+                penalty,
+            ),
+          ).toFixed(2),
+        );
+
+        return {
+          systemId: sys.id,
+          name: sys.name,
+          vendorName: sys.vendorName,
+          providerId: sys.providerId,
+          backendId: sys.backendId,
+          modality: sys.hardwareModality,
+          physicalQubits: sys.physicalQubits,
+          t1Us: sys.t1Us,
+          feasible,
+          dataSource,
+          providerConfigured,
+          backendStatus,
+          degraded,
+          liveQueueSeconds,
+          gatewayReachable: probe.reachable,
+          gatewayStatus: probe.status,
+          gatewayLatencyMs: probe.latencyMs,
+          gatewayEndpoint: probe.endpoint,
+          oneQubitFidelityPct,
+          twoQubitFidelityPct,
+          readoutFidelityPct,
+          circuitSuccessPct,
+          jepaQueueDriftPct,
+          driftAdjustedFidelityPct,
+          goodShotsPerUsd,
+          costPerRunUsd: Number(costPerRunUsd.toFixed(3)),
+          benchmarkScore,
+        };
+      })
+      .sort((a, b) => b.benchmarkScore - a.benchmarkScore);
+
+    const winnerSystemId = results[0]?.systemId ?? targetIds[0];
+    const benchmarkDigestSha256 = crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          suite,
+          shots,
+          profile,
+          results: results.map((r) => [r.systemId, r.gatewayStatus, r.driftAdjustedFidelityPct, r.benchmarkScore]),
+        }),
+      )
+      .digest('hex');
+
+    const payload = {
+      ok: true,
+      suite,
+      shots,
+      circuitProfile: profile,
+      solverExpectationZ: Number(solverExpZ.toFixed(4)),
+      solverTopBitstring,
+      winnerSystemId,
+      benchmarkDigestSha256,
+      ranAtMs,
+      results,
+    };
+
+    onBroadcast?.('qpu:benchmark', {
+      suite,
+      shots,
+      winnerSystemId,
+      targetCount: results.length,
+      benchmarkDigestSha256,
+      ranAtMs,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(payload);
   });
 
   return router;

@@ -18,6 +18,7 @@ import {
   buildCapabilityQasm,
   matchQuantumMasteryCapabilities,
 } from '../src/engine/quantumMasteryCatalog.ts';
+import { hmacSign } from './security.ts';
 
 export interface JepaResearchCitation {
   title: string;
@@ -521,6 +522,86 @@ export function createJepaResearchSession(input: {
   return fullSession;
 }
 
+const CONTEXT_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * A signed copy of what a follow-up or plan refinement needs from a session (owner, prompt,
+ * theorem), handed to the client. Sessions live in one instance's memory, so without it a
+ * follow-up that reaches another Cloud Run instance, or comes after a restart, finds nothing.
+ */
+export function issueResearchContextToken(session: JepaResearchSession): string | null {
+  if (!session.sessionOwnerKey || session.sessionOwnerKey === 'anon') return null;
+  const body = Buffer.from(
+    JSON.stringify({
+      i: session.interactionId,
+      o: session.sessionOwnerKey,
+      p: session.prompt.slice(0, 4000),
+      a: session.agent.slice(0, 80),
+      t: session.theoremName.slice(0, 200),
+      s: session.statementSha256.slice(0, 64),
+      e: Date.now() + CONTEXT_TOKEN_TTL_MS,
+    }),
+    'utf8',
+  ).toString('base64url');
+  return `rc1.${body}.${hmacSign(`rc1.${body}`)}`;
+}
+
+/**
+ * Puts a session back from its token when this instance doesn't hold it, so the usual lookups
+ * work. Returns false for a bad, expired or foreign token. Never overwrites a session in memory.
+ */
+export function restoreResearchSessionFromToken(token: unknown, ownerKey: string): boolean {
+  if (typeof token !== 'string' || token.length > 12_000) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'rc1') return false;
+  const expected = Buffer.from(hmacSign(`rc1.${parts[1]}`), 'utf8');
+  const actual = Buffer.from(parts[2], 'utf8');
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return false;
+  let claims: { i?: unknown; o?: unknown; p?: unknown; a?: unknown; t?: unknown; s?: unknown; e?: unknown };
+  try {
+    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return false;
+  }
+  if (
+    typeof claims.i !== 'string' ||
+    claims.o !== ownerKey ||
+    typeof claims.p !== 'string' ||
+    typeof claims.e !== 'number' ||
+    claims.e < Date.now()
+  ) {
+    return false;
+  }
+  if (sessionStore.has(claims.i)) return true;
+  sessionStore.set(claims.i, {
+    interactionId: claims.i,
+    sessionOwnerKey: ownerKey,
+    prompt: claims.p,
+    agent: typeof claims.a === 'string' ? claims.a : 'jepa',
+    collaborativePlanning: false,
+    toolScope: 'all',
+    status: 'completed',
+    createdAtMs: Date.now(),
+    completedAtMs: Date.now(),
+    reportMarkdown: '',
+    thoughts: [],
+    searchSteps: [],
+    visitedUrls: [],
+    citations: [],
+    codeSteps: [],
+    images: [],
+    theoremName: typeof claims.t === 'string' ? claims.t : '',
+    statementSha256: typeof claims.s === 'string' ? claims.s : '',
+  });
+  trimStore();
+  return true;
+}
+
+/** For tests: forget every session, as a fresh instance would. */
+export function clearResearchSessionsForTesting(): void {
+  sessionStore.clear();
+}
+
 export function getJepaResearchSession(id: string): JepaResearchSession | null {
   return sessionStore.get(id) ?? null;
 }
@@ -534,6 +615,7 @@ export function answerJepaResearchFollowup(input: {
   interactionId: string;
   answer: string;
   citations: JepaResearchCitation[];
+  contextToken?: string | null;
 } | null {
   const candidatePrior = sessionStore.get(input.previousInteractionId);
   const prior =
@@ -573,8 +655,15 @@ export function answerJepaResearchFollowup(input: {
     `- **Next Verification Step:** Stress-test \`${theorem}\` in **Lean Wiki** or click **Discuss in Chat** to probe boundary Q15 tolerances.`,
   ].join('\n');
 
+  // The client chains its next follow-up from this id, so keep it resolvable like the session it
+  // continues (same owner, prompt and theorem).
+  sessionStore.set(followupId, { ...prior, interactionId: followupId, createdAtMs: Date.now() });
+  trimStore();
+
+  const followupSession = sessionStore.get(followupId);
   return {
     interactionId: followupId,
+    contextToken: followupSession ? issueResearchContextToken(followupSession) : null,
     answer,
     citations:
       prior?.citations ??

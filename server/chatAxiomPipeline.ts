@@ -378,7 +378,7 @@ export async function runChatAxiomPipeline(
   };
 
   emit({}, baseTodos);
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setImmediate(r));
 
   const { leanSource: draftLean, witnessSource: draftWitness, effSpec } = buildCandidateLean(
     theoremName,
@@ -407,7 +407,7 @@ export async function runChatAxiomPipeline(
     domain: spec.domain,
   });
 
-  await new Promise((r) => setTimeout(r, 140));
+  await new Promise((r) => setImmediate(r));
 
   const sorrysRepairedCount = compileRes.repairLog.filter((step) =>
     step.diagnostics.some((d) => /sorry/i.test(d)),

@@ -1,4 +1,4 @@
-import { buildApiHeaders } from '../lib/authHeaders';
+import { buildApiHeaders, isSignedIn } from '../lib/authHeaders';
 import type {
   BackendEvolutionSnapshot,
   FrozenWorkspaceBackupMap,
@@ -366,6 +366,32 @@ class JepaModuleEvolutionController {
   private backendPollInterval: ReturnType<typeof setInterval> | null = null;
   private rafId: number | null = null;
   private lastRafMs = 0;
+  private rafBurstUntilMs = 0;
+
+  private readonly onRaf = (ts: number): void => {
+    if (this.lastRafMs > 0 && !document.hidden) {
+      const delta = ts - this.lastRafMs;
+      if (delta > 0 && delta < 500) {
+        const ring = this.rings[this.activeFocusModule];
+        ring.frameDeltas.push(delta);
+        if (ring.frameDeltas.length > RING_CAPACITY) ring.frameDeltas.shift();
+        if (delta > 34) ring.droppedFrames += 1;
+      }
+    }
+    if (ts < this.rafBurstUntilMs) {
+      this.lastRafMs = ts;
+      this.rafId = window.requestAnimationFrame(this.onRaf);
+    } else {
+      this.lastRafMs = 0;
+      this.rafId = null;
+    }
+  };
+
+  private startRafBurst(durationMs = 1000): void {
+    if (typeof window === 'undefined' || document.hidden) return;
+    this.rafBurstUntilMs = performance.now() + durationMs;
+    if (this.rafId === null) this.rafId = window.requestAnimationFrame(this.onRaf);
+  }
   private activeFocusModule: StudioModuleId = 'chat';
   private cachedSnapshot: JepaEngineSnapshot | null = null;
   private started = false;
@@ -407,25 +433,15 @@ class JepaModuleEvolutionController {
     // Cross-tab storage synchronization
     window.addEventListener('storage', this.handleCrossTabStorage);
 
-    // Lightweight RAF frame-delta probe writing strictly into mutable ring buffers (zero rerenders)
-    const onRaf = (ts: number) => {
-      if (this.lastRafMs > 0 && !document.hidden) {
-        const delta = ts - this.lastRafMs;
-        if (delta > 0 && delta < 500) {
-          const ring = this.rings[this.activeFocusModule];
-          ring.frameDeltas.push(delta);
-          if (ring.frameDeltas.length > RING_CAPACITY) ring.frameDeltas.shift();
-          if (delta > 34) ring.droppedFrames += 1;
-        }
-      }
-      this.lastRafMs = ts;
-      this.rafId = window.requestAnimationFrame(onRaf);
-    };
-    this.rafId = window.requestAnimationFrame(onRaf);
+    // Frame-delta probe writing into mutable ring buffers (zero rerenders). It samples in 1 s
+    // bursts (one per eval tick) instead of every frame forever, so an idle page stays idle.
+    this.startRafBurst();
 
     // Periodic idle-scheduled JEPA evaluator (every 5 seconds, skips when hidden or typing)
     this.evalInterval = setInterval(() => {
-      if (document.hidden || isUserTyping()) return;
+      if (document.hidden) return;
+      this.startRafBurst();
+      if (isUserTyping()) return;
       const runEval = () => this.evaluateTick();
       if (typeof window.requestIdleCallback === 'function') {
         window.requestIdleCallback(runEval, { timeout: 1200 });
@@ -1994,6 +2010,7 @@ class JepaModuleEvolutionController {
 
   async fetchBackendTelemetry(): Promise<void> {
     try {
+      if (!(await isSignedIn())) return;
       const res = await fetch('/api/evolution/telemetry', {
         headers: await buildApiHeaders(),
       });
@@ -2025,6 +2042,9 @@ class JepaModuleEvolutionController {
       return { ok: true, changesCount: 0, suppressedSilent: true };
     }
     try {
+      if (!(await isSignedIn())) {
+        return { ok: false, changesCount: 0, error: 'Sign in required to persist server evolution cycle.' };
+      }
       const prevCount = this.backendTelemetry?.recentChanges.length ?? 0;
       const res = await fetch('/api/evolution/cycle', {
         method: 'POST',

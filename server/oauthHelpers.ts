@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { deriveSubkey, hmacSign } from './security.ts';
 
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_PENDING_STATES = 1000;
@@ -76,41 +77,76 @@ function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
+/**
+ * OAuth state is stateless: `gh1.<expiresAt>.<sha256(nonce)>.<hmac>`, with the nonce in a cookie.
+ * Any instance can check it (Cloud Run may route the callback elsewhere, or restart in between).
+ * A per-instance set of used states stops replays on the instance that served the callback.
+ */
 export function createOAuthState(): { state: string; nonce: string } {
-  const now = Date.now();
-  for (const [key, entry] of pendingStates.entries()) {
-    if (entry.expiresAt <= now) pendingStates.delete(key);
-  }
-  while (pendingStates.size >= MAX_PENDING_STATES) {
-    const oldestKey = pendingStates.keys().next().value;
-    if (!oldestKey) break;
-    pendingStates.delete(oldestKey);
-  }
-  const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(32).toString('hex');
-  pendingStates.set(state, {
-    nonceHash: sha256Hex(nonce),
-    expiresAt: now + STATE_TTL_MS,
-  });
-  return { state, nonce };
+  const body = `gh1.${Date.now() + STATE_TTL_MS}.${sha256Hex(nonce)}`;
+  return { state: `${body}.${hmacSign(body)}`, nonce };
 }
 
 export function consumeOAuthState(
   incomingState: string | undefined,
   cookieNonce: string | undefined,
 ): boolean {
-  if (!incomingState || !cookieNonce) return false;
-  const entry = pendingStates.get(incomingState);
-  if (!entry) return false;
-  pendingStates.delete(incomingState); // Single-use
-  if (entry.expiresAt <= Date.now()) return false;
+  if (!incomingState || !cookieNonce || incomingState.length > 512) return false;
+  const parts = incomingState.split('.');
+  if (parts.length !== 4 || parts[0] !== 'gh1') return false;
+  const [, expRaw, nonceHash, sig] = parts;
+  const body = `gh1.${expRaw}.${nonceHash}`;
+  const expected = Buffer.from(hmacSign(body), 'utf8');
+  const actual = Buffer.from(sig, 'utf8');
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return false;
+  const expiresAt = Number(expRaw);
+  const now = Date.now();
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) return false;
+  const hashBuf = Buffer.from(nonceHash, 'utf8');
+  const cookieHashBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
+  if (hashBuf.length !== cookieHashBuf.length || !crypto.timingSafeEqual(hashBuf, cookieHashBuf)) return false;
 
-  const expectedBuf = Buffer.from(entry.nonceHash, 'utf8');
-  const actualBuf = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  return (
-    expectedBuf.length === actualBuf.length &&
-    crypto.timingSafeEqual(expectedBuf, actualBuf)
-  );
+  for (const [key, entry] of pendingStates.entries()) {
+    if (entry.expiresAt <= now) pendingStates.delete(key);
+  }
+  if (pendingStates.has(incomingState)) return false; // single-use on this instance
+  while (pendingStates.size >= MAX_PENDING_STATES) {
+    const oldestKey = pendingStates.keys().next().value;
+    if (!oldestKey) break;
+    pendingStates.delete(oldestKey);
+  }
+  pendingStates.set(incomingState, { nonceHash, expiresAt });
+  return true;
+}
+
+const SEALED_PREFIX = 'gs1.';
+
+/**
+ * Seals a GitHub session into its own cookie value (AES-256-GCM under a key derived from the
+ * server signing secret), so a session survives restarts and works on every instance.
+ */
+export function sealSessionToken(accessToken: string, user?: GitHubSessionUser | null): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', deriveSubkey('github-session'), iv);
+  const payload = JSON.stringify({ t: accessToken, u: user ?? null, e: Date.now() + SESSION_TTL_MS });
+  const ct = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
+  return SEALED_PREFIX + Buffer.concat([iv, cipher.getAuthTag(), ct]).toString('base64url');
+}
+
+function unsealSessionToken(value: string): SessionEntry | null {
+  try {
+    const raw = Buffer.from(value.slice(SEALED_PREFIX.length), 'base64url');
+    if (raw.length < 29) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveSubkey('github-session'), raw.subarray(0, 12));
+    decipher.setAuthTag(raw.subarray(12, 28));
+    const text = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(text) as { t?: unknown; u?: GitHubSessionUser | null; e?: unknown };
+    if (typeof parsed.t !== 'string' || typeof parsed.e !== 'number' || parsed.e <= Date.now()) return null;
+    return { accessToken: parsed.t, user: parsed.u ?? null, expiresAt: parsed.e };
+  } catch {
+    return null;
+  }
 }
 
 export function saveSessionToken(
@@ -136,6 +172,7 @@ export function saveSessionToken(
 
 export function getSessionEntry(sessionId: string | undefined): SessionEntry | null {
   if (!sessionId) return null;
+  if (sessionId.startsWith(SEALED_PREFIX)) return unsealSessionToken(sessionId);
   const entry = sessions.get(sessionId);
   if (!entry) return null;
   if (entry.expiresAt <= Date.now()) {

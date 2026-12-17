@@ -114,9 +114,9 @@ export const QpuCardMarketTelemetry: React.FC<QpuCardMarketTelemetryProps> = ({
   const deltaPositive = history.priceDeltaPct >= 0;
 
   return (
-    <div className="mt-3 space-y-2.5 border-t border-white/[0.06] pt-2.5">
+    <div className="mt-3 space-y-2.5 border-t border-white/[0.07] pt-3">
       {/* 7d Spot & 2Q Error Telemetry Strip */}
-      <div className="rounded-lg border border-white/[0.05] bg-[#090B11]/75 px-2.5 py-2 transition-colors hover:border-white/[0.1]">
+      <div>
         <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px] tabular-nums">
           <div className="flex min-w-0 items-center gap-1.5 truncate text-[#8B91A2]">
             <span className="truncate">
@@ -132,7 +132,7 @@ export const QpuCardMarketTelemetry: React.FC<QpuCardMarketTelemetryProps> = ({
           <div
             role="group"
             aria-label={`Chart metrics for ${system.name}`}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded border border-white/[0.07] bg-[#11141C] p-0.5 text-[9.5px]"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-white/[0.08] bg-[#090B11] p-0.5 text-[9.5px]"
           >
             {(
               [
@@ -149,7 +149,7 @@ export const QpuCardMarketTelemetry: React.FC<QpuCardMarketTelemetryProps> = ({
                   aria-pressed={active}
                   onClick={() => setSeriesMode(item.key)}
                   className={`rounded px-1.5 py-0.5 whitespace-nowrap transition-colors ${
-                    active ? 'bg-white/[0.14] text-white font-semibold' : 'text-[#787F92] hover:text-white'
+                    active ? 'bg-white/[0.14] font-semibold text-white' : 'text-[#8B91A2] hover:text-white'
                   }`}
                 >
                   {item.label}
@@ -159,15 +159,15 @@ export const QpuCardMarketTelemetry: React.FC<QpuCardMarketTelemetryProps> = ({
           </div>
         </div>
 
-        <div className="h-[68px] w-full min-w-0">
+        <div className="h-[72px] w-full min-w-0">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={history.points}
-              margin={{ top: 4, right: 3, left: -24, bottom: 0 }}
+              margin={{ top: 4, right: 2, left: -26, bottom: 0 }}
             >
               <defs>
                 <linearGradient id={`priceFill_${gradientUid}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#e2e8f0" stopOpacity={0.16} />
+                  <stop offset="0%" stopColor="#e2e8f0" stopOpacity={0.18} />
                   <stop offset="100%" stopColor="#e2e8f0" stopOpacity={0.0} />
                 </linearGradient>
               </defs>
@@ -180,7 +180,7 @@ export const QpuCardMarketTelemetry: React.FC<QpuCardMarketTelemetryProps> = ({
                 dataKey="day"
                 axisLine={false}
                 tickLine={false}
-                tick={{ fill: '#687082', fontSize: 9, fontFamily: 'monospace' }}
+                tick={{ fill: '#6D7587', fontSize: 9, fontFamily: 'monospace' }}
                 interval="preserveStartEnd"
                 dy={2}
               />

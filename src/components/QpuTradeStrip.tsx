@@ -12,6 +12,7 @@ import { FeeBreakdown, money, PaymentMethod, ReceiptDialog, SecureNote } from '.
 import { CardCheckout } from './payments/PayPalCardFields';
 import { receiptFromFill } from './payments/marketReceipts';
 import { qpuMarketStore, useQpuMarket } from '../store/qpuMarketStore';
+import { jepaFunctionBus } from '../engine/jepaFunctionBus';
 import type { QpuCatalogSystem, TokenPurchaseSettlementReceipt } from '../types/workbench';
 
 /**
@@ -161,6 +162,12 @@ export const QpuTradeStrip: React.FC<QpuTradeStripProps> = ({
     run('buy', async () => {
       const fill = await qpuMarketStore.buy(system, fillShots, venue);
       setLastFill(fill);
+      jepaFunctionBus.invoke(
+        'qpus',
+        `trade_buy:${system.id}`,
+        () => fill.shots,
+        { payloadHint: Math.round(fill.grossCents / 100), summary: `Market buy ${k(fill.shots)} on ${system.name}` },
+      );
       return `Bought ${k(fill.shots)} · ${formatUsd(fill.grossCents)} · ${fill.venue === 'spot' ? 'spot' : 'resale'}`;
     });
 
@@ -169,10 +176,22 @@ export const QpuTradeStrip: React.FC<QpuTradeStripProps> = ({
       if (sellMode === 'list') {
         const l = await qpuMarketStore.list(system, shots, askCents);
         setLastFill(null);
+        jepaFunctionBus.invoke(
+          'qpus',
+          `trade_list:${system.id}`,
+          () => l.shots,
+          { payloadHint: Math.round(askCents / 100), summary: `Listed ${k(l.shots)} on ${system.name}` },
+        );
         return `Listed ${k(l.shots)} at ${formatUsd(l.askPer1kCents)}/1k`;
       }
       const fill = await qpuMarketStore.sellNow(system, shots, bestBid);
       setLastFill(fill);
+      jepaFunctionBus.invoke(
+        'qpus',
+        `trade_sell:${system.id}`,
+        () => fill.shots,
+        { payloadHint: Math.round(fill.netCents / 100), summary: `Sold ${k(fill.shots)} on ${system.name}` },
+      );
       return `Sold ${k(fill.shots)} · +${formatUsd(fill.netCents)} credit`;
     });
 
@@ -180,27 +199,33 @@ export const QpuTradeStrip: React.FC<QpuTradeStripProps> = ({
     run('redeem', async () => {
       const r = await onRedeemTokens(system, 1, 0);
       if (!r) throw new Error('Token redemption failed.');
+      jepaFunctionBus.invoke(
+        'qpus',
+        `trade_redeem:${system.id}`,
+        () => 1000,
+        { payloadHint: Math.round(r.netRedemptionUsd), summary: `Redeemed 1k shots on ${system.name}` },
+      );
       return `Redeemed 1k shots of tokens · +$${r.netRedemptionUsd.toFixed(2)}`;
     });
 
   return (
     <div className="border-t border-white/[0.07] pt-2.5" data-testid={`trade-${system.id}`}>
       {/* Price ladder: spot, resale, bid and held on one fixed line */}
-      <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[#8B91A2]">
+      <div className="mb-2 flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums text-[#8B91A2]">
         <span className="min-w-0 truncate">
-          Spot <span className="text-fg">{formatUsd(book.spotPer1kCents)}</span>
+          Spot <span className="font-semibold text-[#E8EAF0]">{formatUsd(book.spotPer1kCents)}</span>
           {book.resaleDiscountPct > 0 && (
             <>
-              {' · '}Resale <span className="text-emerald-300">{formatUsd(book.bestAskPer1kCents)}</span>
+              {' · '}Resale <span className="font-semibold text-emerald-300">{formatUsd(book.bestAskPer1kCents)}</span>
             </>
           )}
           {bestBid && (
             <>
-              {' · '}Bid <span className="text-fg">{formatUsd(bestBid.bidPer1kCents)}</span>
+              {' · '}Bid <span className="text-[#D6DAE6]">{formatUsd(bestBid.bidPer1kCents)}</span>
             </>
           )}
         </span>
-        <span className={`shrink-0 ${held > 0 ? 'text-emerald-300' : ''}`}>
+        <span className={`shrink-0 ${held > 0 ? 'font-semibold text-emerald-300' : 'text-[#787F92]'}`}>
           {held > 0 ? `${k(held)} held` : '0 held'}
         </span>
       </div>
@@ -208,7 +233,7 @@ export const QpuTradeStrip: React.FC<QpuTradeStripProps> = ({
       {mode === 'idle' && (
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => open('buy')} className={primaryBtn}>
-            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#ff8f59]" />
             <span>Buy · from {formatUsd(book.bestAskPer1kCents)}</span>
           </button>
           <button
@@ -217,7 +242,7 @@ export const QpuTradeStrip: React.FC<QpuTradeStripProps> = ({
             className={ghostBtn}
             title={available > 0 ? 'Sell now or list for resale' : 'Buy shots first, then sell or list them'}
           >
-            <ArrowDownRight className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+            <ArrowDownRight className="mr-1.5 h-3.5 w-3.5 shrink-0 text-[#9BA1B0]" />
             <span>{available > 0 ? `Sell · ${k(available)}` : 'Sell'}</span>
           </button>
         </div>

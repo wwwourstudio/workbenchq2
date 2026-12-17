@@ -109,9 +109,11 @@ try {
       if (!navigator.gpu) {
         return { ok: false, error: 'navigator.gpu is unavailable in this Chromium environment' };
       }
-      const adapter =
+      // An adapter can create only one device, so each variant asks for a fresh one.
+      const getAdapter = async () =>
         (await navigator.gpu.requestAdapter()) ??
         (await navigator.gpu.requestAdapter({ forceFallbackAdapter: true }));
+      const adapter = await getAdapter();
       if (!adapter) {
         return { ok: false, error: 'requestAdapter() returned null (both default and fallback)' };
       }
@@ -125,7 +127,11 @@ try {
       }
 
       const runVariant = async (variantName, shaderCode, requiredFeatures) => {
-        const device = await adapter.requestDevice({
+        const variantAdapter = await getAdapter();
+        if (!variantAdapter) {
+          throw new Error(`${variantName}: requestAdapter() returned null`);
+        }
+        const device = await variantAdapter.requestDevice({
           requiredFeatures,
           requiredLimits: {
             maxStorageBuffersPerShaderStage: requiredStorageBuffers,
@@ -137,7 +143,9 @@ try {
         const compilation = await module.getCompilationInfo();
         const compileErrors = compilation.messages.filter((m) => m.type === 'error');
         if (compileErrors.length > 0) {
-          throw new Error(`${variantName} WGSL compile failed: ${JSON.stringify(compileErrors)}`);
+          throw new Error(
+            `${variantName} WGSL compile failed: ${compileErrors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join(' | ')}`,
+          );
         }
 
         const pipeline = device.createComputePipeline({

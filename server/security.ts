@@ -3,17 +3,51 @@ import type express from 'express';
 
 const EPHEMERAL_BOOT_SIGNING_KEY = crypto.randomBytes(32);
 
-export function hasConfiguredSigningSecret(): boolean {
+/**
+ * A key shared by every server instance, loaded at boot when WORKBENCH_SIGNING_SECRET is not set
+ * (server/firebaseAdmin.ts keeps it in Firestore). Without one, each instance signs with its own
+ * boot key, so a passkey challenge, GitHub sign-in or billing signature made on one instance fails
+ * on another, or after a restart.
+ */
+let sharedSigningKey: Buffer | null = null;
+
+function envSigningKey(): Buffer | null {
   const configured = process.env.WORKBENCH_SIGNING_SECRET?.trim();
-  return Boolean(configured && configured.length >= 32);
+  return configured && configured.length >= 32 ? crypto.createHash('sha256').update(configured, 'utf8').digest() : null;
+}
+
+export function hasConfiguredSigningSecret(): boolean {
+  return Boolean(envSigningKey() || sharedSigningKey);
+}
+
+/** Which key signs right now: the env secret, the shared stored key, or this instance's boot key. */
+export function signingKeySource(): 'env' | 'shared' | 'ephemeral' {
+  return envSigningKey() ? 'env' : sharedSigningKey ? 'shared' : 'ephemeral';
+}
+
+/**
+ * Loads the shared key unless WORKBENCH_SIGNING_SECRET is set. Never throws: on failure (no
+ * Firestore credentials, timeout) the instance keeps its boot key and says so.
+ */
+export async function initSharedSigningKey(
+  load: () => Promise<Buffer>,
+  timeoutMs = 8000,
+): Promise<'env' | 'shared' | 'ephemeral'> {
+  if (envSigningKey()) return 'env';
+  try {
+    const key = await Promise.race([
+      load(),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timed out')), timeoutMs).unref()),
+    ]);
+    if (key.length >= 32) sharedSigningKey = crypto.createHash('sha256').update(key).digest();
+  } catch (error) {
+    console.warn('Shared signing key unavailable:', error instanceof Error ? error.message : error);
+  }
+  return signingKeySource();
 }
 
 function getSigningKey(): Buffer {
-  const configured = process.env.WORKBENCH_SIGNING_SECRET?.trim();
-  if (configured && configured.length >= 32) {
-    return crypto.createHash('sha256').update(configured, 'utf8').digest();
-  }
-  return EPHEMERAL_BOOT_SIGNING_KEY;
+  return envSigningKey() ?? sharedSigningKey ?? EPHEMERAL_BOOT_SIGNING_KEY;
 }
 
 export function getSessionScope(req: express.Request): string {
@@ -169,6 +203,11 @@ export function createRateLimiter(maxRequests: number, windowMs: number): expres
     }
     next();
   };
+}
+
+/** A 32-byte key for one purpose, derived from the server signing key (stable across instances when WORKBENCH_SIGNING_SECRET is set). */
+export function deriveSubkey(label: string): Buffer {
+  return crypto.createHmac('sha256', getSigningKey()).update(`wb-subkey:${label}`, 'utf8').digest();
 }
 
 /** HMAC-SHA256 (base64url) of an arbitrary string under the server signing key. */

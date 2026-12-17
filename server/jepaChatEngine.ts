@@ -1438,24 +1438,17 @@ export async function runJepaChatSynthesis(input: JepaChatSynthesisInput): Promi
 
   const finalMarkdown = sections.join('\n');
 
+  // The answer is already complete: send it in paragraph-sized pieces with no artificial pacing.
+  const CHUNK_TARGET = 1024;
   let cursor = 0;
   while (cursor < finalMarkdown.length) {
-    let nextEnd = Math.min(finalMarkdown.length, cursor + 40);
+    let nextEnd = Math.min(finalMarkdown.length, cursor + CHUNK_TARGET);
     if (nextEnd < finalMarkdown.length) {
-      const spaceIdx = finalMarkdown.indexOf(' ', nextEnd);
-      const newlineIdx = finalMarkdown.indexOf('\n', cursor);
-      if (newlineIdx !== -1 && newlineIdx < nextEnd + 16) {
-        nextEnd = newlineIdx + 1;
-      } else if (spaceIdx !== -1 && spaceIdx < nextEnd + 16) {
-        nextEnd = spaceIdx + 1;
-      }
+      const breakIdx = finalMarkdown.lastIndexOf('\n', nextEnd);
+      if (breakIdx > cursor) nextEnd = breakIdx + 1;
     }
-    const piece = finalMarkdown.slice(cursor, nextEnd);
+    emitSse({ text: finalMarkdown.slice(cursor, nextEnd) });
     cursor = nextEnd;
-    emitSse({ text: piece });
-
-    const isParagraphBreak = piece.includes('\n\n') || piece.endsWith('\n');
-    await new Promise((r) => setTimeout(r, isParagraphBreak ? 16 : 8));
   }
 
   return finalMarkdown;

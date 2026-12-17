@@ -695,9 +695,18 @@ export const AgentArmyMissionControl: React.FC<AgentArmyMissionControlProps> = (
                   className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#111319] px-3 py-2"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12px] font-medium text-[#E8E9EF]">{m.title}</div>
+                    <div className="flex items-center gap-1.5 truncate text-[12px] font-medium text-[#E8E9EF]">
+                      {m.ownerKey === 'system' && (
+                        <span className="shrink-0 rounded border border-white/[0.12] px-1 font-mono text-[9px] uppercase tracking-wide text-[#9AA0AE]">
+                          Example
+                        </span>
+                      )}
+                      <span className="truncate">{m.title}</span>
+                    </div>
                     <div className="font-mono text-[10px] text-[#7E8494] tabular-nums">
-                      {m.theoremName} · {m.repairPasses} pass · {m.attackedAssumptions} axioms · OOD {m.jepaOodBeforeQ15}→{m.jepaOodAfterQ15}
+                      {m.theoremName} · {m.repairPasses} pass
+                      {m.attackedAssumptions > 0 ? ` · ${m.attackedAssumptions} axioms` : ''}
+                      {m.jepaOodBeforeQ15 > 0 || m.jepaOodAfterQ15 > 0 ? ` · OOD ${m.jepaOodBeforeQ15}→${m.jepaOodAfterQ15}` : ''}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">

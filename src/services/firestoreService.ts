@@ -3,7 +3,6 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -2151,23 +2150,6 @@ export async function listLegacyCloudThreads(uid: string): Promise<ChatThreadDoc
 }
 
 // --- Startup Firestore Connection Verification ---
-let firestoreConnectionTested = false;
-
-export async function testFirestoreConnection(): Promise<boolean> {
-  if (firestoreConnectionTested) return true;
-  firestoreConnectionTested = true;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-      return false;
-    }
-    // Permission error or missing document still confirms live network connectivity to Firestore.
-    return true;
-  }
-}
 
 // --- 11. Persistent JEPA 8x8 Q15 Action Memory & MPC Checkpoint ---
 export interface JepaActionMemoryCloudDoc {

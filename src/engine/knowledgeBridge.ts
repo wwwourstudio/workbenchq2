@@ -39,6 +39,33 @@ export type ResearchPhase =
   | 'completed'
   | 'failed';
 
+
+const RESEARCH_CONTEXT_SLOT = 'workbench_research_context_tokens_v1';
+
+/** Remembers a session's signed context token, so follow-ups on a reopened report still work. */
+function rememberResearchContextToken(interactionId: string | undefined, token: unknown): void {
+  if (!interactionId || typeof token !== 'string' || typeof localStorage === 'undefined') return;
+  try {
+    const map = JSON.parse(localStorage.getItem(RESEARCH_CONTEXT_SLOT) ?? '{}') as Record<string, string>;
+    map[interactionId] = token;
+    const keys = Object.keys(map);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 60))) delete map[k];
+    localStorage.setItem(RESEARCH_CONTEXT_SLOT, JSON.stringify(map));
+  } catch {
+    // storage unavailable: the in-memory token still covers this session
+  }
+}
+
+function recallResearchContextToken(interactionId: string | null | undefined): string | null {
+  if (!interactionId || typeof localStorage === 'undefined') return null;
+  try {
+    const map = JSON.parse(localStorage.getItem(RESEARCH_CONTEXT_SLOT) ?? '{}') as Record<string, string>;
+    return typeof map[interactionId] === 'string' ? map[interactionId] : null;
+  } catch {
+    return null;
+  }
+}
+
 export const KNOWLEDGE_RESEARCH_PRESETS = [
   {
     title: 'QPU Hardware Benchmarks (2025–2026)',
@@ -914,6 +941,10 @@ class KnowledgeResearchController {
         phase: useCollaborative ? 'polling_plan' : 'polling_report',
       });
 
+      this.researchContextToken = typeof (data as { contextToken?: unknown }).contextToken === 'string'
+        ? ((data as { contextToken: string }).contextToken)
+        : null;
+      rememberResearchContextToken(data.interactionId, this.researchContextToken);
       const pollResult = await this.pollUntilDone(
         data.interactionId,
         useCollaborative ? 'plan' : 'report',
@@ -921,6 +952,7 @@ class KnowledgeResearchController {
         useCollaborative,
         rawPrompt,
         mySeq,
+        data,
       );
       return pollResult;
     } catch (err) {
@@ -961,6 +993,7 @@ class KnowledgeResearchController {
           agent: this.state.agentModel,
           collaborativePlanning: !approveAndRun,
           previousInteractionId: parentId,
+          previousContextToken: this.researchContextToken ?? undefined,
           toolScope: this.state.toolScope,
         }),
       });
@@ -981,6 +1014,10 @@ class KnowledgeResearchController {
         phase: approveAndRun ? 'polling_report' : 'polling_plan',
       });
 
+      this.researchContextToken = typeof (data as { contextToken?: unknown }).contextToken === 'string'
+        ? ((data as { contextToken: string }).contextToken)
+        : this.researchContextToken;
+      rememberResearchContextToken(data.interactionId, (data as { contextToken?: unknown }).contextToken);
       await this.pollUntilDone(
         data.interactionId,
         approveAndRun ? 'report' : 'plan',
@@ -988,6 +1025,7 @@ class KnowledgeResearchController {
         !approveAndRun,
         this.state.question,
         mySeq,
+        data,
       );
     } catch (err) {
       this.stopTimers();
@@ -1006,7 +1044,14 @@ class KnowledgeResearchController {
     collaborative: boolean,
     originalPrompt: string,
     mySeq: number,
+    firstSnapshot?: Partial<ResearchInteractionSnapshot>,
   ): Promise<{ ok: boolean; report?: Omit<SavedResearchReport, 'ownerId' | 'updatedAtMs'>; snapshot?: ResearchInteractionSnapshot; error?: string }> {
+    // The server usually answers complete on the first request. Use that answer instead of asking
+    // again: a second request can reach another instance that never held the session.
+    let pending: Partial<ResearchInteractionSnapshot> | undefined =
+      firstSnapshot && (firstSnapshot.status === 'completed' || firstSnapshot.status === 'failed')
+        ? firstSnapshot
+        : undefined;
     return new Promise((resolve) => {
       const step = async () => {
         if (this.pollCancelled || mySeq !== this.runSeq) {
@@ -1014,15 +1059,21 @@ class KnowledgeResearchController {
           return;
         }
         try {
-          const headers = await buildApiHeaders();
-          const res = await fetch(`/api/research/${encodeURIComponent(interactionId)}`, {
-            headers,
-          });
-          const data = (await res.json()) as Partial<ResearchInteractionSnapshot> & {
-            error?: string;
-          };
-          if (!res.ok) {
-            throw new Error(data.error || `Polling failed (${res.status})`);
+          let data: Partial<ResearchInteractionSnapshot> & { error?: string };
+          if (pending) {
+            data = pending;
+            pending = undefined;
+          } else {
+            const headers = await buildApiHeaders();
+            const res = await fetch(`/api/research/${encodeURIComponent(interactionId)}`, {
+              headers,
+            });
+            data = (await res.json()) as Partial<ResearchInteractionSnapshot> & {
+              error?: string;
+            };
+            if (!res.ok) {
+              throw new Error(data.error || `Polling failed (${res.status})`);
+            }
           }
           if (this.pollCancelled || mySeq !== this.runSeq) {
             resolve({ ok: false, error: 'Cancelled' });
@@ -1093,6 +1144,9 @@ class KnowledgeResearchController {
     });
   }
 
+  /** Signed session context from the server, so follow-ups work on any instance (see researchRouter). */
+  private researchContextToken: string | null = null;
+
   askFollowup = async (question: string): Promise<boolean> => {
     const q = question.trim();
     const prevId = this.state.lastFollowupInteractionId || this.state.session?.interactionId;
@@ -1116,13 +1170,19 @@ class KnowledgeResearchController {
         body: JSON.stringify({
           question: q,
           previousInteractionId: prevId,
+          contextToken: recallResearchContextToken(prevId) ?? this.researchContextToken ?? undefined,
         }),
       });
       const data = (await res.json()) as {
         interactionId?: string;
         answer?: string;
         error?: string;
+        contextToken?: string | null;
       };
+      if (res.ok && typeof data.contextToken === 'string') {
+        this.researchContextToken = data.contextToken;
+        rememberResearchContextToken(data.interactionId, data.contextToken);
+      }
       if (!res.ok) {
         throw new Error(data.error || `Follow-up request failed (${res.status}).`);
       }

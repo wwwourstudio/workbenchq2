@@ -1,6 +1,6 @@
 import type { AuthenticatorTransportFuture } from '@simplewebauthn/server';
-import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 import type { PasskeyBackend, StoredPasskey } from './passkeyRouter.ts';
+import { getAdminApp, getAdminFirestore } from './firebaseAdmin.ts';
 
 /**
  * Firestore + Firebase Auth backend for passkeys, using firebase-admin with Application Default
@@ -13,28 +13,35 @@ import type { PasskeyBackend, StoredPasskey } from './passkeyRouter.ts';
 
 let backendPromise: Promise<PasskeyBackend> | null = null;
 
+let lastFailureAtMs = 0;
+const RETRY_AFTER_FAILURE_MS = 60_000;
+
 export function getFirestorePasskeyBackend(): Promise<PasskeyBackend> {
   if (!backendPromise) {
     backendPromise = createBackend().catch((error) => {
-      backendPromise = null; // allow a retry once credentials are fixed
+      lastFailureAtMs = Date.now();
+      // Retry once credentials are fixed, but not on every request: each attempt probes the
+      // credentials chain, which is slow when none is configured.
+      setTimeout(() => {
+        backendPromise = null;
+      }, RETRY_AFTER_FAILURE_MS).unref();
       throw error;
     });
   }
   return backendPromise;
 }
 
-async function createBackend(): Promise<PasskeyBackend> {
-  const { initializeApp, getApps, applicationDefault } = await import('firebase-admin/app');
-  const { getAuth } = await import('firebase-admin/auth');
-  const { getFirestore } = await import('firebase-admin/firestore');
+/** For tests and diagnostics: when the last connection attempt failed (0 if never). */
+export function getPasskeyBackendLastFailureAtMs(): number {
+  return lastFailureAtMs;
+}
 
-  const projectId = (process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId).trim();
-  const app =
-    getApps().find((a) => a.name === 'passkeys') ??
-    initializeApp({ credential: applicationDefault(), projectId }, 'passkeys');
+async function createBackend(): Promise<PasskeyBackend> {
+  const { getAuth } = await import('firebase-admin/auth');
+  const app = await getAdminApp();
 
   const auth = getAuth(app);
-  const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  const db = await getAdminFirestore();
   const creds = db.collection('passkeyCredentials');
   const nonces = db.collection('passkeyNonces');
 

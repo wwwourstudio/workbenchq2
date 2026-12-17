@@ -20,13 +20,20 @@ export function createJepaShardRouter(
     { lastNonce: number; lastWindowHash: string; subEpsAccum: number[] }
   >();
 
+  // Artifacts are read on every manifest-lock request; keep the parsed JSON until the file changes.
+  const jsonCache = new Map<string, { mtimeMs: number; size: number; value: unknown }>();
   const readJsonIfExists = (relPath: string): unknown => {
     try {
       const baseDir = path.resolve(rootDir);
       const fullPath = path.resolve(baseDir, relPath);
       if (!fullPath.startsWith(baseDir + path.sep)) return null;
-      if (!fs.existsSync(fullPath)) return null;
-      return JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
+      const stat = fs.statSync(fullPath, { throwIfNoEntry: false });
+      if (!stat) return null;
+      const cached = jsonCache.get(fullPath);
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.value;
+      const value = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
+      jsonCache.set(fullPath, { mtimeMs: stat.mtimeMs, size: stat.size, value });
+      return value;
     } catch {
       return null;
     }

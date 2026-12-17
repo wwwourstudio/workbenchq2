@@ -9,6 +9,8 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   updateProfile,
   User,
@@ -79,7 +81,6 @@ import {
   subscribeMeshOperations,
   subscribeMeshQpus,
   subscribeMeshState,
-  testFirestoreConnection,
   updateUserBillingCycle,
   updateUserDisplayName,
   updateUserTier,
@@ -133,6 +134,7 @@ import {
   TOKEN_FEE_SCHEDULE,
 } from './config/tiers';
 import { AppSidebar } from './components/AppSidebar';
+import { PageSkeleton } from './components/PageSkeletons';
 import { ChatFirstView, LocalChatMessage, ParsedWorkBenchAction } from './components/ChatFirstView';
 import type { CommandPaletteAction } from './components/CommandPalette';
 import {
@@ -181,13 +183,33 @@ import { STUDIO_MODULE_IDS } from './engine/jepaModuleRegistry';
 import { clampQ15, quantizeQ15 } from './engine/q15';
 import { proveWindow } from './engine/zeptoReceiptClient';
 import { JepaModuleShell, useJepaEvolutionSnapshot } from './components/JepaModuleShell';
-import { JepaInspectorDrawer, type JepaInspectorTab } from './components/JepaInspectorDrawer';
-import { JepaReleasesView } from './components/JepaReleasesView';
+import type { JepaInspectorTab } from './components/JepaInspectorDrawer';
 import { GlobalJepaControlStrip } from './components/GlobalJepaControlStrip';
-import { JepaCommandConsoleModal } from './components/JepaCommandConsoleModal';
 import { lazyWithReload, setChunkResumeProvider, takeChunkResumeTab } from './lib/chunkReload.ts';
 import { onKernelDiscovered, type KernelDiscovery } from './services/kernelsService.ts';
 import { getLocalLlmSettings, localLlmLabel, rewriteWithLocalLlm } from './services/localLlm.ts';
+
+const JepaReleasesView = lazyWithReload(() =>
+  import('./components/JepaReleasesView').then((m) => ({ default: m.JepaReleasesView })),
+);
+const JepaInspectorDrawer = lazyWithReload(() =>
+  import('./components/JepaInspectorDrawer').then((m) => ({ default: m.JepaInspectorDrawer })),
+);
+const JepaCommandConsoleModal = lazyWithReload(() =>
+  import('./components/JepaCommandConsoleModal').then((m) => ({ default: m.JepaCommandConsoleModal })),
+);
+
+/** Verification links bring the user back to this app instead of a bare Firebase page. */
+function verificationActionSettings(): { url: string } | undefined {
+  return typeof window === 'undefined' ? undefined : { url: window.location.origin + '/' };
+}
+
+/** True once `open` has been true: lets a lazy panel load on first open and keep its state after. */
+function useOpenedOnce(open: boolean): boolean {
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
+  return opened;
+}
 
 const CommandPalette = lazyWithReload(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
@@ -411,6 +433,8 @@ export default function App() {
   const [jepaDrawerModuleId, setJepaDrawerModuleId] = useState<StudioModuleId>('chat');
   const [jepaDrawerInitialTab, setJepaDrawerInitialTab] = useState<JepaInspectorTab>('telemetry');
   const [jepaConsoleOpen, setJepaConsoleOpen] = useState(false);
+  const jepaConsoleMounted = useOpenedOnce(jepaConsoleOpen);
+  const jepaDrawerMounted = useOpenedOnce(jepaDrawerOpen);
   const [requestedVendorFilter, setRequestedVendorFilter] = useState<{ vendor: string; seq: number } | null>(null);
   const [openListQpuSeq, setOpenListQpuSeq] = useState(0);
   const [auditTabRequest, setAuditTabRequest] = useState<{ tab: AuditSubTab; seq: number } | null>(
@@ -491,9 +515,6 @@ export default function App() {
       const verifiedUid = user?.uid && isVerifiedAccount(user) ? user.uid : null;
       void jepaModuleEvolution.attachVerifiedUser(verifiedUid);
       void jepaFunctionBus.hydrateFromCloudMemory(verifiedUid);
-      if (verifiedUid) {
-        void testFirestoreConnection();
-      }
       if (!user) {
         loadedCollectionsRef.current = {
           uid: null,
@@ -801,7 +822,18 @@ export default function App() {
   }, [showToast]);
 
   const handleGoogleAuth = useCallback(async () => {
-    const cred = await signInWithPopup(auth, googleProvider);
+    let cred;
+    try {
+      cred = await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code ?? '';
+      // Embedded or locked-down browsers can't open the Google window: sign in by redirect instead.
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw error;
+    }
     const profile = isVerifiedAccount(cred.user)
       ? await ensureUserProfile(cred.user).catch(() => makeFallbackProfile(cred.user))
       : makeFallbackProfile(cred.user);
@@ -825,7 +857,7 @@ export default function App() {
     async (name: string, email: string, password: string) => {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
       await updateProfile(cred.user, { displayName: name.slice(0, 120) });
-      void sendEmailVerification(cred.user).catch(() => {});
+      void sendEmailVerification(cred.user, verificationActionSettings()).catch(() => {});
       const profile: UserProfileDoc = {
         ...makeFallbackProfile(cred.user),
         displayName: name.slice(0, 120),
@@ -871,7 +903,7 @@ export default function App() {
   const handleSendVerification = useCallback(async () => {
     if (!firebaseUser) return;
     try {
-      await sendEmailVerification(firebaseUser);
+      await sendEmailVerification(firebaseUser, verificationActionSettings());
       showToast(`Verification email sent to ${firebaseUser.email}`);
     } catch {
       showToast('Unable to send verification email right now.');
@@ -884,6 +916,11 @@ export default function App() {
       await firebaseUser.reload();
       const refreshed = auth.currentUser;
       if (refreshed && isVerifiedAccount(refreshed)) {
+        // reload() updates the user object but not the ID token: until the token is refreshed,
+        // the server and Firestore rules still see email_verified=false and reject the account.
+        await refreshed.getIdToken(true);
+        void jepaModuleEvolution.attachVerifiedUser(refreshed.uid);
+        void jepaFunctionBus.hydrateFromCloudMemory(refreshed.uid);
         const profile = await ensureUserProfile(refreshed);
         setFirebaseUser(refreshed);
         setUserProfile(profile);
@@ -897,7 +934,43 @@ export default function App() {
     }
   }, [firebaseUser, showToast]);
 
+  // Finish a Google sign-in that fell back to a redirect, and report its error if it failed.
+  useEffect(() => {
+    getRedirectResult(auth).catch((error: unknown) => {
+      const code = (error as { code?: string } | null)?.code ?? '';
+      if (code && code !== 'auth/no-auth-event') showToast('Google sign-in did not finish. Try again.');
+    });
+  }, [showToast]);
+
+  // Notice a verified email without a manual refresh: check when the user comes back to this tab
+  // (they usually click the link in their mail app or another tab).
+  useEffect(() => {
+    if (!firebaseUser || accountVerified || !firebaseUser.email) return;
+    let checking = false;
+    const check = async () => {
+      if (checking || document.visibilityState !== 'visible') return;
+      checking = true;
+      try {
+        await firebaseUser.reload();
+        if (auth.currentUser?.emailVerified) await handleReloadAuthUser();
+      } catch {
+        // offline or token error: try again on the next focus
+      } finally {
+        checking = false;
+      }
+    };
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [firebaseUser, accountVerified, handleReloadAuthUser]);
+
   const handleSignOut = useCallback(async () => {
+    // GitHub is linked per browser, not per account: drop it so the next person to sign in here
+    // doesn't see this account's repositories.
+    void fetch('/api/github/disconnect', { method: 'POST', credentials: 'include' }).catch(() => {});
     await signOut(auth);
     setUserProfile(null);
     setSandboxBillingMode(false);
@@ -1977,27 +2050,32 @@ export default function App() {
             setAuditTabRequest({ tab: 'stress', seq: Date.now() });
             handleSelectTab('audit');
             const headers = await buildApiHeaders();
-            try {
-              const resp = await fetch('/api/audit/monte-carlo-200k', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...headers },
-                body: JSON.stringify({ trials: 200_000, seed: 2026 }),
-              });
-              if (resp.ok) {
-                const payload = (await resp.json()) as {
-                  monteCarlo?: { i32OverflowCount?: number; ibpSoundnessViolations?: number };
-                  leanNonVacuity?: { passedCount?: number; totalCount?: number };
-                };
-                const ov = payload.monteCarlo?.i32OverflowCount ?? 0;
-                const w = `${payload.leanNonVacuity?.passedCount ?? 8}/${payload.leanNonVacuity?.totalCount ?? 8}`;
-                void simulationStore.runStressTest();
-                return {
-                  summary: `Certified 200k Q15 (${ov} overflows) & Lean 4 NonVacuity ${w}`,
-                  undo: () => handleSelectTab(prevTab),
-                };
+            const hasBearer = Object.keys(headers).some(
+              (k) => k.toLowerCase() === 'authorization' && Boolean(headers[k]),
+            );
+            if (hasBearer) {
+              try {
+                const resp = await fetch('/api/audit/monte-carlo-200k', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', ...headers },
+                  body: JSON.stringify({ trials: 200_000, seed: 2026 }),
+                });
+                if (resp.ok) {
+                  const payload = (await resp.json()) as {
+                    monteCarlo?: { i32OverflowCount?: number; ibpSoundnessViolations?: number };
+                    leanNonVacuity?: { passedCount?: number; totalCount?: number };
+                  };
+                  const ov = payload.monteCarlo?.i32OverflowCount ?? 0;
+                  const w = `${payload.leanNonVacuity?.passedCount ?? 8}/${payload.leanNonVacuity?.totalCount ?? 8}`;
+                  void simulationStore.runStressTest();
+                  return {
+                    summary: `Certified 200k Q15 (${ov} overflows) & Lean 4 NonVacuity ${w}`,
+                    undo: () => handleSelectTab(prevTab),
+                  };
+                }
+              } catch {
+                // Fall back cleanly to local stress test execution
               }
-            } catch {
-              // Fall back cleanly to local stress test execution
             }
             void simulationStore.runStressTest();
             return {
@@ -2016,14 +2094,18 @@ export default function App() {
                 body: JSON.stringify({
                   tileCount: s.tileCount,
                   partitionCount: 4,
-                  schmidtRankCap: 8,
+                  bondChi: 8,
                 }),
               });
               if (resp.ok) {
-                const payload = (await resp.json()) as { certificateSha256?: string };
+                const payload = (await resp.json()) as {
+                  serverCertificateSha256?: string;
+                  certificateSha256?: string;
+                };
+                const digest = payload.serverCertificateSha256 ?? payload.certificateSha256;
                 return {
-                  summary: payload.certificateSha256
-                    ? `Stitched 4D Hilbert Lattice (cert ${payload.certificateSha256.slice(0, 8)})`
+                  summary: digest
+                    ? `Stitched 4D Hilbert Lattice (cert ${digest.slice(0, 8)})`
                     : 'Stitched 4D Hilbert Space partitions',
                   undo: () => handleSelectTab(prevTab),
                 };
@@ -2061,18 +2143,23 @@ export default function App() {
             simulationStore.setMeshDecoderMode('jepa');
             hilbertJepaController.stabilizeAll();
             const headers = await buildApiHeaders();
-            try {
-              await fetch('/api/mesh/ftqc-verify', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...headers },
-                body: JSON.stringify({
-                  physicalErrorRate: 0.0024,
-                  codeDistance: 7,
-                  decoderMode: 'jepa',
-                }),
-              });
-            } catch {
-              // continue smoothly
+            const hasBearer = Object.keys(headers).some(
+              (k) => k.toLowerCase() === 'authorization' && Boolean(headers[k]),
+            );
+            if (hasBearer) {
+              try {
+                await fetch('/api/mesh/ftqc-verify', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', ...headers },
+                  body: JSON.stringify({
+                    physicalErrorRate: 0.0024,
+                    codeDistance: 7,
+                    decoderMode: 'jepa',
+                  }),
+                });
+              } catch {
+                // continue smoothly
+              }
             }
             handleSelectTab('mesh');
             return {
@@ -2149,12 +2236,16 @@ export default function App() {
                 body: JSON.stringify({
                   tileCount: s.tileCount,
                   partitionCount: 4,
-                  schmidtRankCap: 8,
+                  bondChi: 8,
                 }),
               });
               if (stitchResp.ok) {
-                const payload = (await stitchResp.json()) as { certificateSha256?: string };
-                cert = payload.certificateSha256?.slice(0, 8) ?? '';
+                const payload = (await stitchResp.json()) as {
+                  serverCertificateSha256?: string;
+                  certificateSha256?: string;
+                };
+                const digest = payload.serverCertificateSha256 ?? payload.certificateSha256;
+                cert = digest?.slice(0, 8) ?? '';
               }
               await fetch('/api/qpu/mesh-select', {
                 method: 'POST',
@@ -2280,7 +2371,7 @@ export default function App() {
         'workspace_hilbert_tick',
       );
       // Strict Free-Will-Only Wire Submission: zero network requests unless an unexpected 3-bit frame was produced
-      if (frame && frame.emittedCount > 0 && firebaseUser && accountVerified) {
+      if (frame && frame.emittedCount > 0) {
         void (async () => {
           try {
             const headers = await buildApiHeaders();
@@ -4014,10 +4105,12 @@ export default function App() {
                     onOpenInspector={openJepaInspector}
                     onOpenReleases={() => handleSelectTab('releases')}
                   >
-                    <JepaReleasesView
-                      onInspectModule={openJepaInspector}
-                      onNavigateModule={handleNavigateModule}
-                    />
+                    <Suspense fallback={<PageSkeleton variant="audit" />}>
+                      <JepaReleasesView
+                        onInspectModule={openJepaInspector}
+                        onNavigateModule={handleNavigateModule}
+                      />
+                    </Suspense>
                   </JepaModuleShell>
                 )}
               </ConnectedAgentsProofStudio>
@@ -4143,12 +4236,18 @@ export default function App() {
         />
       )}
 
+      {jepaConsoleMounted && (
+        <Suspense fallback={null}>
       <JepaCommandConsoleModal
         open={jepaConsoleOpen}
         onClose={() => setJepaConsoleOpen(false)}
         onShowToast={showToast}
       />
+        </Suspense>
+      )}
 
+      {jepaDrawerMounted && (
+        <Suspense fallback={null}>
       <JepaInspectorDrawer
         open={jepaDrawerOpen}
         moduleId={jepaDrawerModuleId}
@@ -4162,6 +4261,8 @@ export default function App() {
         onClose={() => setJepaDrawerOpen(false)}
         onOpenReleases={() => handleSelectTab('releases')}
       />
+        </Suspense>
+      )}
     </div>
   );
 }

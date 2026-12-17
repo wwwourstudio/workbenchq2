@@ -94,6 +94,11 @@ service cloud.firestore {
     }
 
     // --- Entity Validation Blueprints ---
+    // True when a 'YYYY-MM-DD' date is today or earlier in UTC (1 h allowance for client clock skew).
+    function isNotFutureUtcDate(d) {
+      return timestamp.date(int(d[0:4]), int(d[5:7]), int(d[8:10])) <= request.time + duration.value(1, 'h');
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
         'uid', 'email', 'displayName', 'tier', 'billingCycle',
@@ -587,6 +592,7 @@ service cloud.firestore {
         && incoming().tier == 'free'
         && incoming().subscriptionStatus == 'trialing'
         && incoming().dailyPromptCount == 0
+        && isNotFutureUtcDate(incoming().usageDate)
         && (!('tokenBalance' in incoming()) || incoming().tokenBalance <= 25000)
         && (!('paygTokenBalance' in incoming()) || incoming().paygTokenBalance == 0)
         && (!('tokensUsed' in incoming()) || incoming().tokensUsed == 0)
@@ -613,6 +619,10 @@ service cloud.firestore {
               'tokenBalance', 'paygTokenBalance', 'tokensUsed', 'dailyPromptCount', 'usageDate', 'updatedAt'
             ])
             && (!('tokensUsed' in incoming()) || !('tokensUsed' in existing()) || incoming().tokensUsed >= existing().tokensUsed)
+            // The usage day only moves forward, never past today (UTC), so the daily
+            // counter resets at most once per real day.
+            && incoming().usageDate >= existing().usageDate
+            && (incoming().usageDate == existing().usageDate || isNotFutureUtcDate(incoming().usageDate))
             && (
               incoming().usageDate > existing().usageDate
               || incoming().dailyPromptCount >= existing().dailyPromptCount

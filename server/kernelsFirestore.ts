@@ -10,19 +10,16 @@
  * every client read and write. Uses firebase-admin with Application Default Credentials, like the
  * passkey backend.
  */
-import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 import type { KernelStore, StoredKernel } from './kernelsRouter.ts';
 import { createMemoryKernelStore } from './kernelsRouter.ts';
+import { getAdminApp, getAdminFirestore } from './firebaseAdmin.ts';
 
 const COLLECTION = 'kernelsOfTruth';
 
 async function connect(seeds: StoredKernel[]): Promise<KernelStore> {
-  const { initializeApp, getApps, applicationDefault } = await import('firebase-admin/app');
-  const { getFirestore } = await import('firebase-admin/firestore');
-  const projectId = (process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId).trim();
-  const app = getApps().find((a) => a.name === 'kernels') ?? initializeApp({ credential: applicationDefault(), projectId }, 'kernels');
+  const app = await getAdminApp();
   await app.options.credential!.getAccessToken(); // fail fast without credentials
-  const col = getFirestore(app, firebaseConfig.firestoreDatabaseId).collection(COLLECTION);
+  const col = (await getAdminFirestore()).collection(COLLECTION);
 
   // Seed open kernels once; never overwrite one that exists (it may be solved already).
   for (const k of seeds) {
@@ -32,10 +29,32 @@ async function connect(seeds: StoredKernel[]): Promise<KernelStore> {
       .catch(() => {});
   }
 
+  // Every hub view and 60 s poll lists the whole collection (up to 2,000 document reads). Keep the
+  // list for a few seconds per instance; this instance's own writes update it in place, and get()
+  // (used before any state change) always reads Firestore.
+  const LIST_TTL_MS = 10_000;
+  let listCache: { atMs: number; byId: Map<string, StoredKernel> } | null = null;
+  let listInFlight: Promise<StoredKernel[]> | null = null;
+
   return {
-    async list() {
-      const snap = await col.limit(2000).get();
-      return snap.docs.map((d) => d.data() as StoredKernel);
+    async list(options) {
+      if (!options?.fresh && listCache && Date.now() - listCache.atMs < LIST_TTL_MS) {
+        return [...listCache.byId.values()];
+      }
+      if (!listInFlight || options?.fresh) {
+        listInFlight = col
+          .limit(2000)
+          .get()
+          .then((snap) => {
+            const items = snap.docs.map((d) => d.data() as StoredKernel);
+            listCache = { atMs: Date.now(), byId: new Map(items.map((k) => [k.id, k])) };
+            return items;
+          })
+          .finally(() => {
+            listInFlight = null;
+          });
+      }
+      return listInFlight;
     },
     async get(id) {
       const snap = await col.doc(id).get();
@@ -43,7 +62,9 @@ async function connect(seeds: StoredKernel[]): Promise<KernelStore> {
     },
     async put(k) {
       // JSON round-trip drops undefined fields, which Firestore rejects.
-      await col.doc(k.id).set(JSON.parse(JSON.stringify(k)));
+      const clean = JSON.parse(JSON.stringify(k)) as StoredKernel;
+      await col.doc(k.id).set(clean);
+      listCache?.byId.set(k.id, clean);
     },
   };
 }
@@ -64,7 +85,7 @@ export function createDurableKernelStore(seeds: StoredKernel[], fallbackFile?: s
     },
   );
   return {
-    list: async () => (await ready).list(),
+    list: async (options) => (await ready).list(options),
     get: async (id) => (await ready).get(id),
     put: async (k) => (await ready).put(k),
   };

@@ -7,7 +7,7 @@
     "theorem_count": 44,
     "tier1_count": 0
   },
-  "manifest_lock_sha256": "27dd8b329ad48616dfc752dd461161252d9c61ed9515ab376434fd8ce7e440f3",
+  "manifest_lock_sha256": "8bf0403e2c49a02fd16b92650872f84972ba2096bebff6694efa19dfb0053e17",
   "numerical_scan_section": {
     "domain_id": "quantum_control",
     "epistemic_mode": "numerical_scan",

@@ -10,7 +10,7 @@
  * (`/api/evolution/freewill`), and deterministic 8x8 Q15 MPC plans (`POST /api/jepa/plan`).
  */
 import { useSyncExternalStore } from 'react';
-import { buildApiHeaders } from '../lib/authHeaders';
+import { buildApiHeaders, isSignedIn } from '../lib/authHeaders';
 import type { JepaMpcPlanResult } from './jepaMpcPlanner';
 import type { GateEnvelope, MonteCarloAuditResult, WikiDomainId } from '../types/workbench';
 
@@ -31,7 +31,7 @@ export interface LiveQpuTelemetryNodeClient {
   name: string;
   qubits: number;
   modality: string;
-  status: 'online' | 'calibrating' | 'degraded';
+  status: 'online' | 'calibrating' | 'degraded' | 'offline';
   twoQubitFidelityPct: number;
   t1Us: number;
   queueDepth: number;
@@ -40,6 +40,9 @@ export interface LiveQpuTelemetryNodeClient {
   willowBelowThreshold: boolean;
   lambdaSuppression: number;
   updatedAtMs: number;
+  /** 'live': status and queue from the provider's API; 'modeled': catalog figures. */
+  dataSource?: 'live' | 'modeled';
+  live?: { provider: string; status: string; averageQueueSeconds: number | null; degraded: boolean; fetchedAtMs: number };
 }
 
 export interface LiveQpuFleetTelemetrySnapshot {
@@ -129,6 +132,60 @@ export interface WikiResearchResponse {
   hits: WikiResearchHit[];
 }
 
+export type QpuBenchmarkSuiteId =
+  | 'gate_fidelity'
+  | 'randomized_bench'
+  | 'ghz_entangle'
+  | 'active_circuit';
+
+export interface QpuBenchmarkResultRow {
+  systemId: string;
+  name: string;
+  vendorName: string;
+  providerId: string;
+  backendId: string;
+  modality: string;
+  physicalQubits: number;
+  t1Us: number;
+  feasible: boolean;
+  dataSource: 'live_api_status' | 'live_gateway_probe' | 'local_calibrated';
+  providerConfigured: boolean;
+  backendStatus: 'online' | 'calibrating' | 'degraded' | 'offline';
+  degraded: boolean;
+  liveQueueSeconds: number | null;
+  gatewayReachable: boolean;
+  gatewayStatus: number;
+  gatewayLatencyMs: number;
+  gatewayEndpoint: string;
+  oneQubitFidelityPct: number;
+  twoQubitFidelityPct: number;
+  readoutFidelityPct: number;
+  circuitSuccessPct: number;
+  jepaQueueDriftPct: number;
+  driftAdjustedFidelityPct: number;
+  goodShotsPerUsd: number;
+  costPerRunUsd: number;
+  benchmarkScore: number;
+}
+
+export interface QpuBenchmarkReport {
+  ok: boolean;
+  suite: QpuBenchmarkSuiteId;
+  shots: number;
+  circuitProfile: {
+    numQubits: number;
+    oneQubitGates: number;
+    twoQubitGates: number;
+    depth: number;
+  };
+  solverExpectationZ: number;
+  solverTopBitstring: string;
+  winnerSystemId: string;
+  benchmarkDigestSha256: string;
+  ranAtMs: number;
+  results: QpuBenchmarkResultRow[];
+}
+
 export interface LiveSseClientSnapshot {
   connectionStatus: 'idle' | 'connecting' | 'live' | 'reconnecting';
   lastSeq: number;
@@ -142,6 +199,21 @@ export interface LiveSseClientSnapshot {
   latestNonVacuityCertificate: ServerNonVacuityCertificate | null;
   latestFreeWillReceipts: ServerFreeWillReceipt[];
   latestEvolutionEventAtMs: number | null;
+  latestBenchmarkSummary: {
+    suite: string;
+    winnerSystemId: string;
+    shots: number;
+    benchmarkDigestSha256: string;
+    ranAtMs: number;
+  } | null;
+  latestGymSyncSummary: {
+    activeSeed: number | null;
+    runCount: number;
+    linkCount: number;
+    heldOutTransferGainPct: number | null;
+    syncDigestSha256: string;
+    syncedAtMs: number;
+  } | null;
 }
 
 type TopicListener = (evt: LiveSseClientEvent) => void;
@@ -152,11 +224,13 @@ const SSE_EVENT_TYPES = [
   'jepa:plan',
   'jepa:evolution',
   'jepa:freewill',
+  'jepa:gym_synced',
   'mesh:telemetry',
   'mesh:willow_deployed',
   'mesh:willow',
   'mesh:heal',
   'mesh:ftqc',
+  'qpu:benchmark',
   'lattice:stitched',
   'mesh:stitch',
   'kernels:update',
@@ -199,6 +273,8 @@ class LiveSseClientManager {
     latestNonVacuityCertificate: null,
     latestFreeWillReceipts: [],
     latestEvolutionEventAtMs: null,
+    latestBenchmarkSummary: null,
+    latestGymSyncSummary: null,
   };
 
   subscribe = (fn: () => void): (() => void) => {
@@ -283,6 +359,28 @@ class LiveSseClientManager {
         certificateSha256: raw.payload.certificateSha256,
         verifiedAtMs: raw.tsMs || Date.now(),
         monteCarlo: prev?.monteCarlo,
+      };
+    }
+
+    if (raw.type === 'qpu:benchmark' && typeof raw.payload?.winnerSystemId === 'string') {
+      patch.latestBenchmarkSummary = {
+        suite: String(raw.payload.suite ?? 'gate_fidelity'),
+        winnerSystemId: raw.payload.winnerSystemId,
+        shots: Number(raw.payload.shots ?? 1024),
+        benchmarkDigestSha256: String(raw.payload.benchmarkDigestSha256 ?? ''),
+        ranAtMs: Number(raw.payload.ranAtMs ?? raw.tsMs ?? Date.now()),
+      };
+    }
+
+    if (raw.type === 'jepa:gym_synced' && typeof raw.payload?.syncDigestSha256 === 'string') {
+      patch.latestGymSyncSummary = {
+        activeSeed: typeof raw.payload.activeSeed === 'number' ? raw.payload.activeSeed : null,
+        runCount: Number(raw.payload.runCount ?? 0),
+        linkCount: Number(raw.payload.linkCount ?? 0),
+        heldOutTransferGainPct:
+          typeof raw.payload.heldOutTransferGainPct === 'number' ? raw.payload.heldOutTransferGainPct : null,
+        syncDigestSha256: raw.payload.syncDigestSha256,
+        syncedAtMs: Number(raw.payload.syncedAtMs ?? raw.tsMs ?? Date.now()),
       };
     }
 
@@ -375,14 +473,18 @@ class LiveSseClientManager {
     if (typeof fetch === 'undefined') return this.snap.cryptoReadiness;
     try {
       const headers = await buildApiHeaders();
+      const signedIn = await isSignedIn();
       const [healthRes, shardHealthRes, zeptoRes, manifestRes] = await Promise.all([
         fetch('/api/health').catch(() => null),
         fetch('/api/jepa-shard/health').catch(() => null),
         fetch('/api/zepto/status').catch(() => null),
-        fetch('/api/manifest-lock', {
-          method: 'GET',
-          headers,
-        }).catch(() => null),
+        // The manifest lock needs an account; signed-out visitors skip it instead of getting a 401.
+        signedIn
+          ? fetch('/api/manifest-lock', {
+              method: 'GET',
+              headers,
+            }).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
       const health = healthRes?.ok ? ((await healthRes.json().catch(() => null)) as Record<string, unknown> | null) : null;
@@ -718,6 +820,7 @@ class LiveSseClientManager {
   } | null> {
     if (typeof fetch === 'undefined') return null;
     try {
+      if (!(await isSignedIn())) return null;
       const headers = await buildApiHeaders();
       const lockRes = await fetch('/api/manifest-lock', { headers }).catch(() => null);
       if (lockRes?.ok) {
@@ -785,7 +888,10 @@ class LiveSseClientManager {
       };
       if (!res.ok || !data.ok || !data.receiptId) {
         return {
-          error: data.error ?? `Free-Will gate rejected frame (HTTP ${res.status}).`,
+          error:
+            res.status === 401
+              ? 'Sign in with a verified email to seal 3-bit Free-Will receipts on server.'
+              : (data.error ?? `Free-Will gate rejected frame (HTTP ${res.status}).`),
           rejectedReason: data.rejectedReason,
         };
       }
@@ -801,6 +907,130 @@ class LiveSseClientManager {
       return rec;
     } catch {
       return { error: 'Could not reach /api/evolution/freewill.' };
+    }
+  }
+
+  async syncUniverseGymResults(input: {
+    activeSeed: number | null;
+    runs: Array<{
+      seed: number;
+      code: string;
+      name: string;
+      regime: 'balanced' | 'chaotic' | 'local';
+      ticks: number;
+      heldOut: boolean;
+      startCurvature: number;
+      endCurvature: number;
+      startFlatnessPct: number;
+      endFlatnessPct: number;
+      flatteningPct: number;
+      earlyCurvature?: number;
+      coldEarlyCurvature?: number;
+      transferGainPct?: number;
+    }>;
+    links: Array<{ seedA: number; seedB: number; correlation: number; codeA: string; codeB: string }>;
+    dynamicsPrior?: { coeffs: number[]; period: number; weight: number } | null;
+    activeLaws?: {
+      waveFreq: number;
+      phaseRate: number;
+      waveAmp: number;
+      burstMod: number;
+      jitter: number;
+      zGradient: number;
+      coupling: number;
+    } | null;
+  }): Promise<{
+    syncDigestSha256: string;
+    syncedAtMs: number;
+    couplingMatrixQ15?: number[];
+  } | null> {
+    if (typeof fetch === 'undefined') return null;
+    try {
+      const headers = await buildApiHeaders();
+      const res = await fetch('/api/universe-gym/sync', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        activeSeed?: number | null;
+        runCount?: number;
+        linkCount?: number;
+        heldOutTransferGainPct?: number | null;
+        syncDigestSha256?: string;
+        syncedAtMs?: number;
+        couplingMatrixQ15?: number[];
+      };
+      if (!data.ok || !data.syncDigestSha256) return null;
+      this.update({
+        latestGymSyncSummary: {
+          activeSeed: data.activeSeed ?? input.activeSeed,
+          runCount: Number(data.runCount ?? input.runs.length),
+          linkCount: Number(data.linkCount ?? input.links.length),
+          heldOutTransferGainPct: data.heldOutTransferGainPct ?? null,
+          syncDigestSha256: data.syncDigestSha256,
+          syncedAtMs: Number(data.syncedAtMs ?? Date.now()),
+        },
+        ...(Array.isArray(data.couplingMatrixQ15)
+          ? { latestServerCouplingMatrixQ15: data.couplingMatrixQ15 }
+          : {}),
+      });
+      return {
+        syncDigestSha256: data.syncDigestSha256,
+        syncedAtMs: Number(data.syncedAtMs ?? Date.now()),
+        couplingMatrixQ15: data.couplingMatrixQ15,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchLatestUniverseGym(): Promise<Record<string, unknown> | null> {
+    if (typeof fetch === 'undefined') return null;
+    try {
+      const headers = await buildApiHeaders();
+      const res = await fetch('/api/universe-gym/latest', { headers });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { ok?: boolean; record?: Record<string, unknown> | null };
+      return data.record ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async runQpuBenchmark(input: {
+    systemIds: string[];
+    suite: QpuBenchmarkSuiteId;
+    shots: number;
+    circuitQasm?: string;
+  }): Promise<QpuBenchmarkReport | null> {
+    if (typeof fetch === 'undefined') return null;
+    try {
+      const headers = await buildApiHeaders();
+      const res = await fetch('/api/qpu/benchmark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) return null;
+      const report = (await res.json()) as QpuBenchmarkReport;
+      if (report && Array.isArray(report.results)) {
+        this.update({
+          latestBenchmarkSummary: {
+            suite: report.suite,
+            winnerSystemId: report.winnerSystemId,
+            shots: report.shots,
+            benchmarkDigestSha256: report.benchmarkDigestSha256,
+            ranAtMs: report.ranAtMs,
+          },
+        });
+        return report;
+      }
+      return null;
+    } catch {
+      return null;
     }
   }
 }

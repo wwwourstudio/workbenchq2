@@ -22,6 +22,9 @@ export const GlobalJepaControlStrip: React.FC<GlobalJepaControlStripProps> = ({
   onShowToast,
 }) => {
   const snap = useHilbertJepaSnapshot();
+  // Fidelity compares predictions with measured channels; with no measured channel yet the number
+  // is a placeholder, so show a dash instead.
+  const hasMeasuredSignal = snap.channels.some((c) => c.actualReQ15 !== 0 || c.actualImQ15 !== 0);
   const isHalted = snap.killSwitchEngaged;
   const latestUndo = snap.undoTrail.find((u) => !u.reverted) ?? null;
 
@@ -85,7 +88,14 @@ export const GlobalJepaControlStrip: React.FC<GlobalJepaControlStripProps> = ({
           </span>
           <span className="text-white/20" aria-hidden="true">·</span>
           <span className="font-mono text-[11px] tabular-nums text-[#8F96A8]">
-            Hilbert <strong className={`font-semibold ${fidelityTone}`}>{snap.hilbertFidelityPct.toFixed(1)}%</strong>
+            Hilbert{' '}
+            {hasMeasuredSignal ? (
+              <strong className={`font-semibold ${fidelityTone}`}>{snap.hilbertFidelityPct.toFixed(1)}%</strong>
+            ) : (
+              <strong className="font-semibold text-[#8F96A8]" title="No measured signal yet: the overlap needs real channel readings">
+                —
+              </strong>
+            )}
           </span>
           {snap.vaultFrames.length > 0 && (
             <>

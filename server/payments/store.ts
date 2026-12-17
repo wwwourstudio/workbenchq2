@@ -9,7 +9,7 @@
  * credit the same sale. Ledger entries use deterministic ids and `create`, which fails when the
  * id exists: that is what makes every fulfilment idempotent.
  */
-import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import { getAdminApp, getAdminFirestore } from '../firebaseAdmin.ts';
 
 export const COL = {
   orders: 'payOrders',
@@ -113,12 +113,10 @@ export function createMemoryPayStore(): PayStore {
 }
 
 async function connectFirestore(): Promise<PayStore> {
-  const { initializeApp, getApps, applicationDefault } = await import('firebase-admin/app');
-  const { getFirestore, FieldValue } = await import('firebase-admin/firestore');
-  const projectId = (process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig.projectId).trim();
-  const app = getApps().find((a) => a.name === 'payments') ?? initializeApp({ credential: applicationDefault(), projectId }, 'payments');
+  const { FieldValue } = await import('firebase-admin/firestore');
+  const app = await getAdminApp();
   await app.options.credential!.getAccessToken();
-  const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  const db = await getAdminFirestore();
   // Fail fast if the service account can't use Firestore (needs Cloud Datastore User).
   await db.collection(COL.events).limit(1).get();
 

@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { webgpuPipelineCache } from '../engine/webgpuPipelineCache';
 import type { StitchedHilbertPlan } from '../engine/stitchedHilbertEngine';
+import type { BlackHoleLink } from '../engine/surpriseSpacetime';
 import { isSoftwareWebGL } from '../lib/webglCapability';
 import { TileFrame4D, TileStatus } from '../types/workbench';
 import { useModulePolicy } from './JepaModuleShell';
@@ -31,6 +32,12 @@ interface ConstellationCanvasProps {
   heightClass?: string;
   stitchedPlan?: StitchedHilbertPlan | null;
   showSchmidtSeams?: boolean;
+  trajectoryHistory?: Array<{ tick: number; tiles: TileFrame4D[] }>;
+  showTrajectories?: boolean;
+  showJepaTrajectory?: boolean;
+  blackHoleLinks?: BlackHoleLink[];
+  showBlackHoleLinks?: boolean;
+  orbitSpeed?: number;
 }
 
 const STATUS_LIST: readonly TileStatus[] = [
@@ -42,9 +49,9 @@ const STATUS_LIST: readonly TileStatus[] = [
 ];
 
 const STATUS_COLORS: Record<TileStatus, string> = {
-  nominal: '#CBD5E1',
+  nominal: '#94A3B8',
   divergent: '#FF4D00',
-  resync: '#FFB020',
+  resync: '#F59E0B',
   anchored: '#34D399',
   rolled_back: '#FB7185',
 };
@@ -66,6 +73,27 @@ const MAX_NODE_CAPACITY = 4096;
 const MAX_STRUT_CAPACITY = 4096;
 const MAX_ANCHOR_CAPACITY = 512;
 const MAX_SLAB_FRAMES = 8;
+const MAX_VECTOR_CAPACITY = 16;
+const MAX_TRAJ_PATHS = 6;
+const MAX_TRAJ_POINTS = 24;
+const MAX_WAYPOINT_CAPACITY = MAX_TRAJ_PATHS * MAX_TRAJ_POINTS;
+const MAX_BH_ARCS = 6;
+const BH_ARC_SEGMENTS = 24;
+const JEPA_LOOKAHEAD_STEPS = 5;
+
+function computeBlochDirection(
+  tile: TileFrame4D,
+  eps: number,
+  outDir: THREE.Vector3,
+): { thetaRad: number; phiRad: number } {
+  const normAmp = Math.max(-1, Math.min(1, tile.actualQ15 / 32768));
+  const thetaRad = (1 - normAmp) * 0.5 * Math.PI * 0.88 + 0.18;
+  const resNorm = (tile.actualQ15 - tile.predQ15) / Math.max(1, eps);
+  const phiRad = resNorm * 1.45 + tile.coord[3] * 0.72 + tile.tileId * 0.41;
+  const sinT = Math.sin(thetaRad);
+  outDir.set(sinT * Math.cos(phiRad), Math.cos(thetaRad), sinT * Math.sin(phiRad)).normalize();
+  return { thetaRad, phiRad };
+}
 
 function nextPow2(n: number, min: number, max: number): number {
   let cap = min;
@@ -145,6 +173,12 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
   heightClass = 'h-[420px]',
   stitchedPlan = null,
   showSchmidtSeams = true,
+  trajectoryHistory = [],
+  showTrajectories = true,
+  showJepaTrajectory = true,
+  blackHoleLinks = [],
+  showBlackHoleLinks = true,
+  orbitSpeed = 1,
 }) => {
   const viewportPolicy = useModulePolicy('viewport');
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -166,6 +200,9 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     residual: number;
     isAnchor: boolean;
     thresholdProximity: number;
+    blochThetaDeg?: number;
+    blochPhiDeg?: number;
+    waypointTick?: number;
   } | null>(null);
   const lastHoverSigRef = useRef<string>('');
   const lastSnapshotSeqRef = useRef<number>(snapshotSeq);
@@ -189,10 +226,16 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     maxResyncTicks,
     slabExplode,
     autoOrbit,
+    orbitSpeed,
     heroMode,
     showRicciOverlay: effectiveRicciOverlay,
     stitchedPlan,
     showSchmidtSeams,
+    trajectoryHistory,
+    showTrajectories,
+    showJepaTrajectory,
+    blackHoleLinks,
+    showBlackHoleLinks,
     reducedMotion: viewportPolicy.motionMode === 'reduced',
     onSelectTile,
     onSnapshotReady,
@@ -205,10 +248,16 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     maxResyncTicks,
     slabExplode,
     autoOrbit,
+    orbitSpeed,
     heroMode,
     showRicciOverlay: effectiveRicciOverlay,
     stitchedPlan,
     showSchmidtSeams,
+    trajectoryHistory,
+    showTrajectories,
+    showJepaTrajectory,
+    blackHoleLinks,
+    showBlackHoleLinks,
     reducedMotion: viewportPolicy.motionMode === 'reduced',
     onSelectTile,
     onSnapshotReady,
@@ -218,7 +267,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
   const sceneHandlersRef = useRef<{
     syncInstances: () => void;
     applyPreset: (preset: CameraPreset) => void;
-    setAutoOrbit: (enabled: boolean) => void;
+    setAutoOrbit: (enabled: boolean, speed?: number) => void;
     captureSnapshot: () => string | null;
   }>({
     syncInstances: () => {},
@@ -277,7 +326,9 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     controls.maxDistance = 12.5;
     controls.enablePan = !dataRef.current.heroMode;
     controls.autoRotate = (dataRef.current.heroMode || dataRef.current.autoOrbit) && !isSoftwareGl;
-    controls.autoRotateSpeed = 0.65;
+    controls.autoRotateSpeed = 0.65 * Math.max(0.25, dataRef.current.orbitSpeed || 1);
+    let currentOrbitSpeed = controls.autoRotate ? controls.autoRotateSpeed : 0;
+    let targetOrbitSpeed = currentOrbitSpeed;
 
     // Optical-Crystal Dark Studio Lighting (warm key + slate bounce + molten orange rim)
     const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x0b0e16, 0.85);
@@ -358,22 +409,22 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     }
     scene.add(gridHelper);
 
-    // Stratified Smoked-Glass 4D Temporal Slab Frames & Plates (slate-navy + subtle beveled edge)
-    const slabFrameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.76, 0.016, 2.76));
+    // Stratified Smoked-Glass 4D Temporal Slab Frames & Plates (crisp wafer layers)
+    const slabFrameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(2.68, 0.012, 2.68));
     const slabFrameMat = new THREE.LineBasicMaterial({
-      color: 0x4b6085,
+      color: 0x3b4d70,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.34,
       depthWrite: false,
     });
-    const slabPlateGeo = new THREE.PlaneGeometry(2.74, 2.74);
+    const slabPlateGeo = new THREE.PlaneGeometry(2.66, 2.66);
     const slabPlateMat = new THREE.MeshPhysicalMaterial({
-      color: 0x111829,
-      roughness: 0.14,
-      metalness: 0.15,
-      clearcoat: 0.9,
+      color: 0x0d1526,
+      roughness: 0.18,
+      metalness: 0.12,
+      clearcoat: 0.85,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.07,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -392,22 +443,22 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       slabPlates.push(plate);
     }
 
-    // Volumetric Schmidt Entanglement Seam Membranes (Stitched Hilbert Space)
+    // Refined Optical Schmidt Entanglement Cut Membranes (subtle frosted divider with crisp hairline edge)
     const MAX_SCHMIDT_SEAMS = 7;
-    const seamPlaneGeo = new THREE.PlaneGeometry(2.86, 2.55);
+    const seamPlaneGeo = new THREE.PlaneGeometry(2.74, 2.38);
     const seamUniformsList: Array<{ uTime: { value: number }; uColor: { value: THREE.Color }; uEntropy: { value: number } }> = [];
     const seamMeshes: THREE.Mesh[] = [];
     for (let s = 0; s < MAX_SCHMIDT_SEAMS; s++) {
       const uniforms = {
         uTime: { value: 0 },
-        uColor: { value: new THREE.Color(0x34d399) },
+        uColor: { value: new THREE.Color(0x2dd4bf) },
         uEntropy: { value: 0.4 },
       };
       const seamMat = new THREE.ShaderMaterial({
         uniforms,
         transparent: true,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: THREE.NormalBlending,
         side: THREE.DoubleSide,
         vertexShader: /* glsl */ `
           varying vec2 vUv;
@@ -423,13 +474,13 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           varying vec2 vUv;
           void main() {
             vec2 edgeDist = min(vUv, 1.0 - vUv);
-            float border = smoothstep(0.055, 0.0, min(edgeDist.x, edgeDist.y));
-            float scan = 0.5 + 0.5 * sin((vUv.y * 28.0) - uTime * (1.8 + uEntropy * 2.0));
-            float gridX = smoothstep(0.02, 0.0, abs(fract(vUv.x * 8.0) - 0.5));
-            float gridY = smoothstep(0.02, 0.0, abs(fract(vUv.y * 8.0) - 0.5));
-            float interior = (0.045 + scan * 0.055 + (gridX + gridY) * 0.045) * (0.65 + uEntropy * 0.5);
-            float alpha = clamp(interior + border * 0.52, 0.0, 0.72);
-            vec3 col = uColor * (0.85 + border * 0.75 + scan * 0.25);
+            float border = smoothstep(0.022, 0.0, min(edgeDist.x, edgeDist.y));
+            float scan = 0.5 + 0.5 * sin((vUv.y * 18.0) - uTime * (1.1 + uEntropy * 0.9));
+            float gridX = smoothstep(0.014, 0.0, abs(fract(vUv.x * 6.0) - 0.5));
+            float gridY = smoothstep(0.014, 0.0, abs(fract(vUv.y * 6.0) - 0.5));
+            float interior = (0.018 + scan * 0.014 + (gridX + gridY) * 0.016) * (0.65 + uEntropy * 0.25);
+            float alpha = clamp(interior + border * 0.26, 0.0, 0.34);
+            vec3 col = uColor * (0.72 + border * 0.38);
             gl_FragColor = vec4(col, alpha);
           }
         `,
@@ -441,55 +492,69 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       seamMeshes.push(seamMesh);
     }
 
-    // Composite Multi-Part Optical-Crystal Qubits:
-    // 1. Outer Faceted Optical-Crystal Glass Prism (PBR MeshPhysicalMaterial)
-    const nodeGeo = new THREE.OctahedronGeometry(0.072, 1);
+    // Precision Optical Array Qubits:
+    // 1. Low-profile chamfered hexagonal/octagonal dielectric lens resonator
+    const nodeGeo = new THREE.CylinderGeometry(0.042, 0.050, 0.024, 8);
     const nodeMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.08,
-      metalness: 0.14,
+      roughness: 0.14,
+      metalness: 0.22,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-      ior: 1.52,
-      thickness: isSoftwareGl ? 0 : 0.45,
-      transmission: isSoftwareGl ? 0 : 0.62,
+      clearcoatRoughness: 0.08,
+      ior: 1.48,
+      thickness: isSoftwareGl ? 0 : 0.3,
+      transmission: isSoftwareGl ? 0 : 0.45,
       transparent: true,
-      opacity: isSoftwareGl ? 0.86 : 0.94,
-      envMapIntensity: 1.85,
+      opacity: isSoftwareGl ? 0.88 : 0.92,
+      envMapIntensity: 1.45,
     });
 
-    // 2. Incandescent Inner Quantum Phase Core (faceted octahedron inside crystal prism)
-    const coreGeo = new THREE.OctahedronGeometry(0.036, 0);
+    // 2. Calm Phase Core (subtle breathing oscillation, never frantic tumbling)
+    const coreUniforms = { uTime: { value: 0 } };
+    const coreGeo = new THREE.OctahedronGeometry(0.019, 0);
     const coreMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.88,
     });
+    if (!isSoftwareGl) {
+      coreMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = coreUniforms.uTime;
+        shader.vertexShader = `uniform float uTime;\n${shader.vertexShader}`.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float phaseRate = uTime * (0.28 + mod(float(gl_InstanceID), 5.0) * 0.05);
+          float cs = cos(phaseRate);
+          float sn = sin(phaseRate);
+          transformed.xz = mat2(cs, -sn, sn, cs) * transformed.xz;`,
+        );
+      };
+      coreMat.customProgramCacheKey = () => 'wb-core-gpu-calm-v2';
+    }
 
-    // 3. Dedicated metallic octagonal collar for 50Q physical anchors
-    const anchorRingGeo = new THREE.TorusGeometry(0.114, 0.0095, 8, 8);
+    // 3. Crisp emerald octagonal collar for 50Q physical anchors
+    const anchorRingGeo = new THREE.TorusGeometry(0.082, 0.0065, 8, 8);
     const anchorRingMat = new THREE.MeshStandardMaterial({
       color: 0x34d399,
       emissive: 0x064e3b,
-      emissiveIntensity: 0.65,
-      roughness: 0.16,
-      metalness: 0.86,
+      emissiveIntensity: 0.45,
+      roughness: 0.2,
+      metalness: 0.82,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.9,
     });
 
-    const strutGeo = new THREE.CylinderGeometry(0.0052, 0.0052, 1, 5, 1, true);
+    const strutGeo = new THREE.CylinderGeometry(0.0032, 0.0032, 1, 5, 1, true);
     const regStrutMat = new THREE.MeshBasicMaterial({
-      color: 0x314366,
+      color: 0x2d4061,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.24,
       depthWrite: false,
     });
     const wormStrutMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.82,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.68,
       depthWrite: false,
     });
 
@@ -566,6 +631,122 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     scene.add(anchorInstanced);
     scene.add(regStrutInstanced);
     scene.add(wormStrutInstanced);
+
+    // 4. Precision State Vector Needles & Focused Multi-Tick Trajectory Arcs + JEPA Lookahead + ER=EPR Bridges
+    const vectorShaftGeo = new THREE.CylinderGeometry(0.0024, 0.0024, 1, 6, 1, true);
+    const vectorTipGeo = new THREE.ConeGeometry(0.0085, 0.022, 8);
+    const vectorMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const vectorShaftInstanced = new THREE.InstancedMesh(vectorShaftGeo, vectorMat, MAX_VECTOR_CAPACITY);
+    vectorShaftInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    vectorShaftInstanced.setColorAt(0, _color.setHex(0x38bdf8));
+    if (vectorShaftInstanced.instanceColor) vectorShaftInstanced.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    vectorShaftInstanced.count = 0;
+    vectorShaftInstanced.frustumCulled = false;
+
+    const vectorTipInstanced = new THREE.InstancedMesh(vectorTipGeo, vectorMat, MAX_VECTOR_CAPACITY);
+    vectorTipInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    vectorTipInstanced.setColorAt(0, _color.setHex(0x38bdf8));
+    if (vectorTipInstanced.instanceColor) vectorTipInstanced.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    vectorTipInstanced.count = 0;
+    vectorTipInstanced.frustumCulled = false;
+
+    const waypointGeo = new THREE.SphereGeometry(0.011, 8, 8);
+    const waypointMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const waypointInstanced = new THREE.InstancedMesh(waypointGeo, waypointMat, MAX_WAYPOINT_CAPACITY);
+    waypointInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    waypointInstanced.setColorAt(0, _color.setHex(0xff8a4c));
+    if (waypointInstanced.instanceColor) waypointInstanced.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    waypointInstanced.count = 0;
+    waypointInstanced.frustumCulled = false;
+
+    const trajLineMat = new THREE.LineBasicMaterial({
+      color: 0xff7a3d,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const jepaLineMat = new THREE.LineDashedMaterial({
+      color: 0x34d399,
+      dashSize: 0.04,
+      gapSize: 0.025,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    });
+    const bhArcMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+
+    const actualTrajLines: THREE.Line[] = [];
+    const actualTrajArrays: Float32Array[] = [];
+    const jepaTrajLines: THREE.Line[] = [];
+    const jepaTrajArrays: Float32Array[] = [];
+    for (let p = 0; p < MAX_TRAJ_PATHS; p++) {
+      const aArr = new Float32Array(MAX_TRAJ_POINTS * 3);
+      const aGeo = new THREE.BufferGeometry();
+      aGeo.setAttribute('position', new THREE.BufferAttribute(aArr, 3));
+      aGeo.setDrawRange(0, 0);
+      const aLine = new THREE.Line(aGeo, trajLineMat);
+      aLine.visible = false;
+      aLine.frustumCulled = false;
+      scene.add(aLine);
+      actualTrajLines.push(aLine);
+      actualTrajArrays.push(aArr);
+
+      const jArr = new Float32Array((JEPA_LOOKAHEAD_STEPS + 1) * 3);
+      const jGeo = new THREE.BufferGeometry();
+      jGeo.setAttribute('position', new THREE.BufferAttribute(jArr, 3));
+      jGeo.setDrawRange(0, 0);
+      const jLine = new THREE.Line(jGeo, jepaLineMat);
+      jLine.visible = false;
+      jLine.frustumCulled = false;
+      scene.add(jLine);
+      jepaTrajLines.push(jLine);
+      jepaTrajArrays.push(jArr);
+    }
+
+    const bhArcLines: THREE.Line[] = [];
+    const bhArcArrays: Float32Array[] = [];
+    for (let b = 0; b < MAX_BH_ARCS; b++) {
+      const bArr = new Float32Array((BH_ARC_SEGMENTS + 1) * 3);
+      const bGeo = new THREE.BufferGeometry();
+      bGeo.setAttribute('position', new THREE.BufferAttribute(bArr, 3));
+      bGeo.setDrawRange(0, 0);
+      const bLine = new THREE.Line(bGeo, bhArcMat);
+      bLine.visible = false;
+      bLine.frustumCulled = false;
+      scene.add(bLine);
+      bhArcLines.push(bLine);
+      bhArcArrays.push(bArr);
+    }
+
+    scene.add(vectorShaftInstanced);
+    scene.add(vectorTipInstanced);
+    scene.add(waypointInstanced);
+
+    const waypointTileId = new Int32Array(MAX_WAYPOINT_CAPACITY);
+    const waypointTickVal = new Int32Array(MAX_WAYPOINT_CAPACITY);
+    const waypointActualQ15 = new Int32Array(MAX_WAYPOINT_CAPACITY);
+    const waypointPredQ15 = new Int32Array(MAX_WAYPOINT_CAPACITY);
+    const waypointThetaDeg = new Float32Array(MAX_WAYPOINT_CAPACITY);
+    const waypointPhiDeg = new Float32Array(MAX_WAYPOINT_CAPACITY);
+    const waypointCoordX = new Uint16Array(MAX_WAYPOINT_CAPACITY);
+    const waypointCoordY = new Uint16Array(MAX_WAYPOINT_CAPACITY);
+    const waypointCoordZ = new Uint16Array(MAX_WAYPOINT_CAPACITY);
+    const waypointCoordT = new Uint16Array(MAX_WAYPOINT_CAPACITY);
+    let totalWaypoints = 0;
 
     // Flat TypedArrays for precomputed geometry + zero-GC frustum culling & raycasting
     let nodePosX = new Float32Array(nodeCapacity);
@@ -785,18 +966,19 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       }
     };
 
+    let smoothedExplode = Math.max(0, Math.min(1, dataRef.current.slabExplode));
+
     const syncInstances = () => {
       const {
         filtered,
         selectedTileId: selId,
         epsQ15: eps,
         maxResyncTicks: maxR,
-        slabExplode: explodeRaw,
         heroMode: hero,
         showRicciOverlay: ricciOn,
       } = dataRef.current;
 
-      const explode = Math.max(0, Math.min(1, explodeRaw));
+      const explode = smoothedExplode;
       const count = Math.min(MAX_NODE_CAPACITY, filtered.length);
       ensureNodeCapacity(count);
       ensureStrutCapacity(Math.min(MAX_STRUT_CAPACITY, Math.max(512, count * 4)));
@@ -822,22 +1004,23 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       }
       const spanT = Number.isFinite(minT) && maxT > minT ? maxT - minT : 0;
 
-      // Update translucent 4D t-slab reference frames & glass plates when exploded
+      // Render stratified smoked-glass 4D t-slabs whenever multiple t-slices are visible
+      const slabSpanY = 0.72 + explode * 1.98;
       for (let s = 0; s < MAX_SLAB_FRAMES; s++) {
         slabFrames[s].visible = false;
         slabPlates[s].visible = false;
       }
-      if (!hero && explode > 0.04 && spanT > 0) {
+      if (!hero && spanT > 0) {
         const distinctSlabs = Math.min(MAX_SLAB_FRAMES, spanT + 1);
         for (let s = 0; s < distinctSlabs; s++) {
           const frac = distinctSlabs > 1 ? s / (distinctSlabs - 1) - 0.5 : 0;
-          const planeY = frac * explode * 2.55;
+          const planeY = frac * slabSpanY;
           slabFrames[s].position.set(0, planeY, 0);
           slabFrames[s].visible = true;
           slabPlates[s].position.set(0, planeY, 0);
           slabPlates[s].visible = true;
         }
-        const gridY = -1.62 - explode * 0.62;
+        const gridY = -1.62 - explode * 0.48;
         gridHelper.position.y = gridY;
         groundDisc.position.y = gridY - 0.005;
       } else {
@@ -845,7 +1028,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         groundDisc.position.y = -1.625;
       }
 
-      // Update Volumetric Schmidt Entanglement Seam Membranes for Stitched Hilbert Space
+      // Update Refined Optical Schmidt Entanglement Seam Membranes for Stitched Hilbert Space
       const plan = dataRef.current.stitchedPlan;
       const showSeams = !hero && dataRef.current.showSchmidtSeams && Boolean(plan?.config.enabled);
       for (let s = 0; s < MAX_SCHMIDT_SEAMS; s++) {
@@ -856,7 +1039,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           continue;
         }
         mesh.visible = true;
-        const offset = seam.planeOffsetNorm * 1.18;
+        const offset = seam.planeOffsetNorm * 1.16;
         if (seam.axis === 'x') {
           mesh.position.set(offset, 0, 0);
           mesh.rotation.set(0, Math.PI / 2, 0);
@@ -864,7 +1047,7 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           mesh.position.set(0, 0, offset);
           mesh.rotation.set(0, 0, 0);
         } else if (seam.axis === 'y' || seam.axis === 't') {
-          mesh.position.set(0, offset * 0.85, 0);
+          mesh.position.set(0, offset * 0.78, 0);
           mesh.rotation.set(-Math.PI / 2, 0, 0);
         } else {
           // Spectral diagonal min-cut membrane
@@ -872,13 +1055,13 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           mesh.rotation.set(0, Math.PI / 4, 0);
         }
         const u = seamUniformsList[s];
-        u.uEntropy.value = Math.min(1.8, seam.entropyBits);
+        u.uEntropy.value = Math.min(1.6, seam.entropyBits);
         if (seam.seamFidelityPct < 90) {
-          u.uColor.value.setHex(0xff4d00);
+          u.uColor.value.setHex(0xff5a1f);
         } else if (seam.truncationError > 0.03) {
           u.uColor.value.setHex(0xf59e0b);
         } else {
-          u.uColor.value.setHex(0x34d399);
+          u.uColor.value.setHex(0x2dd4bf);
         }
       }
 
@@ -911,17 +1094,13 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           y = Math.sin(theta) * Math.sin(phi) * rOff;
           z = Math.cos(phi) * rOff;
         } else {
-          x = (t.coord[0] / maxCoordX - 0.5) * 2.4;
-          const intraSlabSpan = spanT > 0 ? 1.85 - explode * 1.45 : 2.0;
+          x = (t.coord[0] / maxCoordX - 0.5) * 2.36;
+          // Stratified optical layers: keep intra-slab height compact when multiple t-slabs coexist so adjacent wafers never collide
+          const intraSlabSpan = spanT > 0 ? Math.max(0.24, 0.88 - explode * 0.62) : 1.75;
           const tNorm = spanT > 0 ? (t.coord[3] - minT) / spanT - 0.5 : 0;
-          const slabOffset =
-            spanT > 0
-              ? explode > 0.02
-                ? tNorm * explode * 2.55
-                : tNorm * 0.28 // subtle depth cue even at 0% explode so slabs don't overlap identically
-              : 0;
+          const slabOffset = spanT > 0 ? tNorm * slabSpanY : 0;
           y = (t.coord[1] / maxCoordY - 0.5) * intraSlabSpan + slabOffset;
-          z = (t.coord[2] / maxCoordZ - 0.5) * 2.4;
+          z = (t.coord[2] / maxCoordZ - 0.5) * 2.36;
         }
 
         if (x < minX) minX = x;
@@ -1066,6 +1245,298 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           haloInitialized = true;
         }
         haloGroup.visible = true;
+      }
+
+      // Build Qubit State Vector Arrows & Interactive Multi-Tick Trajectory Ribbons + JEPA Lookahead
+      const {
+        trajectoryHistory: trajHist,
+        showTrajectories: showTraj,
+        showJepaTrajectory: showJepaPath,
+      } = dataRef.current;
+
+      for (let p = 0; p < MAX_TRAJ_PATHS; p++) {
+        actualTrajLines[p].visible = false;
+        jepaTrajLines[p].visible = false;
+      }
+      totalWaypoints = 0;
+
+      for (let b = 0; b < MAX_BH_ARCS; b++) {
+        bhArcLines[b].visible = false;
+      }
+
+      if (!hero && dataRef.current.showBlackHoleLinks && dataRef.current.blackHoleLinks.length > 0 && count > 0) {
+        const idxByTileId = new Map<number, number>();
+        for (let i = 0; i < count; i++) idxByTileId.set(nodeTileId[i], i);
+        let arcIdx = 0;
+        for (const link of dataRef.current.blackHoleLinks) {
+          if (arcIdx >= MAX_BH_ARCS) break;
+          const ia = idxByTileId.get(link.tileA);
+          const ib = idxByTileId.get(link.tileB);
+          if (ia === undefined || ib === undefined) continue;
+          const ax = nodePosX[ia];
+          const ay = nodePosY[ia];
+          const az = nodePosZ[ia];
+          const bx = nodePosX[ib];
+          const by = nodePosY[ib];
+          const bz = nodePosZ[ib];
+          const dist = Math.hypot(bx - ax, by - ay, bz - az);
+          const mx = (ax + bx) * 0.5;
+          const my = Math.max(ay, by) + Math.max(0.28, dist * 0.34);
+          const mz = (az + bz) * 0.5;
+          const arr = bhArcArrays[arcIdx];
+          for (let seg = 0; seg <= BH_ARC_SEGMENTS; seg++) {
+            const u = seg / BH_ARC_SEGMENTS;
+            const omt = 1 - u;
+            arr[seg * 3] = omt * omt * ax + 2 * omt * u * mx + u * u * bx;
+            arr[seg * 3 + 1] = omt * omt * ay + 2 * omt * u * my + u * u * by;
+            arr[seg * 3 + 2] = omt * omt * az + 2 * omt * u * mz + u * u * bz;
+          }
+          const line = bhArcLines[arcIdx];
+          (line.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+          line.geometry.setDrawRange(0, BH_ARC_SEGMENTS + 1);
+          line.visible = true;
+          arcIdx += 1;
+        }
+      }
+
+      if (!hero && showTraj && count > 0) {
+        // Focused State Vector Needles: Selected tile + top hot/divergent/anchored tiles only (clean optical sightlines)
+        const vecIndices: number[] = [];
+        let selIdx = -1;
+        for (let i = 0; i < count; i++) {
+          if (nodeTileId[i] === selId) {
+            selIdx = i;
+            vecIndices.push(i);
+            break;
+          }
+        }
+        const hotRanked = [];
+        for (let i = 0; i < count; i++) {
+          if (i === selIdx) continue;
+          if (nodeIsHot[i] !== 0) hotRanked.push(i);
+        }
+        hotRanked.sort((a, b) => nodeRes[b] - nodeRes[a]);
+        for (let i = 0; i < hotRanked.length && vecIndices.length < MAX_VECTOR_CAPACITY; i++) {
+          vecIndices.push(hotRanked[i]);
+        }
+
+        const shaftDstMat = vectorShaftInstanced.instanceMatrix.array as Float32Array;
+        const tipDstMat = vectorTipInstanced.instanceMatrix.array as Float32Array;
+        const shaftDstCol = vectorShaftInstanced.instanceColor
+          ? (vectorShaftInstanced.instanceColor.array as Float32Array)
+          : null;
+        const tipDstCol = vectorTipInstanced.instanceColor
+          ? (vectorTipInstanced.instanceColor.array as Float32Array)
+          : null;
+
+        let vCount = 0;
+        for (let k = 0; k < vecIndices.length; k++) {
+          const i = vecIndices[k];
+          const t = filtered[i];
+          computeBlochDirection(t, eps, _vec3B);
+          const isSelectedTile = t.tileId === selId;
+          const isHotTile = nodeIsHot[i] !== 0;
+          const vecLen = isSelectedTile ? 0.27 : isHotTile ? 0.21 : 0.145;
+          const bx = nodePosX[i];
+          const by = nodePosY[i];
+          const bz = nodePosZ[i];
+
+          _quat.setFromUnitVectors(_upAxis, _vec3B);
+          _vec3A.set(
+            bx + _vec3B.x * (vecLen * 0.5),
+            by + _vec3B.y * (vecLen * 0.5),
+            bz + _vec3B.z * (vecLen * 0.5),
+          );
+          _vec3C.set(isSelectedTile ? 1.5 : 1.0, vecLen, isSelectedTile ? 1.5 : 1.0);
+          _mat4.compose(_vec3A, _quat, _vec3C);
+          shaftDstMat.set(_mat4.elements, vCount * 16);
+
+          _vec3A.set(
+            bx + _vec3B.x * (vecLen + 0.015),
+            by + _vec3B.y * (vecLen + 0.015),
+            bz + _vec3B.z * (vecLen + 0.015),
+          );
+          _vec3C.set(isSelectedTile ? 1.35 : 0.95, isSelectedTile ? 1.35 : 0.95, isSelectedTile ? 1.35 : 0.95);
+          _mat4.compose(_vec3A, _quat, _vec3C);
+          tipDstMat.set(_mat4.elements, vCount * 16);
+
+          const res = nodeRes[i];
+          if (res > eps) {
+            _color.setRGB(1.0, 0.32, 0.05, THREE.SRGBColorSpace);
+          } else if (nodeIsAnchor[i] !== 0) {
+            _color.setRGB(0.20, 0.84, 0.60, THREE.SRGBColorSpace);
+          } else if (isSelectedTile) {
+            _color.setRGB(0.95, 0.97, 1.0, THREE.SRGBColorSpace);
+          } else {
+            _color.setRGB(0.22, 0.74, 0.97, THREE.SRGBColorSpace);
+          }
+          if (shaftDstCol) {
+            shaftDstCol[vCount * 3] = _color.r;
+            shaftDstCol[vCount * 3 + 1] = _color.g;
+            shaftDstCol[vCount * 3 + 2] = _color.b;
+          }
+          if (tipDstCol) {
+            tipDstCol[vCount * 3] = _color.r;
+            tipDstCol[vCount * 3 + 1] = _color.g;
+            tipDstCol[vCount * 3 + 2] = _color.b;
+          }
+          vCount += 1;
+        }
+        vectorShaftInstanced.count = vCount;
+        vectorShaftInstanced.visible = vCount > 0;
+        vectorTipInstanced.count = vCount;
+        vectorTipInstanced.visible = vCount > 0;
+        if (vCount > 0) {
+          vectorShaftInstanced.instanceMatrix.clearUpdateRanges();
+          vectorShaftInstanced.instanceMatrix.addUpdateRange(0, vCount * 16);
+          vectorShaftInstanced.instanceMatrix.needsUpdate = true;
+          vectorTipInstanced.instanceMatrix.clearUpdateRanges();
+          vectorTipInstanced.instanceMatrix.addUpdateRange(0, vCount * 16);
+          vectorTipInstanced.instanceMatrix.needsUpdate = true;
+          if (vectorShaftInstanced.instanceColor) {
+            vectorShaftInstanced.instanceColor.clearUpdateRanges();
+            vectorShaftInstanced.instanceColor.addUpdateRange(0, vCount * 3);
+            vectorShaftInstanced.instanceColor.needsUpdate = true;
+          }
+          if (vectorTipInstanced.instanceColor) {
+            vectorTipInstanced.instanceColor.clearUpdateRanges();
+            vectorTipInstanced.instanceColor.addUpdateRange(0, vCount * 3);
+            vectorTipInstanced.instanceColor.needsUpdate = true;
+          }
+        }
+
+        // Select up to MAX_TRAJ_PATHS (8) focus tiles for full multi-tick phase-space ribbons
+        const trackedIndices: number[] = [];
+        if (selIdx >= 0) trackedIndices.push(selIdx);
+        // Sort remaining candidates by descending residual so hottest trajectories render clearly
+        const hotCandidates = vecIndices
+          .filter((idx) => idx !== selIdx)
+          .sort((a, b) => nodeRes[b] - nodeRes[a]);
+        for (let k = 0; k < hotCandidates.length && trackedIndices.length < MAX_TRAJ_PATHS; k++) {
+          trackedIndices.push(hotCandidates[k]);
+        }
+
+        const wpDstMat = waypointInstanced.instanceMatrix.array as Float32Array;
+        const wpDstCol = waypointInstanced.instanceColor
+          ? (waypointInstanced.instanceColor.array as Float32Array)
+          : null;
+
+        for (let p = 0; p < trackedIndices.length; p++) {
+          const i = trackedIndices[p];
+          const curTile = filtered[i];
+          const bx = nodePosX[i];
+          const by = nodePosY[i];
+          const bz = nodePosZ[i];
+          const posArr = actualTrajArrays[p];
+          let ptsCount = 0;
+
+          if (trajHist.length > 0) {
+            const histStart = Math.max(0, trajHist.length - MAX_TRAJ_POINTS);
+            for (let h = histStart; h < trajHist.length && ptsCount < MAX_TRAJ_POINTS; h++) {
+              const snap = trajHist[h];
+              const match = snap.tiles.find((ft) => ft.tileId === curTile.tileId) ?? curTile;
+              const ageFrac = (ptsCount + 1) / Math.max(1, trajHist.length - histStart);
+              const radius = 0.08 + ageFrac * 0.17;
+              const { thetaRad, phiRad } = computeBlochDirection(match, eps, _vec3B);
+              const px = bx + _vec3B.x * radius;
+              const py = by + _vec3B.y * radius;
+              const pz = bz + _vec3B.z * radius;
+              posArr[ptsCount * 3] = px;
+              posArr[ptsCount * 3 + 1] = py;
+              posArr[ptsCount * 3 + 2] = pz;
+
+              if (totalWaypoints < MAX_WAYPOINT_CAPACITY) {
+                const wpScale = ptsCount === trajHist.length - histStart - 1 ? 1.35 : 0.72 + ageFrac * 0.45;
+                _vec3A.set(px, py, pz);
+                _quat.identity();
+                _vec3C.set(wpScale, wpScale, wpScale);
+                _mat4.compose(_vec3A, _quat, _vec3C);
+                wpDstMat.set(_mat4.elements, totalWaypoints * 16);
+                const wpRes = Math.abs(match.actualQ15 - match.predQ15);
+                if (wpRes > eps) {
+                  _color.setRGB(1.0, 0.36, 0.08, THREE.SRGBColorSpace);
+                } else {
+                  _color.setRGB(0.32, 0.78, 0.96, THREE.SRGBColorSpace);
+                }
+                if (wpDstCol) {
+                  wpDstCol[totalWaypoints * 3] = _color.r;
+                  wpDstCol[totalWaypoints * 3 + 1] = _color.g;
+                  wpDstCol[totalWaypoints * 3 + 2] = _color.b;
+                }
+                waypointTileId[totalWaypoints] = curTile.tileId;
+                waypointTickVal[totalWaypoints] = snap.tick;
+                waypointActualQ15[totalWaypoints] = match.actualQ15;
+                waypointPredQ15[totalWaypoints] = match.predQ15;
+                waypointThetaDeg[totalWaypoints] = (thetaRad * 180) / Math.PI;
+                waypointPhiDeg[totalWaypoints] = (((phiRad * 180) / Math.PI) % 360 + 360) % 360;
+                waypointCoordX[totalWaypoints] = curTile.coord[0];
+                waypointCoordY[totalWaypoints] = curTile.coord[1];
+                waypointCoordZ[totalWaypoints] = curTile.coord[2];
+                waypointCoordT[totalWaypoints] = curTile.coord[3];
+                totalWaypoints += 1;
+              }
+              ptsCount += 1;
+            }
+          }
+
+          if (ptsCount >= 2) {
+            const line = actualTrajLines[p];
+            const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+            posAttr.needsUpdate = true;
+            line.geometry.setDrawRange(0, ptsCount);
+            line.visible = true;
+          }
+
+          // JEPA predicted future state trajectory arc (damped convergence from actualQ15 -> predQ15)
+          if (showJepaPath) {
+            const jArr = jepaTrajArrays[p];
+            const { thetaRad: baseTheta, phiRad: basePhi } = computeBlochDirection(curTile, eps, _vec3B);
+            const tipRadius = 0.25;
+            jArr[0] = bx + _vec3B.x * tipRadius;
+            jArr[1] = by + _vec3B.y * tipRadius;
+            jArr[2] = bz + _vec3B.z * tipRadius;
+            const targetNorm = Math.max(-1, Math.min(1, curTile.predQ15 / 32768));
+            const targetTheta = (1 - targetNorm) * 0.5 * Math.PI * 0.88 + 0.18;
+            const targetPhi = curTile.coord[3] * 0.72 + curTile.tileId * 0.41;
+
+            for (let stepIdx = 1; stepIdx <= JEPA_LOOKAHEAD_STEPS; stepIdx++) {
+              const u = stepIdx / JEPA_LOOKAHEAD_STEPS;
+              const th = baseTheta + (targetTheta - baseTheta) * u;
+              const ph = basePhi + (targetPhi - basePhi) * u;
+              const rProj = tipRadius + u * 0.12;
+              const sinTh = Math.sin(th);
+              jArr[stepIdx * 3] = bx + sinTh * Math.cos(ph) * rProj;
+              jArr[stepIdx * 3 + 1] = by + Math.cos(th) * rProj;
+              jArr[stepIdx * 3 + 2] = bz + sinTh * Math.sin(ph) * rProj;
+            }
+            const jLine = jepaTrajLines[p];
+            const jPosAttr = jLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+            jPosAttr.needsUpdate = true;
+            jLine.geometry.setDrawRange(0, JEPA_LOOKAHEAD_STEPS + 1);
+            jLine.computeLineDistances();
+            jLine.visible = true;
+          }
+        }
+
+        waypointInstanced.count = totalWaypoints;
+        waypointInstanced.visible = totalWaypoints > 0;
+        if (totalWaypoints > 0) {
+          waypointInstanced.instanceMatrix.clearUpdateRanges();
+          waypointInstanced.instanceMatrix.addUpdateRange(0, totalWaypoints * 16);
+          waypointInstanced.instanceMatrix.needsUpdate = true;
+          if (waypointInstanced.instanceColor) {
+            waypointInstanced.instanceColor.clearUpdateRanges();
+            waypointInstanced.instanceColor.addUpdateRange(0, totalWaypoints * 3);
+            waypointInstanced.instanceColor.needsUpdate = true;
+          }
+        }
+      } else {
+        vectorShaftInstanced.count = 0;
+        vectorShaftInstanced.visible = false;
+        vectorTipInstanced.count = 0;
+        vectorTipInstanced.visible = false;
+        waypointInstanced.count = 0;
+        waypointInstanced.visible = false;
       }
 
       dataDirty = true;
@@ -1486,6 +1957,17 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           }
         }
 
+        // Smoothly damp 4D slab explode transitions instead of hard snapping
+        const targetExplode = Math.max(0, Math.min(1, dataRef.current.slabExplode));
+        if (Math.abs(smoothedExplode - targetExplode) > 0.002) {
+          smoothedExplode = THREE.MathUtils.damp(smoothedExplode, targetExplode, 10.5, delta);
+          syncInstances();
+          renderDirty = true;
+        } else if (smoothedExplode !== targetExplode) {
+          smoothedExplode = targetExplode;
+          syncInstances();
+        }
+
         // Smoothly damp selection reticle to selected tile position
         if (hasSelectedHalo && haloGroup.visible) {
           const dist = haloGroup.position.distanceTo(selectedPos);
@@ -1518,12 +2000,24 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
           }
         }
 
+        // Smoothly damp GPU orbital rotation speed without frame snap
+        if (!isSoftwareGl && !dataRef.current.reducedMotion) {
+          const wantOrbit = (dataRef.current.heroMode || dataRef.current.autoOrbit) && !camTransition.active;
+          targetOrbitSpeed = wantOrbit ? 0.65 * Math.max(0.25, dataRef.current.orbitSpeed || 1) : 0;
+          currentOrbitSpeed = THREE.MathUtils.damp(currentOrbitSpeed, targetOrbitSpeed, 5.2, delta);
+          controls.autoRotate = currentOrbitSpeed > 0.015;
+          controls.autoRotateSpeed = currentOrbitSpeed;
+        } else {
+          controls.autoRotate = false;
+        }
+
         controls.update();
         cullToFrustum();
 
-        // Advance optical-crystal phase wave pedestal & volumetric Schmidt entanglement membranes
+        // Advance GPU phase-core crystal shader, optical-crystal pedestal & Schmidt seam membranes
         if (!dataRef.current.reducedMotion) {
           const tSec = now * 0.001;
+          coreUniforms.uTime.value = tSec;
           groundUniforms.uTime.value = tSec;
           const targetPulse = Math.min(1, totalWormStruts / Math.max(24, totalNodes * 0.6));
           groundUniforms.uPulseEnergy.value = THREE.MathUtils.damp(
@@ -1538,7 +2032,8 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
             }
           }
           if (haloGroup.visible) {
-            haloOuter.rotation.z = tSec * 0.85;
+            haloInner.rotation.y = tSec * 0.55;
+            haloOuter.rotation.z = tSec * 0.95;
           }
         }
 
@@ -1656,10 +2151,12 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       pointerDownY = e.clientY;
     };
 
-    // Throttled pointermove hover raycast & dynamic cursor feedback
+    // Throttled pointermove hover raycast & dynamic cursor feedback (nodes + interactive trajectory waypoints)
     let lastMoveMs = 0;
     const onPointerMove = (e: PointerEvent) => {
-      if (!nodeInstanced.visible || nodeInstanced.count === 0) {
+      const hasNodes = nodeInstanced.visible && nodeInstanced.count > 0;
+      const hasWaypoints = waypointInstanced.visible && waypointInstanced.count > 0;
+      if (!hasNodes && !hasWaypoints) {
         renderer.domElement.style.cursor = 'grab';
         if (lastHoverSigRef.current !== '') {
           lastHoverSigRef.current = '';
@@ -1675,7 +2172,42 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       _raycaster.setFromCamera(_pointer, camera);
-      const hits = _raycaster.intersectObject(nodeInstanced, false);
+
+      const wpHits = hasWaypoints ? _raycaster.intersectObject(waypointInstanced, false) : [];
+      if (wpHits.length > 0 && wpHits[0].instanceId !== undefined) {
+        const wIdx = wpHits[0].instanceId;
+        if (wIdx >= 0 && wIdx < totalWaypoints) {
+          renderer.domElement.style.cursor = 'pointer';
+          const tileId = waypointTileId[wIdx];
+          const wTick = waypointTickVal[wIdx];
+          const wAct = waypointActualQ15[wIdx];
+          const wPred = waypointPredQ15[wIdx];
+          const res = Math.abs(wAct - wPred);
+          const lx = Math.round(e.clientX - rect.left);
+          const ly = Math.round(e.clientY - rect.top);
+          const sig = `wp:${tileId}:${wTick}:${res}:${Math.round(lx / 2)}:${Math.round(ly / 2)}`;
+          if (sig !== lastHoverSigRef.current) {
+            lastHoverSigRef.current = sig;
+            setHoveredInfo({
+              tileId,
+              coord: [waypointCoordX[wIdx], waypointCoordY[wIdx], waypointCoordZ[wIdx], waypointCoordT[wIdx]],
+              x: lx,
+              y: ly,
+              containerWidth: rect.width,
+              status: res > dataRef.current.epsQ15 ? 'divergent' : 'nominal',
+              residual: res,
+              isAnchor: false,
+              thresholdProximity: res / Math.max(1, dataRef.current.epsQ15),
+              blochThetaDeg: Math.round(waypointThetaDeg[wIdx]),
+              blochPhiDeg: Math.round(waypointPhiDeg[wIdx]),
+              waypointTick: wTick,
+            });
+          }
+          return;
+        }
+      }
+
+      const hits = hasNodes ? _raycaster.intersectObject(nodeInstanced, false) : [];
       if (hits.length > 0 && hits[0].instanceId !== undefined) {
         const origIdx = visibleNodeMap[hits[0].instanceId];
         if (origIdx >= 0 && origIdx < totalNodes) {
@@ -1723,12 +2255,23 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     const onClick = (e: MouseEvent) => {
       const dragDist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
       if (dragDist > 6) return;
-      if (!nodeInstanced.visible || nodeInstanced.count === 0) return;
       const rect = getCanvasRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       _raycaster.setFromCamera(_pointer, camera);
+
+      if (waypointInstanced.visible && waypointInstanced.count > 0) {
+        const wpHits = _raycaster.intersectObject(waypointInstanced, false);
+        if (wpHits.length > 0 && wpHits[0].instanceId !== undefined) {
+          const wIdx = wpHits[0].instanceId;
+          if (wIdx >= 0 && wIdx < totalWaypoints) {
+            dataRef.current.onSelectTile(waypointTileId[wIdx]);
+            return;
+          }
+        }
+      }
+      if (!nodeInstanced.visible || nodeInstanced.count === 0) return;
       const hits = _raycaster.intersectObject(nodeInstanced, false);
       if (hits.length > 0 && hits[0].instanceId !== undefined) {
         const origIdx = visibleNodeMap[hits[0].instanceId];
@@ -1766,10 +2309,11 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
         }
       },
       applyPreset,
-      setAutoOrbit: (enabled: boolean) => {
+      setAutoOrbit: (enabled: boolean, speed?: number) => {
         if (disposed) return;
-        controls.autoRotate = (dataRef.current.heroMode || enabled) && !isSoftwareGl;
-        if (controls.autoRotate) {
+        const speedMul = Math.max(0.25, speed ?? dataRef.current.orbitSpeed ?? 1);
+        targetOrbitSpeed = (dataRef.current.heroMode || enabled) && !isSoftwareGl ? 0.65 * speedMul : 0;
+        if (targetOrbitSpeed > 0) {
           requestRender();
         }
       },
@@ -1893,6 +2437,9 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       anchorInstanced.dispose();
       regStrutInstanced.dispose();
       wormStrutInstanced.dispose();
+      vectorShaftInstanced.dispose();
+      vectorTipInstanced.dispose();
+      waypointInstanced.dispose();
       nodeGeo.dispose();
       nodeMat.dispose();
       coreGeo.dispose();
@@ -1902,6 +2449,23 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
       strutGeo.dispose();
       regStrutMat.dispose();
       wormStrutMat.dispose();
+      vectorShaftGeo.dispose();
+      vectorTipGeo.dispose();
+      vectorMat.dispose();
+      waypointGeo.dispose();
+      waypointMat.dispose();
+      trajLineMat.dispose();
+      jepaLineMat.dispose();
+      bhArcMat.dispose();
+      for (let p = 0; p < actualTrajLines.length; p++) {
+        actualTrajLines[p].geometry.dispose();
+      }
+      for (let p = 0; p < jepaTrajLines.length; p++) {
+        jepaTrajLines[p].geometry.dispose();
+      }
+      for (let b = 0; b < bhArcLines.length; b++) {
+        bhArcLines[b].geometry.dispose();
+      }
       haloGeo.dispose();
       haloMat.dispose();
       haloOuterGeo.dispose();
@@ -1928,19 +2492,34 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
     };
   }, [viewMode3D]);
 
-  // Sync updated tiles / highlights / 4D slab explode / Ricci heatmap / Schmidt seams without tearing down WebGL context
+  // Sync updated tiles / highlights / 4D slab explode / Ricci heatmap / Schmidt seams / Trajectories without tearing down WebGL context
   useEffect(() => {
     if (viewMode3D) {
       sceneHandlersRef.current.syncInstances();
     }
-  }, [filteredTiles, selectedTileId, epsQ15, maxResyncTicks, slabExplode, effectiveRicciOverlay, stitchedPlan, showSchmidtSeams, viewMode3D]);
+  }, [
+    filteredTiles,
+    selectedTileId,
+    epsQ15,
+    maxResyncTicks,
+    slabExplode,
+    effectiveRicciOverlay,
+    stitchedPlan,
+    showSchmidtSeams,
+    trajectoryHistory,
+    showTrajectories,
+    showJepaTrajectory,
+    blackHoleLinks,
+    showBlackHoleLinks,
+    viewMode3D,
+  ]);
 
-  // Sync Auto-Orbit toggle without tearing down WebGL context
+  // Sync Auto-Orbit toggle & speed without tearing down WebGL context
   useEffect(() => {
     if (viewMode3D) {
-      sceneHandlersRef.current.setAutoOrbit(autoOrbit);
+      sceneHandlersRef.current.setAutoOrbit(autoOrbit, orbitSpeed);
     }
-  }, [autoOrbit, viewMode3D]);
+  }, [autoOrbit, orbitSpeed, viewMode3D]);
 
   // Apply external camera preset commands without tearing down WebGL context
   useEffect(() => {
@@ -2286,6 +2865,11 @@ export const ConstellationCanvas: React.FC<ConstellationCanvasProps> = ({
             <span className="capitalize text-white">{hoveredInfo.status.replace('_', ' ')}</span>
             {' · '}|res| {hoveredInfo.residual} Q15 ({Math.round(hoveredInfo.thresholdProximity * 100)}%)
           </div>
+          {hoveredInfo.waypointTick !== undefined && (
+            <div className="mt-0.5 text-[10px] text-emerald-300">
+              Vec t{hoveredInfo.waypointTick} · θ={hoveredInfo.blochThetaDeg}° φ={hoveredInfo.blochPhiDeg}°
+            </div>
+          )}
         </div>
       )}
     </div>

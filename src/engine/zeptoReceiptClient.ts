@@ -5,7 +5,7 @@
  */
 import type { GateEnvelope, SealedWindowHeader, WireTransition } from '../types/workbench';
 import { ZEPTO_WINDOW, type ZeptoEnvelope } from './zeptoWire';
-import { buildApiHeaders } from '../lib/authHeaders';
+import { buildApiHeaders, isSignedIn } from '../lib/authHeaders';
 
 export interface ZeptoWindowReceipt {
   seq: number;
@@ -38,6 +38,8 @@ export function toZeptoEnvelope(env: Pick<GateEnvelope, 'maxDeltaQ15' | 'epsQ15'
 }
 
 async function postJson(url: string, body: unknown): Promise<{ status: number; data: Record<string, unknown> }> {
+  // The prover and verifier need an account: answer locally instead of sending a request that gets a 401.
+  if (!(await isSignedIn())) return { status: 401, data: { error: 'Sign in to seal windows.' } };
   const headers = await buildApiHeaders();
   const res = await fetch(url, {
     method: 'POST',

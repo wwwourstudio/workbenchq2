@@ -1,4 +1,4 @@
-import { requireFirebaseUser } from './firebaseAuth.ts';
+import { optionalFirebaseUser, requireFirebaseUser } from './firebaseAuth.ts';
 import express from 'express';
 import type { NextFunction, Request, Response, Router } from 'express';
 import crypto from 'crypto';
@@ -504,6 +504,7 @@ export function createJepaEvolutionSubsystem(
 } {
   const engine = new ServerJepaEvolutionEngine();
   const verifiedAuth = requireFirebaseUser({ requireVerifiedEmail: true });
+  const optAuth = optionalFirebaseUser({ requireVerifiedEmail: false });
 
   const telemetryMiddleware = (req: Request, res: Response, next: NextFunction) => {
     const urlPath = req.path || req.originalUrl || '';
@@ -649,7 +650,7 @@ export function createJepaEvolutionSubsystem(
   });
 
   // Bidirectional frontend JEPA Function Bus <-> Backend Evolution Engine sync
-  router.post('/sync', readLimiter, verifiedAuth, (req, res) => {
+  router.post('/sync', readLimiter, optAuth, (req, res) => {
     const body = req.body as {
       activeModuleId?: unknown;
       totalInvocations?: unknown;

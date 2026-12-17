@@ -309,7 +309,17 @@ export function createPasskeyRouter(
         expectedRPID: site.rpID,
         requireUserVerification: true,
       });
-    } catch {
+    } catch (error) {
+      if (claims === null) {
+        // The challenge wasn't ours, expired, or was signed by another instance's key.
+        console.warn('[passkey] registration challenge rejected for', site.rpID);
+        res.status(400).json({
+          code: 'challenge_rejected',
+          error: 'This sign-up request expired. Please try again.',
+        });
+        return;
+      }
+      console.warn('[passkey] registration not verified:', error instanceof Error ? error.message : error);
       res.status(400).json({ error: "That passkey couldn't be verified. Please try again." });
       return;
     }
@@ -452,7 +462,13 @@ export function createPasskeyRouter(
           transports: stored.transports,
         },
       });
-    } catch {
+    } catch (error) {
+      if (claims === null) {
+        console.warn('[passkey] sign-in challenge rejected for', site.rpID);
+        res.status(400).json({ code: 'challenge_rejected', error: 'This sign-in request expired. Please try again.' });
+        return;
+      }
+      console.warn('[passkey] sign-in not verified:', error instanceof Error ? error.message : error);
       res.status(400).json({ error: "That passkey couldn't be verified. Please try again." });
       return;
     }

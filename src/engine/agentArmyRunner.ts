@@ -183,8 +183,19 @@ class AgentArmyRunner {
   private startHeartbeat(): void {
     if (this.timer !== null) return;
     this.timer = setInterval(() => {
-      // Keeps the countdown honest even when nothing runs.
-      this.emit({ schedule: describeSchedule(this.state.queue) });
+      // Keeps the countdown honest even when nothing runs, but only re-renders subscribers
+      // when the schedule actually changed (with the cadence off it never does).
+      const schedule = describeSchedule(this.state.queue);
+      const prev = this.state.schedule;
+      if (
+        schedule.secondsUntilNextRun !== prev.secondsUntilNextRun ||
+        schedule.dueNow !== prev.dueNow ||
+        schedule.queued !== prev.queued ||
+        schedule.done !== prev.done ||
+        schedule.failed !== prev.failed
+      ) {
+        this.emit({ schedule });
+      }
       void this.tick();
     }, 1000);
   }

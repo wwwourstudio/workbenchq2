@@ -5,6 +5,8 @@ import {
   answerJepaResearchFollowup,
   createJepaResearchSession,
   getJepaResearchSession,
+  issueResearchContextToken,
+  restoreResearchSessionFromToken,
 } from './jepaResearchEngine.ts';
 import { compileAndAutoRepairLean, detectLakeBinary } from './leanCompilerRepair.ts';
 import { searchLocalKnowledgeBm25 } from './localKnowledgeIndex.ts';
@@ -56,6 +58,7 @@ export function createResearchRouter(
       agent?: unknown;
       collaborativePlanning?: unknown;
       previousInteractionId?: unknown;
+      previousContextToken?: unknown;
       toolScope?: unknown;
     };
 
@@ -85,6 +88,11 @@ export function createResearchRouter(
         : 'all';
 
     if (previousInteractionId) {
+      // Another instance, or a restart, may have served the earlier step: the signed context token
+      // puts the session back here.
+      if (!getJepaResearchSession(previousInteractionId)) {
+        restoreResearchSessionFromToken(body?.previousContextToken, ownerKey);
+      }
       const candidatePrior = getJepaResearchSession(previousInteractionId);
       if (!candidatePrior || candidatePrior.sessionOwnerKey !== ownerKey) {
         res.status(404).json({ error: 'Prior JEPA research session not found.' });
@@ -111,6 +119,7 @@ export function createResearchRouter(
 
     res.json({
       interactionId: session.interactionId,
+      contextToken: issueResearchContextToken(session),
       status: session.status,
       agent: session.agent,
       collaborativePlanning: session.collaborativePlanning,
@@ -180,6 +189,9 @@ export function createResearchRouter(
       return;
     }
 
+    if (!getJepaResearchSession(previousInteractionId)) {
+      restoreResearchSessionFromToken((req.body as { contextToken?: unknown } | null)?.contextToken, ownerKey);
+    }
     const reply = answerJepaResearchFollowup({
       previousInteractionId,
       question,

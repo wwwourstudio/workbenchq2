@@ -18,6 +18,8 @@
 import { StabilizerTableau } from './stabilizerSim.ts';
 import { preprocessOpenQasmControlFlow } from './qirCompiler.ts';
 import { MatrixProductState, MPS_DEFAULT_MAX_BOND, mpsGateMatrix } from './mpsSim.ts';
+import { mulberry32 } from '../lib/prng.ts';
+export { mulberry32 };
 
 export const ROUTER_MAX_QUBITS = 100_000;
 export const ROUTER_MAX_OPS = 400_000;
@@ -732,16 +734,6 @@ export function runDense(qubits: number[], ops: RouterOp[]): Float64Array {
 // Sampling helpers
 // ---------------------------------------------------------------------------------------------
 
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function shortBits(bits: string): string {
   return bits.length <= 40 ? bits : `${bits.slice(0, 18)}…${bits.slice(-18)} (${bits.length})`;

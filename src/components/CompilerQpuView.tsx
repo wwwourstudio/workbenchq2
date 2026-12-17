@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildApiHeaders } from '../lib/authHeaders';
+import { buildApiHeaders, isSignedIn } from '../lib/authHeaders';
 import {
   ArrowRight,
   BookOpen,
@@ -618,6 +618,11 @@ export const CompilerQpuView: React.FC<CompilerQpuViewProps> = ({
   );
 
   const fetchQpuJobs = useCallback(async (signal?: AbortSignal) => {
+    // Jobs belong to an account: signed-out visitors have none, so skip the request (it can only 401).
+    if (!(await isSignedIn())) {
+      setQpuJobs([]);
+      return;
+    }
     setRefreshingJobs(true);
     try {
       const headers = await buildApiHeaders();

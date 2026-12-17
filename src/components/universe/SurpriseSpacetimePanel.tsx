@@ -1,13 +1,18 @@
-import React, { useId, useMemo } from 'react';
-import { Link2, Orbit } from 'lucide-react';
+import React, { useId, useMemo, useState } from 'react';
+import { Link2, Orbit, Send, Sparkles } from 'lucide-react';
 import type { ErEprAuditResult, GateEnvelope, ReggeCurvatureReport, TileFrame4D } from '../../types/workbench';
 import {
+  type BlackHoleLink,
   computeSurpriseField,
   decodeFreeWillFrame,
+  encodeFreeWillFrame,
   type FreeWillFrame,
   freeWillFrameBytes,
   linkBlackHoles,
 } from '../../engine/surpriseSpacetime';
+import { packZepto3BitCodes } from '../../engine/hilbertJepaController';
+import { sha256HexSync } from '../../engine/formalMath';
+import { liveSseClient, useLiveSseClient } from '../../engine/liveSseClient';
 
 interface SurpriseSpacetimePanelProps {
   tiles: TileFrame4D[];
@@ -18,6 +23,12 @@ interface SurpriseSpacetimePanelProps {
   estimatedCycleNs: number;
   surpriseFrames: FreeWillFrame[];
   surpriseHistory: number[];
+  blackHoleLinks?: BlackHoleLink[];
+  jepaAutopilot?: {
+    mode: 'auto' | 'advisory' | 'off';
+    lastActionSummary: string | null;
+    lastMpcEnergyDropPct: number;
+  };
   dynamicsPredictor?: {
     enabled: boolean;
     samples: number;
@@ -29,6 +40,8 @@ interface SurpriseSpacetimePanelProps {
   onForgetDynamicsPrior?: () => void;
   overlayOn: boolean;
   onToggleOverlay: () => void;
+  showBridges3D?: boolean;
+  onToggleBridges3D?: () => void;
   onSelectTile: (tileId: number) => void;
 }
 
@@ -55,7 +68,12 @@ const Sparkline: React.FC<{ values: number[] }> = ({ values }) => {
   const areaPts = `0,${h} ${linePts} ${w},${h}`;
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-11 w-full" aria-label="Mean curvature over recent ticks">
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      preserveAspectRatio="none"
+      className="h-11 w-full"
+      aria-label="Mean curvature over recent ticks"
+    >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#ff4d00" stopOpacity="0.28" />
@@ -77,22 +95,32 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
   estimatedCycleNs,
   surpriseFrames,
   surpriseHistory,
+  blackHoleLinks,
+  jepaAutopilot,
   dynamicsPredictor,
   onToggleDynamics,
   onUseDynamicsPrior,
   onForgetDynamicsPrior,
   overlayOn,
   onToggleOverlay,
+  showBridges3D,
+  onToggleBridges3D,
   onSelectTile,
 }) => {
+  const sse = useLiveSseClient();
+  const [fwBusy, setFwBusy] = useState(false);
+  const [fwNote, setFwNote] = useState<{ ok: boolean; text: string } | null>(null);
+
   const field = useMemo(
     () => computeSurpriseField(tiles, anchorTileIds, envelope.epsQ15, { maxHotspots: 6 }),
     [tiles, anchorTileIds, envelope.epsQ15],
   );
-  const links = useMemo(
+  const computedLinks = useMemo(
     () => linkBlackHoles(surpriseFrames.map(decodeFreeWillFrame), tiles, field.hotspots.map((h) => h.tileId)),
     [surpriseFrames, tiles, field.hotspots],
   );
+  const links = blackHoleLinks && blackHoleLinks.length > 0 ? blackHoleLinks : computedLinks;
+
   const memory = useMemo(() => {
     let sparse = 0;
     let dense = 0;
@@ -120,63 +148,144 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
   const flat = regge.flatnessPct ?? field.flatnessPct;
   const linkedIds = new Set(links.flatMap((l) => [l.tileA, l.tileB]));
 
+  const handleSubmitFreeWillCheck = async () => {
+    if (fwBusy) return;
+    setFwBusy(true);
+    setFwNote(null);
+    try {
+      const frame = encodeFreeWillFrame(tiles, envelope.epsQ15, envelope.maxDeltaQ15);
+      if (frame.idx.length === 0) {
+        setFwNote({
+          ok: true,
+          text: 'Lattice is currently 100% quiet within ε — inject a drift Spike to emit a sparse 3-bit frame.',
+        });
+        return;
+      }
+      const packed = packZepto3BitCodes(frame.codes);
+      let bin = '';
+      for (let i = 0; i < packed.length; i++) bin += String.fromCharCode(packed[i]);
+      const packedCodesB64 = typeof btoa === 'function' ? btoa(bin) : '';
+      const seq = Math.max(1, sse.lastSeq + 1, surpriseFrames.length + 1);
+      const digestHex = sha256HexSync(
+        `${seq}|${envelope.epsQ15}|${envelope.maxDeltaQ15}|${frame.idx.join(',')}|${frame.codes.join(',')}`,
+      );
+      const res = await liveSseClient.submitFreeWillFrame({
+        seq,
+        epsQ15: envelope.epsQ15,
+        maxDeltaQ15: envelope.maxDeltaQ15,
+        emittedCount: frame.idx.length,
+        sparseIdx: frame.idx,
+        packedCodesB64,
+        digestHex,
+        causalTag: 'surprise_spacetime_audit',
+      });
+      if (!res) {
+        setFwNote({ ok: false, text: 'Could not reach /api/evolution/freewill.' });
+      } else if ('error' in res) {
+        setFwNote({ ok: false, text: res.rejectedReason ? `Gate rejected: ${res.rejectedReason}` : res.error });
+      } else {
+        setFwNote({
+          ok: true,
+          text: `Receipt ${res.receiptId.slice(0, 12)} · ${res.emittedCount} spikes packed into ${res.wireBytes} B`,
+        });
+      }
+    } finally {
+      setFwBusy(false);
+    }
+  };
+
   return (
-    <div className="space-y-3.5">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <div className="font-display text-sm font-semibold text-white">Surprise Spacetime</div>
-          <p className="mt-0.5 text-[11px] text-[#8E98B0]">
-            Curvature tracks model misses (|actual − pred| / ε).
-          </p>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] text-[#8E98B0]">
+          Curvature tracks model misses (|actual − pred| / ε).
+        </p>
+        <div className="flex items-center gap-1.5">
+          {onToggleBridges3D && (
+            <button
+              type="button"
+              onClick={onToggleBridges3D}
+              className={`min-h-[26px] shrink-0 whitespace-nowrap rounded border px-2 font-mono text-[10px] transition-colors ${
+                showBridges3D
+                  ? 'border-sky-400/50 bg-sky-500/15 font-medium text-sky-200'
+                  : 'border-white/[0.1] bg-[#111319] text-[#9BA4BA] hover:text-white'
+              }`}
+            >
+              ER=EPR {showBridges3D ? 'ON' : 'OFF'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleOverlay}
+            className={`min-h-[26px] shrink-0 whitespace-nowrap rounded border px-2 font-mono text-[10px] transition-colors ${
+              overlayOn
+                ? 'border-[#ff4d00]/60 bg-[#ff4d00]/18 font-medium text-white'
+                : 'border-white/[0.1] bg-[#111319] text-[#C8CCD8] hover:border-[#ff4d00]/50'
+            }`}
+          >
+            Heatmap {overlayOn ? 'ON' : 'OFF'}
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onToggleOverlay}
-          className={`min-h-[30px] shrink-0 whitespace-nowrap rounded-md border px-2.5 font-mono text-[10.5px] transition-colors ${
-            overlayOn
-              ? 'border-[#ff4d00]/60 bg-[#ff4d00]/18 font-medium text-white'
-              : 'border-white/[0.1] bg-[#111319] text-[#C8CCD8] hover:border-[#ff4d00]/50'
-          }`}
-        >
-          {overlayOn ? 'Heatmap ON' : 'Heatmap OFF'}
-        </button>
       </div>
 
-      <div className="grid grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-3 gap-2">
         <div className="wb-lattice-subcard px-2.5 py-2">
-          <div className="text-[10.5px] text-[#8E98B0]">Flatness</div>
-          <div className="font-mono text-base font-semibold tabular-nums text-white">{flat.toFixed(0)}%</div>
-          <div className="font-mono text-[10px] text-[#78829A]">within ε</div>
+          <div className="text-[10px] text-[#8E98B0]">Flatness</div>
+          <div className="font-mono text-sm font-semibold tabular-nums text-white">{flat.toFixed(0)}%</div>
+          <div className="font-mono text-[9.5px] text-[#78829A]">within ε</div>
         </div>
         <div className="wb-lattice-subcard px-2.5 py-2">
-          <div className="text-[10.5px] text-[#8E98B0]">Curvature</div>
-          <div className="font-mono text-base font-semibold tabular-nums text-white">{regge.meanRicciScalar.toFixed(2)}</div>
-          <div className="font-mono text-[10px] text-[#78829A]">× ε / link</div>
+          <div className="text-[10px] text-[#8E98B0]">Curvature</div>
+          <div className="font-mono text-sm font-semibold tabular-nums text-white">
+            {regge.meanRicciScalar.toFixed(2)}
+          </div>
+          <div className="font-mono text-[9.5px] text-[#78829A]">× ε / link</div>
         </div>
         <div className="wb-lattice-subcard px-2.5 py-2">
-          <div className="text-[10.5px] text-[#8E98B0]">Trend</div>
-          <div className={`font-mono text-base font-semibold tabular-nums ${trend !== null && trend >= 0 ? 'text-emerald-300' : 'text-white'}`}>
+          <div className="text-[10px] text-[#8E98B0]">Trend</div>
+          <div
+            className={`font-mono text-sm font-semibold tabular-nums ${
+              trend !== null && trend >= 0 ? 'text-emerald-300' : 'text-white'
+            }`}
+          >
             {trend === null ? '—' : `${trend >= 0 ? '−' : '+'}${Math.abs(trend).toFixed(0)}%`}
           </div>
-          <div className="font-mono text-[10px] text-[#78829A]">
+          <div className="font-mono text-[9.5px] text-[#78829A]">
             {trend === null ? '8+ ticks' : trend >= 0 ? 'flattening' : 'curving'}
           </div>
         </div>
       </div>
 
       <div className="wb-lattice-subcard px-3 pt-2 pb-1.5">
-        <div className="flex items-center justify-between font-mono text-[10.5px] text-[#7E89A1]">
+        <div className="flex items-center justify-between font-mono text-[10px] text-[#7E89A1]">
           <span>Curvature ({surpriseHistory.length} ticks)</span>
           <span>max {regge.maxCurvatureCurvedLink.toFixed(2)}</span>
         </div>
         <Sparkline values={surpriseHistory} />
       </div>
 
+      {jepaAutopilot && (
+        <div className="wb-lattice-subcard flex items-start justify-between gap-2 px-3 py-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-white">
+              <Sparkles className="h-3 w-3 text-[#ff6e30]" />
+              <span>JEPA Autopilot ({jepaAutopilot.mode.toUpperCase()})</span>
+            </div>
+            <p className="mt-0.5 truncate font-mono text-[10px] text-[#9AA4BA]">
+              {jepaAutopilot.lastActionSummary || 'Monitoring lattice surprise & ER=EPR bridges'}
+            </p>
+          </div>
+          <span className="shrink-0 font-mono text-[10px] text-emerald-300 tabular-nums">
+            ΔE −{jepaAutopilot.lastMpcEnergyDropPct.toFixed(1)}%
+          </span>
+        </div>
+      )}
+
       {dynamicsPredictor && onToggleDynamics && (
         <div className="wb-lattice-subcard flex items-center justify-between gap-3 px-3 py-2">
           <div className="min-w-0">
             <div className="text-xs font-medium text-white">Rhythm predictor</div>
-            <div className="truncate font-mono text-[10.5px] text-[#7E89A1]">
+            <div className="truncate font-mono text-[10px] text-[#7E89A1]">
               {!dynamicsPredictor.enabled
                 ? 'Off (last-value hold)'
                 : dynamicsPredictor.samples < 3
@@ -210,11 +319,11 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-xs font-medium text-white">Start from the Gym</div>
-              <div className="truncate font-mono text-[10.5px] text-[#7E89A1]">
+              <div className="truncate font-mono text-[10px] text-[#7E89A1]">
                 {dynamicsPredictor.prior.periodTicks
                   ? `Prior rhythm ${dynamicsPredictor.prior.periodTicks} ticks`
-                  : 'Prior drift, no clear rhythm'}
-                {` · ${dynamicsPredictor.prior.samples} samples · saved ${new Date(dynamicsPredictor.prior.savedAt).toLocaleDateString()}`}
+                  : 'Prior drift'}
+                {` · ${dynamicsPredictor.prior.samples} samples`}
               </div>
             </div>
             {onUseDynamicsPrior && (
@@ -239,12 +348,12 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
             )}
           </div>
           <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#78829A]">
-            <span>Learned in the Gym, kept on this device. Each universe still adapts on its own.</span>
+            <span>Gym prior warms periodic &amp; drift dynamics.</span>
             {onForgetDynamicsPrior && (
               <button
                 type="button"
                 onClick={onForgetDynamicsPrior}
-                className="shrink-0 rounded px-1.5 py-0.5 text-[#9AA0B0] hover:text-[#ff6e30] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#ff4d00]"
+                className="shrink-0 rounded px-1.5 py-0.5 text-[#9AA0B0] hover:text-[#ff6e30]"
               >
                 Forget
               </button>
@@ -253,17 +362,39 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
         </div>
       )}
 
-      <div className="wb-lattice-subcard px-3 py-2">
-        <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+      <div className="wb-lattice-subcard space-y-1.5 px-3 py-2">
+        <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
           <span className="text-[#8E98B0]">Free-will compaction</span>
           <span className="text-emerald-300">
             {memory.slots > 0 ? `${(100 - (memory.events / memory.slots) * 100).toFixed(0)}% silent` : '—'}
           </span>
         </div>
-        <div className="mt-0.5 font-mono text-[10.5px] text-[#7E89A1]">
-          {memory.events} events / {surpriseFrames.length} ticks · {memory.sparse.toLocaleString()} B vs {memory.dense.toLocaleString()} B
+        <div className="font-mono text-[10px] text-[#7E89A1]">
+          {memory.events} events / {surpriseFrames.length} ticks · {memory.sparse.toLocaleString()} B vs{' '}
+          {memory.dense.toLocaleString()} B
           {memory.dense > 0 && memory.sparse > 0 ? ` (${(memory.dense / memory.sparse).toFixed(1)}×)` : ''}
         </div>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <button
+            type="button"
+            disabled={fwBusy}
+            onClick={() => void handleSubmitFreeWillCheck()}
+            className="inline-flex h-7 items-center gap-1.5 rounded border border-white/[0.12] bg-[#141721] px-2.5 text-[10.5px] font-medium text-[#E2E6F0] transition-colors hover:border-[#ff4d00]/55 hover:text-white disabled:opacity-55"
+          >
+            <Send className="h-3 w-3 text-[#ff6e30]" />
+            <span>{fwBusy ? 'Sealing…' : 'Verify 3-Bit Frame on Server'}</span>
+          </button>
+          {sse.latestFreeWillReceipts[0] && (
+            <span className="font-mono text-[9.5px] text-emerald-300">
+              {sse.latestFreeWillReceipts[0].wireBytes}B sealed
+            </span>
+          )}
+        </div>
+        {fwNote && (
+          <div className={`font-mono text-[10px] ${fwNote.ok ? 'text-emerald-300' : 'text-amber-300'}`}>
+            {fwNote.text}
+          </div>
+        )}
       </div>
 
       <div>
@@ -272,7 +403,7 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
             <Orbit className="h-3.5 w-3.5 text-[#ff6e30]" />
             Surprise wells
           </div>
-          <span className="font-mono text-[10.5px] text-[#7E89A1]">Click to focus</span>
+          <span className="font-mono text-[10px] text-[#7E89A1]">Click to focus</span>
         </div>
         {field.hotspots.length === 0 ? (
           <div className="wb-lattice-subcard px-3 py-2 font-mono text-[10.5px] text-[#7E89A1]">
@@ -292,7 +423,9 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
                     <span className="ml-1.5 text-[#7E89A1]">
                       ({h.coord[0]},{h.coord[1]},{h.coord[2]})
                     </span>
-                    {linkedIds.has(h.tileId) && <Link2 className="ml-1.5 inline h-3 w-3 text-[#ff6e30]" aria-label="Linked well" />}
+                    {linkedIds.has(h.tileId) && (
+                      <Link2 className="ml-1.5 inline h-3 w-3 text-sky-400" aria-label="Linked well" />
+                    )}
                   </span>
                   <span className="text-[#ff6e30]">{h.surprise.toFixed(2)}× ε</span>
                 </button>
@@ -305,12 +438,10 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
       <div>
         <div className="mb-1.5 flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-            <Link2 className="h-3.5 w-3.5 text-[#ff6e30]" />
-            Correlated bridges
+            <Link2 className="h-3.5 w-3.5 text-sky-400" />
+            ER=EPR Correlated Bridges
           </div>
-          <span className="font-mono text-[10.5px] text-[#7E89A1]">
-            {links.length} · |r| ≥ 0.6
-          </span>
+          <span className="font-mono text-[10px] text-[#7E89A1]">{links.length} · |r| ≥ 0.6</span>
         </div>
         {links.length === 0 ? (
           <div className="wb-lattice-subcard px-3 py-2 font-mono text-[10.5px] text-[#7E89A1]">
@@ -321,11 +452,25 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
             {links.slice(0, 5).map((l) => (
               <li
                 key={`${l.tileA}-${l.tileB}`}
-                className="flex items-center justify-between px-3 py-1.5 font-mono text-[11px] tabular-nums"
+                className="flex items-center justify-between gap-2 px-3 py-1.5 font-mono text-[11px] tabular-nums"
               >
-                <span className="text-[#C8CCD8]">
-                  #{l.tileA} ⟷ #{l.tileB}
-                </span>
+                <div className="flex items-center gap-1.5 text-[#C8CCD8]">
+                  <button
+                    type="button"
+                    onClick={() => onSelectTile(l.tileA)}
+                    className="rounded px-1 py-0.5 text-sky-300 transition-colors hover:bg-sky-500/15 hover:text-white"
+                  >
+                    #{l.tileA}
+                  </button>
+                  <span className="text-[#6E7891]">⟷</span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTile(l.tileB)}
+                    className="rounded px-1 py-0.5 text-sky-300 transition-colors hover:bg-sky-500/15 hover:text-white"
+                  >
+                    #{l.tileB}
+                  </button>
+                </div>
                 <span className="text-white">
                   r = {l.correlation >= 0 ? '+' : ''}
                   {l.correlation.toFixed(2)}
@@ -344,7 +489,8 @@ export const SurpriseSpacetimePanel: React.FC<SurpriseSpacetimePanelProps> = ({
         <div className="flex items-center justify-between py-1.5">
           <dt className="text-[#8E98B0]">Mesh pair integrity</dt>
           <dd className={erEprCheck.integrityPct >= 95 ? 'text-emerald-300' : 'text-amber-300'}>
-            {erEprCheck.integrityPct.toFixed(1)}% ({erEprCheck.sampledPairs - erEprCheck.failedPairs}/{erEprCheck.sampledPairs})
+            {erEprCheck.integrityPct.toFixed(1)}% ({erEprCheck.sampledPairs - erEprCheck.failedPairs}/
+            {erEprCheck.sampledPairs})
           </dd>
         </div>
         <div className="flex items-center justify-between py-1.5">

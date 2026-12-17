@@ -198,3 +198,127 @@ describe('Universe Gym', () => {
     assert.equal(s.hardest?.seed, 3);
   });
 });
+
+describe('JEPA MPC, Free-Will Gate, and Universe Gym Server Routes', () => {
+  test('guest session can plan JEPA MPC with universeLaws and isolate synced Universe Gym runs by session id, while freewill requires verified auth', async () => {
+    const express = (await import('express')).default;
+    const { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } = await import('jose');
+    const firebaseConfig = (await import('../firebase-applet-config.json', { with: { type: 'json' } })).default;
+    const { setFirebaseKeyResolverForTesting } = await import('./firebaseAuth.ts');
+    const { createLiveSseAndPlannersSubsystem } = await import('./liveSseBusAndPlanners.ts');
+    const { createJepaEvolutionSubsystem } = await import('./jepaEvolutionRouter.ts');
+
+    const pair = await generateKeyPair('RS256');
+    const jwk = { ...(await exportJWK(pair.publicKey)), kid: 'univ-test-key', alg: 'RS256' };
+    setFirebaseKeyResolverForTesting(createLocalJWKSet({ keys: [jwk] }));
+    const nowSec = Math.floor(Date.now() / 1000);
+    const token = await new SignJWT({
+      email: 'univ-test@example.com',
+      email_verified: true,
+      auth_time: nowSec - 5,
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'univ-test-key' })
+      .setIssuer(`https://securetoken.google.com/${firebaseConfig.projectId}`)
+      .setAudience(firebaseConfig.projectId)
+      .setSubject('univ-test-uid')
+      .setIssuedAt(nowSec - 5)
+      .setExpirationTime(nowSec + 3600)
+      .sign(pair.privateKey);
+
+    const noop: import('express').RequestHandler = (_req, _res, next) => next();
+    const live = createLiveSseAndPlannersSubsystem(noop, noop);
+    const evo = createJepaEvolutionSubsystem(noop, noop);
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api', live.router);
+    app.use('/api/evolution', evo.router);
+
+    const srv = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => srv.once('listening', resolve));
+    const addr = srv.address() as import('node:net').AddressInfo;
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const planRes = await fetch(`${base}/api/jepa/plan`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-wb-session-id': 'guest_session_alpha' },
+        body: JSON.stringify({
+          epsQ15: 96,
+          maxDeltaQ15: 1024,
+          horizon: 6,
+          universeLaws: { waveFreq: 0.42, phaseRate: 0.21, waveAmp: 480, burstMod: 4, jitter: 90, zGradient: 110, coupling: 0.35 },
+        }),
+      });
+      assert.equal(planRes.status, 200);
+      const planJson = (await planRes.json()) as { ok?: boolean; plan?: { planDigestSha256?: string }; couplingMatrixQ15?: number[] };
+      assert.equal(planJson.ok, true);
+      assert.ok(planJson.plan?.planDigestSha256);
+      assert.equal(planJson.couplingMatrixQ15?.length, 64);
+
+      const syncRes = await fetch(`${base}/api/universe-gym/sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-wb-session-id': 'guest_session_alpha' },
+        body: JSON.stringify({
+          activeSeed: 0x4f2a9c,
+          runs: [
+            { seed: 101, code: 'U-000065', name: 'Helix', regime: 'balanced', ticks: 24, heldOut: false, startCurvature: 2.1, endCurvature: 0.7, startFlatnessPct: 68, endFlatnessPct: 91, flatteningPct: 66.7 },
+            { seed: 104, code: 'U-000068', name: 'Held', regime: 'chaotic', ticks: 24, heldOut: true, startCurvature: 3.4, endCurvature: 1.5, startFlatnessPct: 55, endFlatnessPct: 82, flatteningPct: 55.9, transferGainPct: 24.5 },
+          ],
+          links: [{ seedA: 101, seedB: 104, correlation: 0.87, codeA: 'U-000065', codeB: 'U-000068' }],
+        }),
+      });
+      assert.equal(syncRes.status, 200);
+      const syncJson = (await syncRes.json()) as { ok?: boolean; runCount?: number; heldOutTransferGainPct?: number };
+      assert.equal(syncJson.ok, true);
+      assert.equal(syncJson.runCount, 2);
+      assert.equal(syncJson.heldOutTransferGainPct, 24.5);
+
+      const alphaRead = await fetch(`${base}/api/universe-gym/latest`, {
+        headers: { 'x-wb-session-id': 'guest_session_alpha' },
+      });
+      assert.equal(((await alphaRead.json()) as { record?: { activeSeed?: number } }).record?.activeSeed, 0x4f2a9c);
+
+      const betaRead = await fetch(`${base}/api/universe-gym/latest`, {
+        headers: { 'x-wb-session-id': 'guest_session_beta' },
+      });
+      assert.equal(((await betaRead.json()) as { record?: unknown }).record, null);
+
+      const unauthFw = await fetch(`${base}/api/evolution/freewill`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-wb-session-id': 'guest_session_alpha' },
+        body: JSON.stringify({ seq: 1, emittedCount: 0, sparseIdx: [], packedCodesB64: '' }),
+      });
+      assert.equal(unauthFw.status, 401);
+
+      const silentFw = await fetch(`${base}/api/evolution/freewill`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ seq: 1, emittedCount: 0, sparseIdx: [], packedCodesB64: '' }),
+      });
+      assert.equal(silentFw.status, 400);
+
+      // 1 unexpected move encoded with 3-bit code 5 (0b101)
+      const activeFw = await fetch(`${base}/api/evolution/freewill`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          seq: 2,
+          epsQ15: 96,
+          maxDeltaQ15: 1024,
+          emittedCount: 1,
+          sparseIdx: [12],
+          packedCodesB64: Buffer.from([5]).toString('base64'),
+          digestHex: 'abcd1234',
+        }),
+      });
+      assert.equal(activeFw.status, 200);
+      const fwJson = (await activeFw.json()) as { ok?: boolean; receiptId?: string };
+      assert.equal(fwJson.ok, true);
+      assert.ok(fwJson.receiptId?.startsWith('fw_'));
+    } finally {
+      srv.close();
+    }
+  });
+});
+

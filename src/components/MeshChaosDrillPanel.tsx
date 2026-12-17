@@ -62,15 +62,20 @@ export const MeshChaosDrillPanel: React.FC<MeshChaosDrillPanelProps> = ({
         crosstalkPct: Math.min(40, Math.round(result.meanMwpmLogicalErrPct * 2)),
       });
       const headers = await buildApiHeaders();
-      await fetch('/api/mesh/ftqc-verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({
-          physicalErrorRate: Math.max(0.001, Number((result.meanJepaLogicalErrPct / 1000).toFixed(5))),
-          codeDistance: 7,
-          decoderMode: 'jepa',
-        }),
-      }).catch(() => {});
+      const hasBearer = Object.keys(headers).some(
+        (k) => k.toLowerCase() === 'authorization' && Boolean(headers[k]),
+      );
+      if (hasBearer) {
+        await fetch('/api/mesh/ftqc-verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({
+            physicalErrorRate: Math.max(0.001, Number((result.meanJepaLogicalErrPct / 1000).toFixed(5))),
+            codeDistance: 7,
+            decoderMode: 'jepa',
+          }),
+        }).catch(() => {});
+      }
       setSynergyNote(
         `MPC Auto-Heal: ${plan.bestCandidate.label} (−${plan.bestCandidate.energyDropPct}% energy · IBP ${plan.bestCandidate.ibpVerified ? 'verified' : 'clamped'})`,
       );

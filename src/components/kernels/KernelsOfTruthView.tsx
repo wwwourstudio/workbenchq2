@@ -1664,6 +1664,17 @@ const HubSolvedBanner: React.FC<{
 
 // --- Main Studio-Layout Kernels of Truth Hub --------------------------------------------------
 
+/** Sum of a kernel's bounties in the given states, in cents. */
+function bountyCentsIn(k: { bounties?: Array<{ amountCents?: number; state?: string }> | null }, states: string[]): number {
+  let total = 0;
+  for (const b of k.bounties ?? []) {
+    if (b && typeof b.amountCents === 'number' && Number.isFinite(b.amountCents) && states.includes(b.state ?? '')) {
+      total += b.amountCents;
+    }
+  }
+  return total;
+}
+
 export const KernelsOfTruthView: React.FC<Props> = ({
   isSignedIn,
   displayName,
@@ -1775,8 +1786,11 @@ export const KernelsOfTruthView: React.FC<Props> = ({
       open: ks.filter((k) => k.status === 'open').length,
       in_progress: ks.filter((k) => k.status === 'in_progress').length,
       solved: ks.filter((k) => k.status === 'solved').length,
-      pool: ks.filter((k) => k.status !== 'solved').reduce((s, k) => s + totalPledgedCents(k), 0),
-      awarded: ks.filter((k) => k.status === 'solved').reduce((s, k) => s + totalPledgedCents(k), 0),
+      // Only money that is really held counts as funded; a pledge is a promise that has not been
+      // charged (seed pledges and any made while payments are off), and is shown apart from it.
+      pool: ks.filter((k) => k.status !== 'solved').reduce((s, k) => s + bountyCentsIn(k, ['held']), 0),
+      pledged: ks.filter((k) => k.status !== 'solved').reduce((s, k) => s + bountyCentsIn(k, ['pledged']), 0),
+      awarded: ks.reduce((s, k) => s + bountyCentsIn(k, ['awarded', 'released']), 0),
       solvers: new Set(ks.filter((k) => k.status === 'solved' && k.solvedBy).map((k) => k.solvedBy)).size,
     }),
     [ks],
@@ -2206,7 +2220,13 @@ export const KernelsOfTruthView: React.FC<Props> = ({
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <div className="hidden lg:flex items-center gap-2 font-mono text-[11px] text-[#8C919F] tabular-nums whitespace-nowrap">
-            <span className="text-[#ff6e30]">{formatUsdShort(counts.pool)} live</span>
+            <span className="text-[#ff6e30]" title="Held in escrow, paid to the solver">{formatUsdShort(counts.pool)} funded</span>
+            {counts.pledged > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span title="Promised but not charged">{formatUsdShort(counts.pledged)} pledged</span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span className="text-emerald-300">{counts.solved} solved</span>
           </div>
@@ -2315,7 +2335,7 @@ export const KernelsOfTruthView: React.FC<Props> = ({
 
               <dl className="relative mt-3 grid grid-cols-4 gap-1.5 border-t border-white/[0.07] pt-2.5 sm:mt-4 sm:gap-2.5 sm:pt-3.5">
                 {[
-                  ['Live Pool', formatUsdShort(counts.pool), 'text-[#ff6e30]'],
+                  [counts.pool > 0 || counts.pledged === 0 ? 'Funded' : 'Pledged', formatUsdShort(counts.pool > 0 || counts.pledged === 0 ? counts.pool : counts.pledged), 'text-[#ff6e30]'],
                   ['Open', String(counts.open + counts.in_progress), 'text-white'],
                   ['Solved', String(counts.solved), 'text-emerald-300'],
                   ['Awarded', formatUsdShort(counts.awarded), 'text-cyan-300'],

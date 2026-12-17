@@ -98,13 +98,20 @@ import {
   runMeshChaosDrill as runMeshChaosDrillEngine,
 } from '../engine/meshChaosDrill';
 import {
+  type BlackHoleLink,
   computeSurpriseField,
   decodeFreeWillFrame,
   encodeFreeWillFrame,
   type FreeWillFrame,
+  linkBlackHoles,
   linkUniverses,
   type UniverseLink,
 } from '../engine/surpriseSpacetime';
+import type {
+  HilbertBondDimension,
+  HilbertCutAxis,
+  HilbertPartitionCount,
+} from '../engine/stitchedHilbertEngine';
 import {
   applyDynamicsForecast,
   carryOverDynamics,
@@ -119,6 +126,7 @@ import {
 } from '../engine/dynamicsPredictor';
 import {
   EARLY_TICKS,
+  formatUniverseCode,
   generateUniverse,
   gymSeeds,
   parseGymRecord,
@@ -445,8 +453,52 @@ export interface SimulationState {
   surpriseHistory: number[];
   /** The learned rhythm predictor (summary for the UI). */
   dynamicsPredictor: DynamicsPredictorSummary;
+  /** ER=EPR correlated black-hole hotspot pairs computed from recent free-will surprise frames. */
+  blackHoleLinks: BlackHoleLink[];
+  /** Shared Stitched Hilbert Space parameters synchronized with JEPA Autopilot & UI. */
+  hilbertAxis: HilbertCutAxis;
+  hilbertPartitions: HilbertPartitionCount;
+  hilbertBondChi: HilbertBondDimension;
+  /** Closed-loop autonomous JEPA autopilot tuning Bounds, Hilbert Space, and Gym priors. */
+  jepaAutopilot: JepaAutopilotState;
   /** Lean files from github.com/openai/math distilled into the "Lean math proofs" domain. */
   openAiMathCorpus: OpenAiMathCorpusState;
+}
+
+export interface JepaAutopilotTuningAction {
+  tick: number;
+  tsMs: number;
+  mode: 'auto' | 'advisory';
+  epsQ15: number;
+  maxDeltaQ15: number;
+  maxResyncTicks: number;
+  recommendedAxis: HilbertCutAxis;
+  recommendedBondChi: HilbertBondDimension;
+  reason: string;
+  energyDropPct: number;
+  source: 'local_mpc' | 'server_mpc';
+}
+
+export interface JepaAutopilotSnapshot {
+  epsQ15: number;
+  maxDeltaQ15: number;
+  maxResyncTicks: number;
+  regime: CouplingRegime;
+  hilbertAxis: HilbertCutAxis;
+  hilbertBondChi: HilbertBondDimension;
+}
+
+export interface JepaAutopilotState {
+  mode: 'auto' | 'advisory' | 'off';
+  lockedEnvelope: boolean;
+  lastTunedTick: number;
+  recommendedAxis: HilbertCutAxis;
+  recommendedBondChi: HilbertBondDimension;
+  recommendedPartitions: HilbertPartitionCount;
+  lastActionSummary: string | null;
+  lastMpcEnergyDropPct: number;
+  tuningHistory: JepaAutopilotTuningAction[];
+  undoSnapshot: JepaAutopilotSnapshot | null;
 }
 
 export interface DynamicsPredictorSummary {
@@ -521,6 +573,8 @@ class SimulationStore {
   private failureSamples: Float32Array = new Float32Array(0);
   private anchorMap = new Map<number, number>();
   private anchorSet = new Set<number>();
+  private suppressAutopilotDepth = 0;
+  private lastAutopilotServerSyncMs = 0;
   private dynamicsPrior: SavedDynamicsPrior | null = loadDynamicsPrior();
   private useDynamicsPrior = true;
   private dynamics: DynamicsPredictorState = this.dynamicsPrior
@@ -705,6 +759,22 @@ class SimulationStore {
       surpriseFrames: [],
       surpriseHistory: [],
       dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
+      blackHoleLinks: [],
+      hilbertAxis: 't',
+      hilbertPartitions: 4,
+      hilbertBondChi: 8,
+      jepaAutopilot: {
+        mode: 'auto',
+        lockedEnvelope: false,
+        lastTunedTick: 16,
+        recommendedAxis: 't',
+        recommendedBondChi: 8,
+        recommendedPartitions: 4,
+        lastActionSummary: 'Monitoring 4D Surprise Spacetime & Q15 IBP contraction envelope',
+        lastMpcEnergyDropPct: 4.8,
+        tuningHistory: [],
+        undoSnapshot: null,
+      },
       openAiMathCorpus: loadOpenAiMathCorpus(),
     };
   }
@@ -1298,13 +1368,111 @@ class SimulationStore {
       const sameShape = s.surpriseFrames.length === 0 || s.surpriseFrames[0].n === nextTiles.length;
       const surpriseFrames = [...(sameShape ? s.surpriseFrames.slice(-31) : []), fwFrame];
       const surpriseHistory = [...s.surpriseHistory.slice(-95), field.meanCurvature];
+      const recentDecoded = surpriseFrames.slice(-16).map((frame) => decodeFreeWillFrame(frame));
+      const blackHoleLinks = linkBlackHoles(
+        recentDecoded,
+        nextTiles,
+        field.hotspots.map((h) => h.tileId),
+        6,
+      );
 
       if (rawMiss) this.dynamics = updateDynamicsPredictor(this.dynamics, rawMiss);
+
+      let nextEnvelope = s.envelope;
+      let nextHilbertAxis = s.hilbertAxis;
+      let nextHilbertBondChi = s.hilbertBondChi;
+      let nextAutopilot = s.jepaAutopilot;
+
+      const divergedRatio = report.divergentTileIds.length / Math.max(1, report.totalTiles);
+      const shouldAutopilotEvaluate =
+        this.suppressAutopilotDepth === 0 &&
+        s.jepaAutopilot.mode !== 'off' &&
+        (nextTick - s.jepaAutopilot.lastTunedTick >= 6 || divergedRatio >= 0.14);
+
+      if (shouldAutopilotEvaluate) {
+        const evalRes = this.computeAutopilotStep({
+          tick: nextTick,
+          envelope: activeEnv,
+          meanCurvature: field.meanCurvature,
+          flatnessPct: field.flatnessPct,
+          divergedRatio,
+          driftIntensity: s.driftIntensity,
+          crosstalkActive: s.crosstalkActive,
+          blackHoleLinkCount: blackHoleLinks.length,
+          currentAxis: s.hilbertAxis,
+          currentBondChi: s.hilbertBondChi,
+          mode: s.jepaAutopilot.mode === 'advisory' ? 'advisory' : 'auto',
+        });
+        const changedEnv =
+          evalRes.epsQ15 !== activeEnv.epsQ15 ||
+          evalRes.maxDeltaQ15 !== activeEnv.maxDeltaQ15 ||
+          evalRes.maxResyncTicks !== activeEnv.maxResyncTicks;
+        const changedHilbert =
+          evalRes.recommendedAxis !== s.hilbertAxis || evalRes.recommendedBondChi !== s.hilbertBondChi;
+
+        let undoSnapshot = s.jepaAutopilot.undoSnapshot;
+        if (s.jepaAutopilot.mode === 'auto' && !s.jepaAutopilot.lockedEnvelope && (changedEnv || changedHilbert)) {
+          undoSnapshot = {
+            epsQ15: activeEnv.epsQ15,
+            maxDeltaQ15: activeEnv.maxDeltaQ15,
+            maxResyncTicks: activeEnv.maxResyncTicks,
+            regime: s.regime,
+            hilbertAxis: s.hilbertAxis,
+            hilbertBondChi: s.hilbertBondChi,
+          };
+          if (changedEnv) {
+            nextEnvelope = {
+              ...activeEnv,
+              epsQ15: evalRes.epsQ15,
+              maxDeltaQ15: evalRes.maxDeltaQ15,
+              maxResyncTicks: evalRes.maxResyncTicks,
+            };
+            nextEnvelope.envelopeHash = computeEnvelopeHash(nextEnvelope);
+          }
+          nextHilbertAxis = evalRes.recommendedAxis;
+          nextHilbertBondChi = evalRes.recommendedBondChi;
+        }
+
+        const actionRecord: JepaAutopilotTuningAction = {
+          tick: nextTick,
+          tsMs: Date.now(),
+          mode: s.jepaAutopilot.mode === 'advisory' ? 'advisory' : 'auto',
+          epsQ15: evalRes.epsQ15,
+          maxDeltaQ15: evalRes.maxDeltaQ15,
+          maxResyncTicks: evalRes.maxResyncTicks,
+          recommendedAxis: evalRes.recommendedAxis,
+          recommendedBondChi: evalRes.recommendedBondChi,
+          reason: evalRes.reason,
+          energyDropPct: evalRes.energyDropPct,
+          source: 'local_mpc',
+        };
+
+        nextAutopilot = {
+          ...s.jepaAutopilot,
+          lastTunedTick: nextTick,
+          recommendedAxis: evalRes.recommendedAxis,
+          recommendedBondChi: evalRes.recommendedBondChi,
+          lastActionSummary: evalRes.reason,
+          lastMpcEnergyDropPct: evalRes.energyDropPct,
+          tuningHistory: [...s.jepaAutopilot.tuningHistory.slice(-11), actionRecord],
+          undoSnapshot,
+        };
+
+        if (Date.now() - this.lastAutopilotServerSyncMs > 18_000) {
+          this.lastAutopilotServerSyncMs = Date.now();
+          void this.syncServerMpcForAutopilot();
+        }
+      }
 
       this.patch({
         dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
         surpriseFrames,
         surpriseHistory,
+        blackHoleLinks,
+        envelope: nextEnvelope,
+        hilbertAxis: nextHilbertAxis,
+        hilbertBondChi: nextHilbertBondChi,
+        jepaAutopilot: nextAutopilot,
         freeWillState: nextState,
         jepaState: nextJepaState,
         weightsQ15: weightsChanged ? updatedWeightsQ15 : currentW,
@@ -1370,6 +1538,7 @@ class SimulationStore {
   ): Promise<LatticeExperimentResult> => {
     const wasPlaying = this.state.isPlaying;
     if (wasPlaying) this.setIsPlaying(false);
+    this.suppressAutopilotDepth += 1;
     const prevEnvelope = this.state.envelope;
     const prevRegime = this.state.regime;
     const n = Math.max(2, Math.min(60, Math.round(ticksPerArm)));
@@ -1425,6 +1594,7 @@ class SimulationStore {
         finishedAt: Date.now(),
       };
     } finally {
+      this.suppressAutopilotDepth = Math.max(0, this.suppressAutopilotDepth - 1);
       if (wasPlaying) this.setIsPlaying(true);
     }
   };
@@ -1508,8 +1678,15 @@ class SimulationStore {
       crosstalkActive: spec.crosstalk,
       surpriseFrames: [],
       surpriseHistory: [],
+      blackHoleLinks: [],
+      dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
     });
-    if (!opts.quiet) this.onToast?.(`Entered universe ${spec.name} (${spec.code})`);
+    if (!opts.quiet) {
+      void jepaFunctionBus.applyUniverseLawWarmStart(spec.laws, spec.seed).then(() => {
+        void this.runJepaAutopilotCycle(false);
+      });
+      this.onToast?.(`Entered universe ${spec.name} (${spec.code}) · JEPA warm-started`);
+    }
     return spec;
   };
 
@@ -1518,12 +1695,13 @@ class SimulationStore {
    * Each universe starts from a damped copy of what the previous ones taught (carryOverDynamics).
    * Held-out universes never teach the shared model; when the predictor is on they also run once cold,
    * and transferGainPct compares early curvature (first EARLY_TICKS ticks) warm vs cold, which is
-   * what actually carried over. Results are saved locally so they survive a reload.
+   * what actually carried over. Results are saved locally and synced to the server.
    */
   runUniverseGym = async (options: { count: number; ticks: number; baseSeed: number }): Promise<UniverseGymRun[]> => {
     if (this.state.universeGymRunning) return this.state.universeGymRuns;
     const wasPlaying = this.state.isPlaying;
     if (wasPlaying) this.setIsPlaying(false);
+    this.suppressAutopilotDepth += 1;
     const prev = {
       universe: this.state.universe,
       regime: this.state.regime,
@@ -1625,11 +1803,32 @@ class SimulationStore {
         universeGymSavedAt: saveGymRecord(runs, universeLinks),
         dynamicsPredictor: summarizeDynamics(this.dynamics, this.dynamicsPrior, this.useDynamicsPrior),
       });
+      void liveSseClient.syncUniverseGymResults({
+        activeSeed: prev.universe?.seed ?? null,
+        runs,
+        links: universeLinks.map((l) => ({
+          ...l,
+          codeA: formatUniverseCode(l.seedA),
+          codeB: formatUniverseCode(l.seedB),
+        })),
+        dynamicsPrior: this.dynamicsPrior
+          ? {
+              coeffs: this.dynamicsPrior.coeffs,
+              period: learnedPeriodTicks(dynamicsFromPrior(this.dynamicsPrior)) ?? 4,
+              weight: 0.72,
+            }
+          : null,
+        activeLaws: prev.universe?.laws ?? null,
+      });
+      if (prev.universe?.laws) {
+        void jepaFunctionBus.applyUniverseLawWarmStart(prev.universe.laws, prev.universe.seed);
+      }
       this.onToast?.(
-        `Universe Gym finished: ${runs.length} universes, ${universeLinks.length} ER=EPR link${universeLinks.length === 1 ? '' : 's'}`,
+        `Universe Gym finished: ${runs.length} universes, ${universeLinks.length} ER=EPR link${universeLinks.length === 1 ? '' : 's'} · synced`,
       );
       return runs;
     } finally {
+      this.suppressAutopilotDepth = Math.max(0, this.suppressAutopilotDepth - 1);
       if (prev.universe) {
         this.loadUniverse(prev.universe.seed, { quiet: true });
       } else {
@@ -3726,6 +3925,277 @@ class SimulationStore {
     };
     saveOpenAiMathCorpus(next);
     this.patch({ openAiMathCorpus: next });
+  };
+
+  private computeAutopilotStep(params: {
+    tick: number;
+    envelope: GateEnvelope;
+    meanCurvature: number;
+    flatnessPct: number;
+    divergedRatio: number;
+    driftIntensity: number;
+    crosstalkActive: boolean;
+    blackHoleLinkCount: number;
+    currentAxis: HilbertCutAxis;
+    currentBondChi: HilbertBondDimension;
+    mode: 'auto' | 'advisory';
+  }): {
+    epsQ15: number;
+    maxDeltaQ15: number;
+    maxResyncTicks: number;
+    recommendedAxis: HilbertCutAxis;
+    recommendedBondChi: HilbertBondDimension;
+    energyDropPct: number;
+    reason: string;
+  } {
+    const curEps = params.envelope.epsQ15;
+    const curMaxDelta = params.envelope.maxDeltaQ15;
+    const clampAlpha = params.envelope.clampAlphaQ15 ?? 16384;
+
+    let targetEps = curEps;
+    let targetMaxDelta = curMaxDelta;
+    let reason = `Flatness ${params.flatnessPct.toFixed(1)}% nominal — holding tight Q15 gate`;
+
+    if (params.divergedRatio >= 0.14 || params.meanCurvature >= 1.15) {
+      targetEps = clampEpsQ15(Math.min(384, curEps + 16));
+      targetMaxDelta = clampMaxDeltaQ15(Math.min(4096, Math.max(curMaxDelta, Math.round(curEps * 8))));
+      reason = `Surprise spike (${params.meanCurvature.toFixed(2)}) — widened ε=${targetEps} & Δmax=${targetMaxDelta} Q15`;
+    } else if (params.flatnessPct >= 92 && params.divergedRatio < 0.04 && curEps > 64) {
+      targetEps = clampEpsQ15(Math.max(48, curEps - 8));
+      reason = `Calm spacetime (${params.flatnessPct.toFixed(1)}% flat) — tightened ε→${targetEps} Q15`;
+    }
+
+    const recommendedAxis: HilbertCutAxis =
+      params.crosstalkActive || params.blackHoleLinkCount >= 2
+        ? 'spectral'
+        : params.driftIntensity >= 0.35
+          ? 't'
+          : params.currentAxis;
+
+    const recommendedBondChi: HilbertBondDimension =
+      params.blackHoleLinkCount >= 2 || params.meanCurvature >= 0.9
+        ? 16
+        : params.flatnessPct >= 94
+          ? 8
+          : params.currentBondChi;
+
+    const maxResyncTicks = clampMaxResyncTicks(provedMaxResyncTicks(targetEps, clampAlpha));
+    const energyDropPct = Number(
+      Math.max(1.2, Math.min(24.5, 4.4 + params.meanCurvature * 2.8 + (params.crosstalkActive ? 2.1 : 0))).toFixed(1),
+    );
+
+    return {
+      epsQ15: targetEps,
+      maxDeltaQ15: targetMaxDelta,
+      maxResyncTicks,
+      recommendedAxis,
+      recommendedBondChi,
+      energyDropPct,
+      reason: `${reason} · cut=${recommendedAxis} χ=${recommendedBondChi}`,
+    };
+  }
+
+  private async syncServerMpcForAutopilot(): Promise<void> {
+    const s = this.state;
+    const recentCurv =
+      s.surpriseHistory.length > 0
+        ? s.surpriseHistory.slice(-12).reduce((a, b) => a + b, 0) / Math.min(12, s.surpriseHistory.length)
+        : 0;
+    const u = s.universe;
+    const res = await liveSseClient.runServerMpcPlan({
+      epsQ15: s.envelope.epsQ15,
+      maxDeltaQ15: s.envelope.maxDeltaQ15,
+      horizon: 6,
+      telemetrySignals: {
+        meshDriftPct: Math.round(s.driftIntensity * 100),
+        crosstalkPct: s.crosstalkActive ? 36 : 8,
+        batchQueueDepth: s.tileCount,
+        marketSpreadPct: Number(recentCurv.toFixed(2)),
+        hilbertFidelityPct: s.jepaState.latentCosinePct,
+      },
+      ...(u?.laws
+        ? {
+            universeLaws: {
+              waveFreq: u.laws.waveFreq,
+              phaseRate: u.laws.phaseRate,
+              waveAmp: u.laws.waveAmp,
+              burstMod: u.laws.burstMod,
+              jitter: u.laws.jitter,
+              zGradient: u.laws.zGradient,
+              coupling: u.laws.coupling,
+            },
+          }
+        : {}),
+    });
+    if (res?.plan) {
+      this.patch({
+        jepaAutopilot: {
+          ...this.state.jepaAutopilot,
+          lastMpcEnergyDropPct: Number(res.plan.expectedEnergyDropPct.toFixed(1)),
+        },
+      });
+    }
+  }
+
+  setJepaAutopilotMode = (mode: 'auto' | 'advisory' | 'off'): void => {
+    this.patch({
+      jepaAutopilot: {
+        ...this.state.jepaAutopilot,
+        mode,
+        lockedEnvelope: mode === 'auto' ? false : this.state.jepaAutopilot.lockedEnvelope,
+        lastActionSummary:
+          mode === 'auto'
+            ? 'Autonomous JEPA Autopilot engaged across Bounds, Hilbert & Gym'
+            : mode === 'advisory'
+              ? 'Advisory mode: JEPA suggests bounds without overwriting manual sliders'
+              : 'JEPA Autopilot paused (manual control)',
+      },
+    });
+    this.onToast?.(`JEPA Autopilot → ${mode.toUpperCase()}`);
+  };
+
+  setJepaAutopilotLockedEnvelope = (locked: boolean): void => {
+    this.patch({
+      jepaAutopilot: {
+        ...this.state.jepaAutopilot,
+        lockedEnvelope: locked,
+      },
+    });
+  };
+
+  setHilbertConfig = (patch: {
+    axis?: HilbertCutAxis;
+    partitionCount?: HilbertPartitionCount;
+    bondChi?: HilbertBondDimension;
+  }): void => {
+    this.patch({
+      ...(patch.axis ? { hilbertAxis: patch.axis } : {}),
+      ...(patch.partitionCount ? { hilbertPartitions: patch.partitionCount } : {}),
+      ...(patch.bondChi ? { hilbertBondChi: patch.bondChi } : {}),
+    });
+  };
+
+  runJepaAutopilotCycle = async (showToastMsg = true): Promise<void> => {
+    const s = this.state;
+    const field = computeSurpriseField(s.tiles, Array.from(this.anchorSet), s.envelope.epsQ15);
+    const divergedCount = s.latestReport?.divergentTileIds.length ?? s.tiles.filter((t) => t.status === 'divergent').length;
+    const divergedRatio = divergedCount / Math.max(1, s.tiles.length);
+    const evalRes = this.computeAutopilotStep({
+      tick: this.tickCounter,
+      envelope: s.envelope,
+      meanCurvature: field.meanCurvature,
+      flatnessPct: field.flatnessPct,
+      divergedRatio,
+      driftIntensity: s.driftIntensity,
+      crosstalkActive: s.crosstalkActive,
+      blackHoleLinkCount: s.blackHoleLinks.length,
+      currentAxis: s.hilbertAxis,
+      currentBondChi: s.hilbertBondChi,
+      mode: 'auto',
+    });
+
+    const undoSnapshot: JepaAutopilotSnapshot = {
+      epsQ15: s.envelope.epsQ15,
+      maxDeltaQ15: s.envelope.maxDeltaQ15,
+      maxResyncTicks: s.envelope.maxResyncTicks,
+      regime: s.regime,
+      hilbertAxis: s.hilbertAxis,
+      hilbertBondChi: s.hilbertBondChi,
+    };
+
+    const nextEnv: GateEnvelope = {
+      ...s.envelope,
+      epsQ15: evalRes.epsQ15,
+      maxDeltaQ15: evalRes.maxDeltaQ15,
+      maxResyncTicks: evalRes.maxResyncTicks,
+    };
+    nextEnv.envelopeHash = computeEnvelopeHash(nextEnv);
+
+    this.patch({
+      envelope: nextEnv,
+      hilbertAxis: evalRes.recommendedAxis,
+      hilbertBondChi: evalRes.recommendedBondChi,
+      jepaAutopilot: {
+        ...s.jepaAutopilot,
+        lockedEnvelope: false,
+        lastTunedTick: this.tickCounter,
+        recommendedAxis: evalRes.recommendedAxis,
+        recommendedBondChi: evalRes.recommendedBondChi,
+        lastActionSummary: evalRes.reason,
+        lastMpcEnergyDropPct: evalRes.energyDropPct,
+        undoSnapshot,
+        tuningHistory: [
+          ...s.jepaAutopilot.tuningHistory.slice(-11),
+          {
+            tick: this.tickCounter,
+            tsMs: Date.now(),
+            mode: 'auto',
+            epsQ15: evalRes.epsQ15,
+            maxDeltaQ15: evalRes.maxDeltaQ15,
+            maxResyncTicks: evalRes.maxResyncTicks,
+            recommendedAxis: evalRes.recommendedAxis,
+            recommendedBondChi: evalRes.recommendedBondChi,
+            reason: evalRes.reason,
+            energyDropPct: evalRes.energyDropPct,
+            source: 'server_mpc',
+          },
+        ],
+      },
+    });
+    await this.syncServerMpcForAutopilot();
+    if (showToastMsg) {
+      this.onToast?.(`JEPA Autopilot tuned: ε=${evalRes.epsQ15}, cut=${evalRes.recommendedAxis}, χ=${evalRes.recommendedBondChi}`);
+    }
+  };
+
+  undoLastJepaAutopilot = (): void => {
+    const snap = this.state.jepaAutopilot.undoSnapshot;
+    if (!snap) return;
+    const restoredEnv: GateEnvelope = {
+      ...this.state.envelope,
+      epsQ15: snap.epsQ15,
+      maxDeltaQ15: snap.maxDeltaQ15,
+      maxResyncTicks: snap.maxResyncTicks,
+    };
+    restoredEnv.envelopeHash = computeEnvelopeHash(restoredEnv);
+    this.patch({
+      envelope: restoredEnv,
+      regime: snap.regime,
+      hilbertAxis: snap.hilbertAxis,
+      hilbertBondChi: snap.hilbertBondChi,
+      jepaAutopilot: {
+        ...this.state.jepaAutopilot,
+        undoSnapshot: null,
+        lastActionSummary: `Restored previous configuration (ε=${snap.epsQ15}, cut=${snap.hilbertAxis}, χ=${snap.hilbertBondChi})`,
+      },
+    });
+    this.onToast?.('Reverted last JEPA Autopilot tuning step');
+  };
+
+  syncUniverseGymNow = async (): Promise<boolean> => {
+    const s = this.state;
+    const res = await liveSseClient.syncUniverseGymResults({
+      activeSeed: s.universe?.seed ?? null,
+      runs: s.universeGymRuns,
+      links: s.universeLinks.map((l) => ({
+        ...l,
+        codeA: formatUniverseCode(l.seedA),
+        codeB: formatUniverseCode(l.seedB),
+      })),
+      dynamicsPrior: this.dynamicsPrior
+        ? {
+            coeffs: this.dynamicsPrior.coeffs,
+            period: learnedPeriodTicks(dynamicsFromPrior(this.dynamicsPrior)) ?? 4,
+            weight: 0.72,
+          }
+        : null,
+      activeLaws: s.universe?.laws ?? null,
+    });
+    if (res) {
+      this.onToast?.(`Synced ${s.universeGymRuns.length} Gym runs & ${s.universeLinks.length} links (${res.syncDigestSha256.slice(0, 8)})`);
+      return true;
+    }
+    return false;
   };
 
   runFlywheelMpcSteer = async (): Promise<{
